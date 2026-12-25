@@ -1,4 +1,5 @@
 import { icon as I, bag } from './art.mjs';
+import { freshness, rawView } from './raw-view.mjs';
 import {
   createDemoSource,
   total,
@@ -336,7 +337,7 @@ function shell() {
   $('#side').innerHTML =
     `<div class="logo" title="梦柒兮"><em><svg width="29" height="29" viewBox="0 0 64 64" fill="none" stroke="currentColor" stroke-width="3.5" stroke-linejoin="round" stroke-linecap="round"><path d="M15 24H49L52 51H12Z M23 24V21a9 10 0 0 1 18 0v3 M25 33L32 40L39 33"/></svg></em><div>梦柒兮</div></div><nav aria-label="业务模块">${modules.slice(0, -2).map(link).join('')}</nav><nav class="tools" aria-label="工具">${modules.slice(-2).map(link).join('')}</nav><div class="bottom">${I('Globe2', 16)}<span>美国站 · USD${live ? ' · PT' : ''}</span></div>`;
   $('#top').innerHTML =
-    `${b('toggle', I('PanelLeft', 18), '', 'ghost')}<h1>${p.header}</h1><span class="badge ${live ? 'connected' : ''}"><i></i>${live ? '内部数据 · 美西' : '模拟数据'}</span><div class="grow"></div>${b('help', '指标说明', 'BookOpen', 'ghost')}${extra ? '' : b('dates', `${dateCaption(s, true)} ${I('ChevronDown', 14)}`, 'CalendarDays') + b('save', '保存视图', 'Bookmark') + b('export', '导出', 'ArrowDownToLine', 'primary')}`;
+    `${b('toggle', I('PanelLeft', 18), '', 'ghost')}<h1>${p.header}</h1><span class="badge ${live ? 'connected' : ''}"><i></i>${local ? (local.team ? '团队版 · 美西' : '本机 · 美西') : live ? '离线 · 美西' : '模拟数据'}</span><div class="grow"></div>${b('help', '指标说明', 'BookOpen', 'ghost')}${extra ? '' : b('dates', `${dateCaption(s, true)} ${I('ChevronDown', 14)}`, 'CalendarDays') + b('save', '保存视图', 'Bookmark') + b('export', '导出 CSV', 'ArrowDownToLine', 'sm')}`;
   $('#heading').innerHTML =
     p.tabs.length > 1
       ? `<div class="tabs" role="group" aria-label="${p.header}">${p.tabs.map(([id, title]) => `<button class="tab" data-act="nav" data-v="${id}" aria-pressed="${s.page === id}">${title}</button>`).join('')}</div>`
@@ -355,16 +356,15 @@ function shell() {
       bar.className = 'syncBar';
       $('#heading').before(bar);
     }
-    bar.innerHTML = `${b('sync', '同步数据', 'RefreshCcw', 'sm')}<span class="syncStatus" role="status"></span><div class="grow"></div><code title="Google 历史数据校验码">${local.code}</code>${b('connection', '本机设置', 'SlidersHorizontal', 'ghost')}`;
+    bar.innerHTML = `<div id="freshness" role="status"></div><div class="grow"></div>${b('sync', '立即更新', 'RefreshCcw', 'primary')}${b('connection', '本机设置', 'SlidersHorizontal', 'ghost')}<span class="syncStatus" role="status"></span><span class="shopStatus"></span>`;
     local.status(local.statusText || '正在检查日期…', local.error);
-    if (local.shop) {
-      if (usingShop()) bar.querySelector('code').hidden = true;
-      const label = document.createElement('span');
-      label.className = 'shopStatus';
-      label.textContent = local.shop.status;
-      bar.querySelector('.grow').before(label);
-      bar.querySelector('[data-act=sync]').disabled ||= !!local.shop.busy || !!local.tracking?.busy;
-    }
+    if (local.shop) local.updateShopStatus();
+  }
+  if (live) {
+    if (!$('#freshness')) $('#heading').insertAdjacentHTML('beforebegin', '<div id="freshness"></div>');
+    const update = () => freshness($('#freshness'), db, local);
+    if (local) local.fresh = update;
+    update();
   }
   document.body.dataset.page = s.page;
 }
@@ -394,7 +394,7 @@ function filterBar() {
         )
       : ''
   }${searchable(s.page) ? `<input id="rowSearch" type="search" placeholder="搜索${D[s.page]}" value="${esc(s.search)}">${b('rowSearch', '查找', 'Search', 'sm')}${s.search ? b('clearSearch', '清除', '', 'ghost') : ''}` : ''}<div class="grow"></div><label class="compare"><input type="checkbox" id="compare" ${s.compare ? 'checked' : ''} ${x.prevStart < 0 ? 'disabled' : ''}>对比上期</label>${b('reset', '重置', 'RefreshCcw', 'ghost reset')}</section>
- ${live ? `<div class="notice">${I('Info', 15)}<span>${esc(sourceNote(db, s))}${x.prevStart < 0 ? ' · 无完整上期' : ''}${s.camp && !x.activeCamp && !x.site && !x.home && !x.seo ? ' · 已显示全部适用系列' : ''}</span></div>` : x.series || x.prevStart < 0 ? `<div class="notice">${I('Info', 15)} ${x.series ? '系列全部商品和设备 · ' + { hour: '美西时间 PT', region: '按用户所在地统计', placement: 'PMax 仅提供展示量', term: '购物广告中用户实际输入的词', keyword: '示例词按主题分组，不代表实际出价词', age: '受众汇总，不代表购买者画像' }[s.page] + (s.camp && !x.activeCamp ? ' · 当前系列不适用，显示全部可用系列' : '') : ''} ${x.prevStart < 0 ? '没有完整上期，已隐藏对比。' : ''}</div>` : ''}${
+ ${live ? (dailyAds(s.page) || x.prevStart < 0 || (s.camp && !x.activeCamp && !x.site && !x.home && !x.seo) ? `<div class="notice">${I('Info', 15)}<span>${dailyAds(s.page) ? esc(sourceNote(db, s).split(' · ')[0]) : ''}${x.prevStart < 0 ? ' · 无完整上期' : ''}${s.camp && !x.activeCamp && !x.site && !x.home && !x.seo ? ' · 已显示全部适用系列' : ''}</span></div>` : '') : x.series || x.prevStart < 0 ? `<div class="notice">${I('Info', 15)} ${x.series ? '系列全部商品和设备 · ' + { hour: '美西时间 PT', region: '按用户所在地统计', placement: 'PMax 仅提供展示量', term: '购物广告中用户实际输入的词', keyword: '示例词按主题分组，不代表实际出价词', age: '受众汇总，不代表购买者画像' }[s.page] + (s.camp && !x.activeCamp ? ' · 当前系列不适用，显示全部可用系列' : '') : ''} ${x.prevStart < 0 ? '没有完整上期，已隐藏对比。' : ''}</div>` : ''}${
    Object.keys(s.filters).length
      ? `<div class="chips">已筛选 ${Object.entries(s.filters)
          .map(([k, v]) => b('unfilter', `${D[k]} · ${esc(v)} ${I('X', 13)}`, '', 'sm', k))
@@ -824,16 +824,17 @@ function draw(retain = false) {
     if (local?.shop && state.page === 'source') {
       const block = document.createElement('section');
       block.className = 'special';
-      block.innerHTML = `<h2>Shopify · 美西时间 PT</h2><p>${esc(local.shop.status)}</p><p>销售数据来自 ShopifyQL。订单按创建时间统计，当前库存按规格列示。</p>${b('connection', '本机设置')}`;
+      block.innerHTML = `<h2>Shopify</h2><p>${esc(local.shop.status)}</p>`;
       if (local.shop.meta) {
         const { dates } = local.shop.calendar();
         block.insertAdjacentHTML(
           'beforeend',
-          `<p>历史范围 ${dates[0]} 至 ${dates.at(-1)} · 美西自然日</p><div class="shopCoverage">${(local.shop.coverage || []).map(({ label, first, saved, total }) => `<div><strong>${label}</strong><span>${saved} / ${total} 天</span><progress value="${saved}" max="${total}"></progress><small>${first ? '首个缺口 ' + first : '已齐全'}</small></div>`).join('')}</div>`,
+          `<p>${dates[0]} 至 ${dates.at(-1)} · 美西时间</p><div class="shopCoverage">${(local.shop.coverage || []).map(({ label, first, saved, total }) => `<div><strong>${label}</strong><span>${saved} / ${total} 天</span><progress value="${saved}" max="${total}"></progress><small>${first ? '首个缺口 ' + first : '已齐全'}</small></div>`).join('')}</div>`,
         );
       }
       $('#content').prepend(block);
     }
+    if (live && state.page === 'source') rawView($('#content'), db, local, esc, sendCSV);
     return;
   }
   if (usingShop()) {
@@ -1028,7 +1029,10 @@ function act(a, v) {
   let s = state;
   switch (a) {
     case 'sync':
-      return local.sync();
+      return local.sync().then(() => {
+        if (!local.error && !local.shop?.failed && !$('#connection').open)
+          toast($('#freshness .stale') ? '已检查，仍有缺口' : '已更新至可用日期');
+      });
     case 'connection':
       return local.settings();
     case 'sourceChoice':

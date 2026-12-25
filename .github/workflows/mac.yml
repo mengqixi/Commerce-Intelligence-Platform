@@ -34,7 +34,7 @@ jobs:
           test "$(uname -m)" = "$CPU" || test "${{ inputs.cross_arm }}" = "true"
           app="build/mac/梦柒兮工作台.app"
           mkdir -p "$app/Contents/"{MacOS,Resources}
-          cp 'dist/本机版/梦柒兮工作台.html' "$app/Contents/Resources/index.html"
+          cp 'build/client/梦柒兮工作台.html' "$app/Contents/Resources/index.html"
           cp src/shopify-queries.json "$app/Contents/Resources/shopify.json"
           swiftc -target "$CPU-apple-macos13.0" -O src/Mac.swift -o "$app/Contents/MacOS/MQX"
           cat > "$app/Contents/Info.plist" <<'EOF'

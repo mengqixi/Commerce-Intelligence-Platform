@@ -87,7 +87,7 @@ export function sourcePanel(db, esc) {
       'Merchant Center',
       window.__local?.gmc
         ? `${window.__local.gmc.products.length} 条商品 · ${window.__local.gmc.date} PT · 目录校验码 ${window.__local.gmc.hash.slice(0, 12)}`
-        : '此快照不含商品目录',
+        : window.__local ? '商品目录未同步' : '此快照不含商品目录',
     ],
   ];
   const stamp = new Date(db.generated).toLocaleString('zh-CN', {
@@ -95,11 +95,12 @@ export function sourcePanel(db, esc) {
     hour12: false,
   });
   const counts = ['双方', 'GA4', 'Ads'].map((source) => db.catalog.filter((p) => p.source === source).length);
-  return `<section class="special"><h2>内部报表 · 美西时间 PT</h2>
-    <p>${db.dates[0]} 至 ${db.dates.at(-1)} · ${db.dates.length} 天 · 美元 USD · 生成于 ${stamp} PT</p>
+  return `<section class="special"><h2>Google</h2>
+    <p>${db.dates[0]} 至 ${db.dates.at(-1)} · ${db.dates.length} 天 · 美元 USD · ${window.__local ? '最近拉取 Google 日报' : '生成于'} ${stamp} PT</p>
+    ${window.__local ? '<p>下列条数为图表当前载入量。</p>' : ''}
     ${lists.map(([name, info], i) => `<div class="saved"><strong>${name}</strong><small>${info}</small><div class="grow"></div><span class="badge ${i === 3 && !window.__local?.gmc ? '' : 'connected'}">${i === 3 && !window.__local?.gmc ? '未读取' : '已读取'}</span></div>`).join('')}
-    <h3>商品编号匹配</h3><p>两端相同 ${counts[0]} 个 · 仅 GA4 ${counts[1]} 个 · 仅 Ads ${counts[2]} 个（含未识别项）。Shopify 商品及规格 ID 按原始数字匹配，仅规范平台与国家前缀大小写。款式使用商品 ID，SKU 使用来源商品编号。</p>
+    <details class="explain"><summary>统计口径与更新方式</summary><h3>商品编号匹配</h3><p>两端相同 ${counts[0]} 个 · 仅 GA4 ${counts[1]} 个 · 仅 Ads ${counts[2]} 个（含未识别项）。Shopify 商品及规格 ID 按原始数字匹配，仅规范平台与国家前缀大小写。款式使用商品 ID，SKU 使用来源商品编号。</p>
     <h3>统计时间</h3><p>总览、广告系列与热力图按美西自然日统计。GA4 和自然搜索使用美西原始日期。商品广告、地区、位置、广告搜索词与受众只有日汇总，按美西结束日展示，每日区间通常为前晚 21:00 至当晚 21:00，不参加自然日合计。</p>
     ${db.notes.map((note) => `<p>${esc(note)}</p>`).join('')}
-    <h3>更新方式</h3><p>${window.__local ? '打开时按美西日期补缺，商品目录每日读取一次。GMC 维度是当前资料，不代表历史库存。' : '此文件为离线快照，由采集电脑运行 tools/refresh.ps1 后重新分发。'}文件含内部经营数据，请仅在团队内使用。</p></section>`;
+    <h3>更新方式</h3><p>${window.__local ? '打开时按美西日期补缺，商品目录每日读取一次。GMC 维度是当前资料，不代表历史库存。' : '此文件为离线快照，由采集电脑运行 tools/refresh.ps1 后重新分发。'}文件含内部经营数据，请仅在团队内使用。</p></details></section>`;
 }

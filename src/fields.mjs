@@ -314,7 +314,7 @@ export async function fields(root, s, dates, sendCSV, login, storage) {
       localStorage.setItem('mqx-fields-' + id, JSON.stringify(args));
       if (catalog) {
         const items = window.__local.gmc?.products;
-        if (!items) throw Error('目录未同步，请点击同步数据。');
+        if (!items) throw Error('目录未同步，请点击「立即更新」。');
         return display({ rows: items.map((p) => d.map((k) => p[k])) }, '本机商品目录');
       }
       const k = await key();

@@ -27,7 +27,7 @@ const page = `<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><met
 const internal = process.argv.includes('--internal');
 const local = process.argv.includes('--local');
 if (internal && local) throw Error('Choose one distribution');
-const folder = local ? 'dist/本机版' : internal ? 'dist/内部版' : 'dist';
+const folder = local ? 'build/client' : internal ? 'build/private/offline' : 'build/demo';
 let output = page;
 if (local) {
   const client = (

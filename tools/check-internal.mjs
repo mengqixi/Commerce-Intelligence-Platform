@@ -7,7 +7,7 @@ const start = snap.dates.at(-28),
   end = snap.dates.at(-1);
 const sum = (items, key) =>
   items.filter((r) => r.date >= start && r.date <= end).reduce((n, x) => n + x[key], 0);
-const file = 'dist/内部版/梦柒兮工作台.html';
+const file = 'build/private/offline/梦柒兮工作台.html';
 for (const engine of [chromium, webkit]) {
   const browser = await engine.launch(engine === chromium ? { channel: 'chrome' } : {});
   try {
@@ -111,6 +111,26 @@ for (const engine of [chromium, webkit]) {
     assert.equal(await q('#mrow').inputValue(), 'color');
     await nav('source');
     assert((await q('#content').innerText()).includes('未读取'));
+    assert.match(await q('#freshness').innerText(), /离线快照/);
+    assert((await q('#freshness').innerText()).includes(end));
+    await q('#rawGrid tbody tr').first().waitFor();
+    assert.equal(await q('#rawGrid tbody tr').count(), 25);
+    assert.equal(await q('#rawFrom').inputValue(), start);
+    await q('#rawNext').click();
+    assert.match(await q('#rawCount').textContent(), /第 2 /);
+    await q('#rawPrev').click();
+    await q('#rawAll').click();
+    assert.equal(await q('#rawFrom').inputValue(), snap.dates[0]);
+    await q('#rawTable').selectOption('site');
+    await q('#rawSearch').fill('no-result-zzzzzz');
+    assert(await q('#rawCSV').isDisabled());
+    await q('#rawSearch').fill('');
+    const download = p.waitForEvent('download');
+    await q('#rawCSV').click();
+    const text = fs.readFileSync(await (await download).path(), 'utf8');
+    assert.equal(text.split('\r\n').length, snap.site.filter((r) => r.date >= start).length + 1);
+    assert(text.includes('商品收入'));
+    await q('#rawTable').selectOption('hour');
     await screenshot('sources');
     await nav('home');
     for (const w of [1024, 1280, 1512]) {

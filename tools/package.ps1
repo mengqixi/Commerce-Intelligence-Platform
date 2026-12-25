@@ -1,10 +1,12 @@
 ﻿#Requires -Version 5.1
-param([switch]$Internal, [switch]$Local)
+param([switch]$Internal, [switch]$Local, [switch]$Team, [switch]$Rotate)
 $ErrorActionPreference='Stop'
+if(!$Internal -or $Team){$Local=$true}
+if($Rotate -and !$Team){throw 'Use -Team with -Rotate.'}
 Set-Location (Join-Path $PSScriptRoot '..')
 New-Item -ItemType Directory -Force -Path build,dist | Out-Null
 if ($Local -and $Internal) { throw 'Choose one distribution.' }
-$folder = if ($Local) { 'dist\本机版' } elseif ($Internal) { 'dist\内部版' } else { 'dist' }
+$folder = if ($Local) { 'build\client' } elseif ($Internal) { 'build\private\offline' } else { 'build\demo' }
 if ($Local) { node tools/build.mjs --local } elseif ($Internal) { node tools/build.mjs --internal } else { node tools/build.mjs }
 if($LASTEXITCODE){throw 'HTML build failed'}
 $v='1.0.4443.33'
@@ -18,13 +20,31 @@ if(!(Test-Path 'build\wv\lib\net462\Microsoft.Web.WebView2.Core.dll')){
     if(Test-Path -LiteralPath $download){ Remove-Item -LiteralPath $download }
   }
 }
-Add-Type -AssemblyName System.Drawing
-$bmp=[Drawing.Bitmap]::new(64,64);$g=[Drawing.Graphics]::FromImage($bmp);$g.SmoothingMode='AntiAlias';$g.Clear([Drawing.Color]::FromArgb(16,121,98));$pen=[Drawing.Pen]::new([Drawing.Color]::White,3.3);$pen.LineJoin='Round';$g.DrawPolygon($pen,[Drawing.Point[]]@('15,24','49,24','52,51','12,51'))
-$g.DrawArc($pen,23,12,18,22,180,180);$g.DrawLines($pen,[Drawing.Point[]]@('25,33','32,40','39,33'))
-$ico=[Drawing.Icon]::FromHandle($bmp.GetHicon());$stream=[IO.File]::Create((Join-Path $PWD 'build/harbor.ico'));$ico.Save($stream);$stream.Close();$ico.Dispose();$g.Dispose();$bmp.Dispose()
 $ref='build\wv\lib\net462\Microsoft.Web.WebView2';$csc="$env:WINDIR\Microsoft.NET\Framework64\v4.0.30319\csc.exe"
 $mode = if ($Local) { '/define:LOCAL_SYNC' } else { '/define:SNAPSHOT' }
 $shopArgs = if ($Local) { @('/reference:System.Net.Http.dll', '/resource:src\shopify-queries.json,shopify.json', 'src\Shopify.cs') } else { @() }
-& $csc $mode /nologo /target:winexe /platform:x64 /optimize /win32icon:build\harbor.ico "/out:$folder\梦柒兮工作台.exe" /reference:System.Web.Extensions.dll "/reference:$ref.Core.dll" "/reference:$ref.WinForms.dll" "/resource:$ref.Core.dll,Microsoft.Web.WebView2.Core.dll" "/resource:$ref.WinForms.dll,Microsoft.Web.WebView2.WinForms.dll" '/resource:build\wv\runtimes\win-x64\native\WebView2Loader.dll,WebView2Loader.dll' "/resource:$folder\梦柒兮工作台.html,index.html" '/resource:build\wv\LICENSE.txt,LICENSE.txt' '/resource:build\wv\NOTICE.txt,NOTICE.txt' @shopArgs src\Desktop.cs
+$output=Join-Path $folder '梦柒兮工作台.exe'
+if($Local -and !$Team){
+  New-Item -ItemType Directory -Force -Path 'dist/本机版' | Out-Null
+  $output=Join-Path $PWD 'dist/本机版/梦柒兮工作台.exe'
+}
+if($Team){
+  $teamDir=Join-Path $PWD 'dist/梦柒兮工作台（团队版）'
+  New-Item -ItemType Directory -Force -Path "$teamDir/历史记录",'build/private' | Out-Null
+  $output=Join-Path $teamDir '梦柒兮.exe'
+  $mode='/define:LOCAL_SYNC,TEAM_SYNC'
+  $resource=Join-Path $PWD ('build/private/'+[guid]::NewGuid().ToString('N')+'.bin')
+  $payload = & ./tools/team-resource.ps1 -Existing $output -Rotate:$Rotate
+  $shopArgs+=@('/reference:System.Security.dll', "/resource:$resource,team.bin", 'src\Team.cs')
+}
+$target=if($Team){"$resource.exe"}else{$output}
+try {
+if($Team){[IO.File]::WriteAllText($resource,$payload)}
+& $csc $mode /nologo /codepage:65001 /target:winexe /platform:x64 /optimize /win32icon:src\app.ico "/out:$target" /reference:System.Web.Extensions.dll "/reference:$ref.Core.dll" "/reference:$ref.WinForms.dll" "/resource:$ref.Core.dll,Microsoft.Web.WebView2.Core.dll" "/resource:$ref.WinForms.dll,Microsoft.Web.WebView2.WinForms.dll" '/resource:build\wv\runtimes\win-x64\native\WebView2Loader.dll,WebView2Loader.dll' "/resource:$folder\梦柒兮工作台.html,index.html" '/resource:build\wv\LICENSE.txt,LICENSE.txt' '/resource:build\wv\NOTICE.txt,NOTICE.txt' @shopArgs src\Desktop.cs
 if($LASTEXITCODE){throw 'Desktop build failed'}
-Get-ChildItem -LiteralPath $folder -File | Select-Object Name,Length
+if($Team){[IO.File]::Move($target,$output,$true)}
+} finally {
+  if($Team -and (Test-Path -LiteralPath $resource)){Remove-Item -LiteralPath $resource}
+  if($Team -and (Test-Path -LiteralPath $target)){Remove-Item -LiteralPath $target}
+}
+Get-Item -LiteralPath $output | Select-Object Name,Length

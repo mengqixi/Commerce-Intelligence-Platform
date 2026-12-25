@@ -1662,3 +1662,77 @@ dialog #toast {
   height: 34px;
   font-size: 13px;
 }
+#freshness,
+.rawTools {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px 16px;
+  font-size: 12px;
+  color: #48625b;
+  margin: 0 0 12px;
+}
+#freshness span:first-child {
+  color: var(--g);
+  font-weight: 600;
+}
+#freshness span.stale {
+  color: #a55512;
+}
+.rawTools:last-child {
+  margin: 12px 0 0;
+}
+.raw .scroller {
+  max-height: 365px;
+  margin-top: 12px;
+}
+.raw th {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+}
+.raw td,
+.raw th {
+  text-align: left;
+  color: #39554e;
+}
+.raw td {
+  white-space: normal;
+  min-width: 95px;
+  max-width: 360px;
+  overflow-wrap: anywhere;
+}
+.raw input[type='search'] {
+  min-width: 220px;
+}
+.raw #rawDates:not([hidden]) {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.raw button:disabled {
+  opacity: 0.55;
+  cursor: default;
+}
+.explain summary {
+  cursor: pointer;
+  font-size: 12px;
+  color: #526e65;
+  width: fit-content;
+}
+.explain[open] summary {
+  margin-bottom: 8px;
+}
+.raw #rawTable {
+  appearance: auto;
+  background-image: none;
+  padding-right: 6px;
+}
+.raw td:first-child {
+  min-width: 122px;
+  white-space: nowrap;
+}
+.raw #rawNote:empty {
+  display: none;
+}

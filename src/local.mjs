@@ -88,21 +88,56 @@ async function unpack(v) {
 function status(t, error = false) {
   for (const el of document.querySelectorAll('.syncStatus')) {
     el.textContent = t;
+    if (el.closest('#syncBar')) el.hidden = !error && (!working || !/正在|同步 \d/.test(t));
     el.classList.toggle('problem', error);
   }
   memory.statusText = t;
   memory.error = error;
+  memory.fresh?.();
+  if ($('#retryTeam')) $('#retryTeam').hidden = !error || working;
   for (const el of document.querySelectorAll('[data-act=sync],#startSync,#purge,#calibrate'))
     el.disabled = working || !!memory.tracking?.busy;
 }
+async function teamCredentials() {
+  const bridge = window.chrome.webview;
+  const { teamPackage, unlock, owner } = await new Promise((resolve, reject) => {
+    const receive = ({ data }) => {
+      if (!data?.teamPackage) return;
+      clearTimeout(timer);
+      bridge.removeEventListener('message', receive);
+      resolve(data);
+    };
+    const timer = setTimeout(() => {
+      bridge.removeEventListener('message', receive);
+      reject(Error('团队授权读取超时'));
+    }, 10000);
+    bridge.addEventListener('message', receive);
+    bridge.postMessage(JSON.stringify({ team: 'boot' }));
+  });
+  const bytes = (s) => Uint8Array.from(atob(s), (c) => c.charCodeAt(0));
+  const { iv, box } = JSON.parse(teamPackage);
+  const key = await crypto.subtle.importKey('raw', bytes(unlock), 'AES-GCM', false, ['decrypt']);
+  const buffer = await crypto.subtle.decrypt({ name: 'AES-GCM', iv: bytes(iv) }, key, bytes(box));
+  try {
+    const { google, shop } = JSON.parse(new TextDecoder().decode(buffer));
+    identity = await credentials(new Blob([JSON.stringify(google)]));
+    memory.team = { owner: !!owner };
+    return shop;
+  } finally {
+    new Uint8Array(buffer).fill(0);
+  }
+}
 function firstScreen() {
-  return `<div id="welcome"><section><div class="mark">${icon('ShoppingBag', 29)}</div><small>梦柒兮　/　美国站</small><h1>连接经营数据</h1><p>在这台电脑上同步销售、广告和自然搜索数据。选取团队授权的 Google 服务账号文件即可开始。</p><div class="providers"><span>Google Ads</span><span>GA4</span><span>Search Console</span><span>GMC</span></div>${fileBox()}<p class="syncStatus" role="status"></p><small>Google 首次从 ${start} 开始读取，截止美西日期前 4 天。以后打开只补缺失日期，已有数据可以离线查看。</small></section></div>`;
+  if (window.__team)
+    return `<div id="welcome"><section><div class="mark">${icon('ShoppingBag', 29)}</div><small>梦柒兮　/　美国站 · 团队版</small><h1>正在同步本机数据</h1><p class="shopStatus"></p><p class="syncStatus" role="status"></p><small>首次同步较久，下次只补缺失日期。</small><button id="retryTeam" hidden>重新连接</button></section></div>`;
+  return `<div id="welcome"><section><div class="mark">${icon('ShoppingBag', 29)}</div><small>梦柒兮　/　美国站</small><h1>连接经营数据</h1><p>选择 Google 服务账号文件。</p><div class="providers"><span>Google Ads</span><span>GA4</span><span>Search Console</span><span>GMC</span></div>${fileBox()}<p class="syncStatus" role="status"></p><small>Google 日报从 ${start} 起，更新至美西当天前 4 天。</small></section></div>`;
 }
 function fileBox() {
   return `<input id="keyInput" type="file" accept=".json,application/json" hidden><button id="startSync" class="primary">${icon('RefreshCcw', 16)} 选择 JSON 并同步</button><label><input id="rememberKey" type="checkbox" checked> 在这台私人电脑记住授权，打开时自动补缺</label><small>密钥文件不上传。任何能使用此电脑账户的人都可能调用授权或查看报表。</small>`;
 }
 function bindFile() {
   const input = $('#keyInput');
+  if (!input) return;
   $('#startSync').onclick = () => input.click();
   input.onchange = async () => {
     const file = input.files[0];
@@ -120,7 +155,11 @@ function bindFile() {
 }
 function shopStatus() {
   if (!memory.shop) return;
-  for (const el of document.querySelectorAll('.shopStatus')) el.textContent = memory.shop.status;
+  memory.fresh?.();
+  for (const el of document.querySelectorAll('.shopStatus')) {
+    el.textContent = memory.shop.status;
+    if (el.closest('#syncBar')) el.hidden = !memory.shop.busy && !memory.shop.failed;
+  }
   for (const el of document.querySelectorAll(
     '#shopSettings button,#purge,#calibrate,#startSync,[data-act=sync]',
   ))
@@ -129,7 +168,12 @@ function shopStatus() {
 function settings(onlyShop = false) {
   const dlg = $('#connection');
   dlg.innerHTML = `<div class="mtitle"><h2>本机同步</h2><button id="dismiss">关闭</button></div><div class="mbody"><p>起点 ${start} · 截止 ${cutoff()} · 美西时间</p><p class="syncStatus" role="status"></p>${fileBox()}<div class="picker"><button id="forget">忘记 Google 授权</button><button id="calibrate">校准 Google</button><button id="purge">清除本机数据</button></div><small>忘记授权后仍可查看历史。校准会重新查询全部日期，仅在核对历史修订时使用。</small></div>`;
-  if (onlyShop) dlg.querySelector('.mbody').innerHTML = '';
+  if (memory.team) {
+    dlg.querySelector('.mbody').innerHTML =
+      `<h3>Google · 团队授权</h3><p class="syncStatus"></p><div class="picker"><button id="calibrate">校准 Google</button><button id="purge">清除本机数据</button>${memory.team.owner ? '<button id="reveal">查看团队激活码</button>' : ''}</div><small>历史数据保存在程序旁的「历史记录」中。清除会删除本机报表、视图和导入的原表副本，保留团队激活状态。</small>`;
+    if ($('#reveal'))
+      $('#reveal').onclick = () => window.chrome.webview.postMessage(JSON.stringify({ team: 'reveal' }));
+  } else if (onlyShop) dlg.querySelector('.mbody').innerHTML = '';
   else if (memory.shop)
     dlg.querySelector('.mbody').insertAdjacentHTML('afterbegin', '<h3>Google · 广告与分析</h3>');
   if (memory.shop) {
@@ -145,18 +189,27 @@ function settings(onlyShop = false) {
     return;
   }
   bindFile();
-  $('#forget').onclick = async () => {
-    if (working) return;
-    await storage([], [['credential', undefined]]);
-    identity = null;
-    status('已忘记 Google 授权。下次补缺需要重新选择 JSON。');
-  };
+  if ($('#forget'))
+    $('#forget').onclick = async () => {
+      if (working) return;
+      await storage([], [['credential', undefined]]);
+      identity = null;
+      status('已忘记 Google 授权。下次补缺需要重新选择 JSON。');
+    };
   $('#calibrate').onclick = () => {
     if (!identity) return status('请先选择 JSON。', true);
     if (confirm('重新读取全部历史日期？这会增加 API 请求量。')) sync(true);
   };
   $('#purge').onclick = async () => {
-    if (!working && !memory.shop?.busy && confirm('清除本机所有报表、授权和本地视图？')) {
+    if (
+      !working &&
+      !memory.shop?.busy &&
+      confirm(
+        memory.team
+          ? '清除本机报表、原表副本和视图，保留团队激活并重新同步？'
+          : '清除本机所有报表、授权和本地视图？',
+      )
+    ) {
       await storage([], [], true);
       localStorage.removeItem(keyName);
       localStorage.removeItem(keyName + '-period');
@@ -174,7 +227,9 @@ async function coverage() {
   const [m, keys] = await storage(['manifest', '*']);
   manifest = m || {};
   const set = new Set(keys);
-  return new Set(Object.keys(manifest.index || {}).filter((d) => set.has(d)));
+  const have = new Set(Object.keys(manifest.index || {}).filter((d) => set.has(d)));
+  memory.missing = days(start, cutoff()).filter((d) => !have.has(d));
+  return have;
 }
 async function sync(force = false, c = identity, remember) {
   if (working || memory.shop?.busy || memory.tracking?.busy) return;
@@ -212,6 +267,7 @@ async function sync(force = false, c = identity, remember) {
           throw Error('GMC 账号已更改，请先确认店铺。');
         await storage([], [['gmc', latest]]);
         memory.gmc = latest;
+        memory.merchantError = '';
         if (ready && !plan.length) {
           location.reload();
           return;
@@ -224,7 +280,7 @@ async function sync(force = false, c = identity, remember) {
     if (!plan.length) {
       if (merchantError) return status('历史已齐全 · ' + merchantError, true);
       if (remember !== undefined && ready) $('#connection').close();
-      return status(`已齐全 · 截至 ${end} PT`);
+      return status(`Google 日报已齐全 · 截至 ${end} PT`);
     }
     for (const [from, to] of plan) {
       let n = 0;
@@ -252,9 +308,10 @@ async function sync(force = false, c = identity, remember) {
     }
     await show();
     if (merchantError) return status(merchantError, true);
-    status(`已齐全 · 截至 ${end} PT`);
+    status(`Google 日报已齐全 · 截至 ${end} PT`);
   } catch (e) {
-    if (changed && !ready) await show();
+    if (changed && ready) return location.reload();
+    if ((changed || memory.shop?.meta) && !ready) await show();
     status('同步未完成 · ' + e.message + ' 已保存的日期仍可用。', true);
   } finally {
     working = false;
@@ -263,7 +320,7 @@ async function sync(force = false, c = identity, remember) {
     shopStatus();
   }
 }
-async function report(from, to) {
+async function report(from, to, rawTable) {
   const dates = memory.dates,
     slice = dates.slice(from, to + 1),
     data = Object.fromEntries(tables.map((k) => [k, []])),
@@ -286,7 +343,13 @@ async function report(from, to) {
           throw Error();
       } catch {
         await storage([], [[date, undefined]]);
+        await coverage();
+        memory.fresh?.();
         throw Error(date + ' 缓存缺失或损坏，请重新打开补齐。');
+      }
+      if (rawTable) {
+        for (const r of day.rows[rawTable]) data[rawTable].push(r);
+        continue;
       }
       for (const k of tables)
         for (const r of day.rows[k]) {
@@ -296,6 +359,7 @@ async function report(from, to) {
         }
     }
   }
+  if (rawTable) return data[rawTable];
   const catalog = [...new Set([...items.keys(), ...names.keys()])].sort().map((sku) => ({
     sku,
     spu: sku.match(/^shopify_[A-Z]{2}_(\d+)_\d+$/)?.[1] || sku,
@@ -353,7 +417,10 @@ async function show() {
     from,
     to,
     report,
+    raw: (type, a, b) => report(dates.indexOf(a), dates.indexOf(b), type),
+    cutoff,
     settings,
+    updateShopStatus: shopStatus,
     keyName,
     names: dims,
     period: periodForDay,
@@ -376,10 +443,36 @@ async function show() {
   ready = true;
   $('#welcome')?.remove();
 }
+function watchDates() {
+  let checked = cutoff();
+  async function check(reconnected = false) {
+    const target = cutoff();
+    if (
+      (!reconnected && checked === target) ||
+      working ||
+      memory.shop?.busy ||
+      memory.tracking?.busy ||
+      document.querySelector('dialog[open]') ||
+      (!identity && !memory.shop?.connected)
+    )
+      return;
+    checked = target;
+    memory.auto = true;
+    try {
+      await sync();
+    } finally {
+      memory.auto = false;
+    }
+  }
+  setInterval(() => check(), 60000);
+  window.addEventListener('focus', () => check());
+  window.addEventListener('online', () => check(true));
+}
 export async function boot(launch) {
   memory.launch = launch;
   document.body.insertAdjacentHTML('beforeend', firstScreen() + '<dialog id="connection"></dialog>');
   bindFile();
+  if ($('#retryTeam')) $('#retryTeam').onclick = () => location.reload();
   status('正在检查本机缓存…');
   try {
     if (
@@ -389,21 +482,34 @@ export async function boot(launch) {
     )
       throw Error('请使用本机文件或桌面应用。');
     db = await openDB();
-    [identity, memory.gmc] = await storage(['credential', 'gmc']);
+    let teamShop;
+    if (window.__team) {
+      [memory.gmc] = await storage(['gmc']);
+      try {
+        teamShop = await teamCredentials();
+      } catch {
+        return status('团队授权无法解锁，请核对程序和激活信息。', true);
+      }
+    } else [identity, memory.gmc] = await storage(['credential', 'gmc']);
     let syncingShop = false;
-    memory.shop = await shopify(storage, start, () => {
-      const finished = syncingShop && !memory.shop.busy;
-      syncingShop = memory.shop.busy;
-      shopStatus();
-      if (ready && !memory.shop.busy) {
-        memory.refreshShop?.();
-        if (finished && !working && memory.shop.connected) memory.tracking?.refresh();
-      }
-      if (!ready && !memory.shop?.busy && memory.shop?.meta && !working) {
-        $('#connection').close();
-        show().then(() => status('仅 Shopify · 可在本机设置连接 Google'));
-      }
-    });
+    memory.shop = await shopify(
+      storage,
+      start,
+      () => {
+        const finished = syncingShop && !memory.shop.busy;
+        syncingShop = memory.shop.busy;
+        shopStatus();
+        if (ready && !memory.shop.busy) {
+          memory.refreshShop?.();
+          if (finished && !working && memory.shop.connected) memory.tracking?.refresh();
+        }
+        if (!ready && !memory.shop?.busy && memory.shop?.meta && !working) {
+          $('#connection').close();
+          show().then(() => status('仅 Shopify · 可在本机设置连接 Google'));
+        }
+      },
+      teamShop,
+    );
     if (memory.shop) {
       memory.tracking = tracking({
         storage,
@@ -417,11 +523,14 @@ export async function boot(launch) {
           return api;
         },
       });
-      $('#welcome section').insertAdjacentHTML('beforeend', '<button id="shopOpen">连接 Shopify</button>');
-      $('#shopOpen').onclick = () => settings(true);
-      $('#welcome p').textContent =
-        '用 Google 服务账号文件同步广告与流量，或连接 Shopify，从开店日同步到美西昨天。';
+      if (!memory.team) {
+        $('#welcome section').insertAdjacentHTML('beforeend', '<button id="shopOpen">连接 Shopify</button>');
+        $('#shopOpen').onclick = () => settings(true);
+        $('#welcome p').textContent =
+          '选择 Google 授权文件，或连接 Shopify。';
+      }
     }
+    watchDates();
     await show();
     if (identity || ready) {
       memory.auto = true;

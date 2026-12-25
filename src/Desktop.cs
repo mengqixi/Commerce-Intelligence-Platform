@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.IO;
 using System.Text;
 using System.Drawing;
@@ -9,6 +9,8 @@ using System.Web.Script.Serialization;
 using System.Collections.Generic;
 using Microsoft.Web.WebView2.WinForms;
 using Microsoft.Web.WebView2.Core;
+[assembly: AssemblyVersion("0.5.2.0")]
+[assembly: AssemblyFileVersion("0.5.2.0")]
 
 static class Launcher {
   [DllImport("user32.dll")] static extern bool SetProcessDpiAwarenessContext(IntPtr value);
@@ -34,15 +36,31 @@ class Dashboard:Form{
   readonly WebView2 view=new WebView2();readonly Timer watchdog=new Timer();
   readonly string root=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"HarborCommerce");
   public Dashboard(bool testing){test=testing;Text="梦柒兮 · 女包经营工作台";Icon=Icon.ExtractAssociatedIcon(Application.ExecutablePath);StartPosition=FormStartPosition.CenterScreen;MinimumSize=new Size(820,600);Size=new Size(1440,940);WindowState=test?FormWindowState.Normal:FormWindowState.Maximized;Controls.Add(view);view.Dock=DockStyle.Fill;
-    if(test){ShowInTaskbar=false;Opacity=0;watchdog.Interval=25000;watchdog.Tick+=(s,e)=>Fail(new TimeoutException());watchdog.Start();}
+    if(test){ShowInTaskbar=false;Opacity=0;watchdog.Interval=25000;
+#if TEAM_SYNC
+    watchdog.Interval=300000;
+#endif
+    watchdog.Tick+=(s,e)=>Fail(new TimeoutException());watchdog.Start();}
     Shown+=async(s,e)=>{try{
-      string folder=Path.Combine(root,"runtime-1.0.4443.33");Directory.CreateDirectory(folder);
+#if TEAM_SYNC
+      Text="梦柒兮 · 团队版 0.5.2";
+#endif
+      string folder=Path.Combine(root,"runtime-1.0.4443.33");
+      Directory.CreateDirectory(folder);
       foreach(var name in new[]{"WebView2Loader.dll","LICENSE.txt","NOTICE.txt"}){
         var path=Path.Combine(folder,name);var bytes=Launcher.Bytes(name);
         if(!File.Exists(path)||!System.Linq.Enumerable.SequenceEqual(File.ReadAllBytes(path),bytes))File.WriteAllBytes(path,bytes);
       }
       CoreWebView2Environment.SetLoaderDllFolderPath(folder);
-      var env=await CoreWebView2Environment.CreateAsync(null,Path.Combine(root,test?"TestProfile":"Profile"));
+#if TEAM_SYNC
+      var team=new Team(root);
+      if(!team.Activate(test)){Result=test?1:0;Close();return;}
+      string profile=test?Path.Combine(Environment.CurrentDirectory,"TeamTestProfile"):Path.Combine(Application.StartupPath,"历史记录",team.Profile);
+      Directory.CreateDirectory(profile);
+#else
+      string profile=Path.Combine(root,test?"TestProfile":"Profile");
+#endif
+      var env=await CoreWebView2Environment.CreateAsync(null,profile);
       await view.EnsureCoreWebView2Async(env);var core=view.CoreWebView2;
       core.Settings.AreDevToolsEnabled=false;core.Settings.AreDefaultContextMenusEnabled=false;core.Settings.IsStatusBarEnabled=false;
       core.NavigationStarting+=(o,n)=>{if(n.Uri!=Origin)n.Cancel=true;};core.NewWindowRequested+=(o,n)=>n.Handled=true;
@@ -50,6 +68,9 @@ class Dashboard:Form{
       core.WebResourceRequested+=(o,r)=>{r.Response=r.Request.Uri==Origin?env.CreateWebResourceResponse(new MemoryStream(Launcher.Bytes("index.html")),200,"OK","Content-Type: text/html; charset=UTF-8\r\nCache-Control: no-store"):env.CreateWebResourceResponse(null,404,"Missing","");};
       await core.AddScriptToExecuteOnDocumentCreatedAsync("window.__desktop=true");
 #if LOCAL_SYNC
+#if TEAM_SYNC
+      await core.AddScriptToExecuteOnDocumentCreatedAsync("window.__team=true");
+#endif
       var shop=new Shopify();
       core.WebMessageReceived+=async(o,r)=>{if(r.Source!=Origin)return;try{
 #else
@@ -57,6 +78,14 @@ class Dashboard:Form{
 #endif
           var data=new JavaScriptSerializer{ MaxJsonLength=64000000 }.Deserialize<Dictionary<string,string>>(r.TryGetWebMessageAsString());
 #if LOCAL_SYNC
+#if TEAM_SYNC
+          if(data.ContainsKey("team")){
+            if(core.Source!=Origin)return;
+            if(data["team"]=="boot")core.PostWebMessageAsJson(team.Bootstrap());
+            if(data["team"]=="reveal")team.Reveal(this);
+            return;
+          }
+#endif
           if(data.ContainsKey("xlsx")){
             var bytes=Convert.FromBase64String(data["xlsx"]);
             if(bytes.Length<4 || bytes[0]!=80 || bytes[1]!=75)throw new InvalidDataException("Excel 文件无效。");
@@ -80,7 +109,26 @@ class Dashboard:Form{
             if(dlg.ShowDialog(this)==DialogResult.OK)File.WriteAllText(dlg.FileName,data["csv"],new UTF8Encoding(false));}
         }catch(Exception ex){if(test)Fail(ex);else MessageBox.Show(this,ex.Message,"导出失败");}};
       if(test)core.NavigationCompleted+=async(o,n)=>{try{
-#if LOCAL_SYNC
+#if TEAM_SYNC
+        for(int i=0;i<560;i++){
+          string ready=await core.ExecuteScriptAsync("!!(window.__local?.team && !__local.auto && __local.shop.meta && !__local.shop.busy && __local.gmc && !__local.shopOnly && !__local.error && !__local.missing.length && __local.shop.coverage?.every(c=>c.saved===c.total) && !document.querySelector('#keyInput') && document.querySelector('#freshness') && !document.querySelector('#freshness .stale') && document.querySelector('[data-v=tracking]') && document.querySelector('#shopLine svg') && document.querySelector('[data-act=sync]:enabled'))");
+          if(ready=="true"){
+            string summary=await core.ExecuteScriptAsync("document.querySelector('#freshness').innerText");
+            if(await core.ExecuteScriptAsync("document.querySelector('[data-act=connection]').click();!!(document.querySelector('#connection[open]')&&!document.querySelector('#keyInput,#shopSecret')&&!!document.querySelector('#reveal')===__local.team.owner)")!="true")throw new Exception("Team settings");
+            await core.ExecuteScriptAsync("document.querySelector('#dismiss').click();document.querySelector('[data-v=source]').click();let picker=document.querySelector('#rawTable');picker.value='hour';picker.dispatchEvent(new Event('change'));");
+            for(int j=0;j<60;j++){
+              if(await core.ExecuteScriptAsync("!!document.querySelector('#rawGrid tbody tr') && !!document.querySelector('#rawCSV:enabled') && document.querySelector('#rawTable').value==='hour'")=="true"){
+                File.WriteAllText("desktop-check.txt","PASS: team startup, settings, Google, GMC, Shopify, coverage, raw and tracking "+summary);
+                Result=0;BeginInvoke(new Action(Close));return;
+              }
+              await System.Threading.Tasks.Task.Delay(200);
+            }
+            throw new Exception("Team data view");
+          }
+          await System.Threading.Tasks.Task.Delay(500);
+        }
+        throw new Exception("Team startup timed out");
+#elif LOCAL_SYNC
         for(int i=0;i<100;i++){
           var ready=await core.ExecuteScriptAsync("!!(crypto.subtle && indexedDB && document.querySelector('#shopOpen') && document.querySelector('#keyInput') && !document.querySelector('.problem') && document.querySelector('.syncStatus').textContent.includes('请选择'))");
           if(ready=="true"){File.WriteAllText("desktop-check.txt","PASS: local WebView2, crypto, cache, file import");Result=0;BeginInvoke(new Action(Close));return;}
@@ -101,5 +149,5 @@ class Dashboard:Form{
       Result=test?1:0;core.Navigate(Origin);
     }catch(Exception ex){Fail(ex);}};
   }
-  void Fail(Exception error){Result=1;if(test)File.WriteAllText("desktop-check.txt",error.ToString());else MessageBox.Show("无法启动桌面版。请检查 Microsoft Edge WebView2 运行时，或直接打开配套的离线 HTML 文件。\n"+error.Message,"梦柒兮工作台");Close();}
+  void Fail(Exception error){Result=1;if(test)File.WriteAllText("desktop-check.txt",error.ToString());else MessageBox.Show("无法启动桌面版。请检查 Microsoft Edge WebView2 运行时及文件夹写入权限。\n"+error.Message,"梦柒兮工作台");Close();}
 }

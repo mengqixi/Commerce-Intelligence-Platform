@@ -1,0 +1,304 @@
+const stamp = (v) =>
+  v ? new Date(v).toLocaleString('sv-SE', { timeZone: 'America/Los_Angeles' }).slice(0, 16) : '暂无时间';
+const shift = (d, n) => new Date(Date.parse(d) + 86400000 * n).toISOString().slice(0, 10);
+export function freshness(el, db, local) {
+  el.replaceChildren();
+  function label(text, warning = false) {
+    const part = document.createElement('span');
+    part.textContent = text;
+    if (warning) part.className = 'stale';
+    el.append(part);
+  }
+  if (!local) {
+    label('离线快照 · 不自动更新', true);
+    label(`数据截至 ${db.dates.at(-1)} · 生成于 ${stamp(db.generated)} PT`);
+    return;
+  }
+  const target = local.cutoff(),
+    today = shift(target, 4),
+    yesterday = shift(target, 3);
+  const shop = local.shop;
+  const details = document.querySelector('#syncDetails');
+  if (!local.shopOnly) {
+    const last = local.dates.at(-1),
+      missing = local.missing.length;
+    label(
+      `Google 日报至 ${last}` +
+        (last === target && !missing
+          ? ' · 已齐'
+          : ' · 目标 ' + target + (missing ? ` · 缺 ${missing} 天` : '')),
+      last !== target || !!missing,
+    );
+  } else label('Google 日报未同步', true);
+  if (shop?.meta) {
+    const sets = shop.coverage || [],
+      missing = sets.reduce((s, c) => s + c.total - c.saved, 0);
+    const thru = sets.every((c) => c.through) ? sets.map((c) => c.through).sort()[0] : null;
+    label(
+      `Shopify ${thru ? '至 ' + thru : '历史不连续'}` +
+        (missing ? ` · 缺 ${missing} 份日报` : thru === yesterday ? ' · 已齐' : '') +
+        (thru !== yesterday ? ' · 目标 ' + yesterday : '') +
+        (shop.failed ? ' · 同步失败' : ''),
+      !!missing || thru !== yesterday || shop.failed,
+    );
+  } else if (shop?.connected) label(shop.busy ? 'Shopify 同步中' : 'Shopify 未同步', true);
+  if (!local.shopOnly || local.gmc)
+    label(
+      'GMC ' + (local.gmc?.date || '未读取') + (local.gmc && local.gmc.date !== today ? ' · 待更新' : ''),
+      local.gmc?.date !== today || !!local.merchantError,
+    );
+  const times = [];
+  if (!local.shopOnly) times.push('Google 日报 ' + stamp(local.generated));
+  if (shop?.meta) times.push('Shopify ' + stamp(shop.meta.syncedAt));
+  if (details)
+    details.textContent =
+      '上次拉取（美西） · ' + times.join(' / ') + (local.code ? '　Google 校验码 ' + local.code : '');
+}
+const googleTables = [
+  ['hour', 'Google Ads · 投放小时'],
+  ['ads', 'Google Ads · 商品广告'],
+  ['region', 'Google Ads · 地区'],
+  ['placement', 'Google Ads · 展示位置'],
+  ['term', 'Google Ads · 搜索字词'],
+  ['age', 'Google Ads · 年龄'],
+  ['gender', 'Google Ads · 性别'],
+  ['site', 'GA4 · 商品与设备'],
+  ['organic', 'GSC · 网站整体'],
+  ['query', 'GSC · 搜索词'],
+  ['page', 'GSC · 落地页'],
+];
+const shopTables = [
+  ['home', '销售日报'],
+  ['sales', 'SKU 销售'],
+  ['orders', '订单明细'],
+  ['catalog', '库存'],
+];
+const names = {
+  date: '日期',
+  origin: '来源',
+  time: '时间 PT',
+  name: '订单号',
+  amount: '订单金额',
+  quantity: '件数',
+  payment: '付款状态',
+  fulfillment: '履约状态',
+  cancelled: '已取消',
+  net: '净销售额',
+  units: '净销量',
+  gross: '毛销售额',
+  discount: '折扣',
+  returns: '退货额',
+  total: '总销售额',
+  title: '商品名称',
+  sku: 'SKU',
+  variant: '规格',
+  stock: '库存',
+  vendor: '供应商',
+  status: '状态',
+  productId: '商品 ID',
+  variantId: '规格 ID',
+  camp: '广告系列',
+  imps: '曝光',
+  clicks: '点击',
+  cost: '广告花费',
+  orders: '广告转化次数',
+  value: '转化价值',
+  device: '设备',
+  hour: '时段 PT',
+  weekday: '星期',
+  network: '广告网络',
+  placement: '展示位置',
+  region: '地区',
+  term: '搜索字词',
+  age: '年龄',
+  gender: '性别',
+  query: '搜索词',
+  page: '落地页',
+  weightedPosition: '排名 × 曝光',
+  spu: '款号',
+  color: '规格',
+  views: '浏览件数',
+  carts: '加购件数',
+  checkout: '结账件数',
+  buys: '购买件数',
+  sales: '商品收入',
+  price: '价格',
+  sale: '促销价',
+  brand: '品牌',
+  gcolor: '颜色',
+  group: '商品组',
+  category: '类目',
+  availability: '供货',
+  shopping: '广告审核',
+  free: '免费展示',
+  feed: 'Feed',
+  language: '语言',
+};
+export function csvCell(v) {
+  let text = String(v ?? '');
+  if (typeof v === 'string' && (/^[\s\uFEFF]*[=+@\-]/.test(text) || /^\d{15,}$/.test(text)))
+    text = "'" + text;
+  return '"' + text.replaceAll('"', '""') + '"';
+}
+export function rawView(root, db, local, esc, sendCSV) {
+  const tables = [];
+  if (local?.shop?.meta) {
+    for (const [type, title] of shopTables)
+      tables.push({
+        type,
+        title: 'Shopify · ' + title,
+        shop: true,
+        dates: type === 'catalog' ? [] : local.shop.calendar().dates,
+      });
+  }
+  if (!local?.shopOnly)
+    for (const [type, title] of googleTables) tables.push({ type, title, dates: db.dates });
+  if (local?.gmc) tables.push({ type: 'gmc', title: 'GMC · 商品目录', dates: [] });
+  for (const t of local?.tracking?.rawTables || [])
+    if (t.dates.length) tables.push({ ...t, title: '原表格 · ' + t.title });
+  if (!tables.length) return;
+  const panel = document.createElement('section');
+  panel.className = 'special list raw';
+  panel.innerHTML = `<div class="rawTools"><h2>原始数据</h2><select id="rawTable" aria-label="数据表">${tables.map((t) => `<option value="${t.type}">${esc(t.title)}</option>`).join('')}</select><div class="grow"></div><button id="rawCSV" class="primary">导出 CSV</button></div>
+    <div class="rawTools"><div id="rawDates"><input type="date" aria-label="开始日期" id="rawFrom"> 至 <input type="date" aria-label="结束日期" id="rawTo"> <button id="rawAll">全部日期</button></div><input type="search" id="rawSearch" aria-label="搜索明细" placeholder="搜索 SKU、订单号或关键词"></div>
+    <small id="rawNote"></small><div class="scroller"><table id="rawGrid"></table></div><div class="rawTools"><span id="rawCount" role="status"></span><div class="grow"></div><button id="rawPrev">上一页</button><button id="rawNext">下一页</button></div>`;
+  if (local) {
+    panel.insertAdjacentHTML('afterbegin', '<p id="syncDetails"></p>');
+    root.prepend(panel);
+    local.fresh();
+  } else root.prepend(panel);
+  const $ = (id) => panel.querySelector('#raw' + id),
+    size = 25;
+  let rows = [],
+    filtered = [],
+    fields = [],
+    page = 0,
+    revision = 0,
+    table,
+    loading = false;
+  const heading = (k) => (k === 'orders' && table.shop ? '订单数' : names[k] || k);
+  function display() {
+    const pages = Math.max(1, Math.ceil(filtered.length / size));
+    $('Count').textContent = loading
+      ? '正在读取本机数据…'
+      : `${filtered.length.toLocaleString('zh-CN')} 条 · 第 ${page + 1} / ${pages} 页`;
+    $('Prev').disabled = page === 0;
+    $('Next').disabled = page + 1 >= pages;
+    $('CSV').disabled = !filtered.length;
+    $('Grid').innerHTML = filtered.length
+      ? `<thead><tr>${fields.map((k) => `<th title="${esc(k)}">${esc(heading(k))}</th>`).join('')}</tr></thead><tbody>${filtered
+          .slice(size * page, size * (page + 1))
+          .map((r) => `<tr>${fields.map((k) => `<td>${esc(r[k] ?? '')}</td>`).join('')}</tr>`)
+          .join('')}</tbody>`
+      : '';
+    $('Grid').parentNode.scrollTop = 0;
+  }
+  function filter() {
+    const q = $('Search').value.trim().toLowerCase();
+    filtered = q
+      ? rows.filter((r) =>
+          fields.some((k) =>
+            String(r[k] ?? '')
+              .toLowerCase()
+              .includes(q),
+          ),
+        )
+      : rows;
+    page = 0;
+    display();
+  }
+  async function load() {
+    const ticket = ++revision,
+      { type, dates } = table,
+      from = $('From').value,
+      to = $('To').value;
+    rows = [];
+    fields = [];
+    loading = true;
+    filter();
+    $('Note').textContent = '';
+    try {
+      if (dates.length && (!from || !to || from > to || from < dates[0] || to > dates.at(-1)))
+        throw Error(`请选择 ${dates[0]} 至 ${dates.at(-1)} 之间的有效日期`);
+      const list = dates.filter((d) => d >= from && d <= to);
+      let result,
+        note = '';
+      if (table.read) {
+        result = table.read(list);
+        note = '按原表列字母展示，来源列区分原表和接口。';
+      } else if (table.shop) {
+        const data = await local.shop.read(type, list);
+        result = data.rows;
+        if (data.missing.length)
+          note += ` 缺 ${data.missing.length} 天，首个缺口 ${data.missing[0]}，可点击立即更新。`;
+        if (type === 'catalog') note = '当前库存 · ' + (local.shop.inv?.date || '未同步');
+      } else if (type === 'gmc') {
+        result = local.gmc.products;
+        note = '当前商品目录 · ' + local.gmc.date;
+      } else {
+        result = local
+          ? await local.raw(type, from, to)
+          : (db[type] || db.reports[type] || []).filter((r) => r.date >= from && r.date <= to);
+        if (['ads', 'region', 'placement', 'term', 'age', 'gender'].includes(type)) note = '按美西结束日统计';
+      }
+      if (ticket !== revision) return;
+      rows = result;
+      const keys = new Set();
+      for (const r of rows) for (const k of Object.keys(r)) keys.add(k);
+      fields = [...keys];
+      $('Note').textContent = note;
+    } catch (e) {
+      if (ticket === revision) $('Note').textContent = e.message;
+    } finally {
+      if (ticket === revision) {
+        loading = false;
+        filter();
+      }
+    }
+  }
+  function choose() {
+    table = tables.find((t) => t.type === $('Table').value);
+    const { dates } = table;
+    $('Search').value = '';
+    $('Dates').hidden = !dates.length;
+    if (dates.length) {
+      for (const input of [$('From'), $('To')]) {
+        input.min = dates[0];
+        input.max = dates.at(-1);
+      }
+      $('From').value = dates.at(-28) || dates[0];
+      $('To').value = dates.at(-1);
+    }
+    load();
+  }
+  $('Table').onchange = choose;
+  $('From').onchange = $('To').onchange = load;
+  $('All').onclick = () => {
+    $('From').value = table.dates[0];
+    $('To').value = table.dates.at(-1);
+    load();
+  };
+  $('Search').oninput = filter;
+  $('Prev').onclick = () => {
+    page--;
+    display();
+  };
+  $('Next').onclick = () => {
+    page++;
+    display();
+  };
+  $('CSV').onclick = () => {
+    const csv = [
+      fields.map((k) => csvCell(heading(k))).join(','),
+      ...filtered.map((r) => fields.map((k) => csvCell(r[k])).join(',')),
+    ].join('\r\n');
+    sendCSV(
+      '原始数据_' +
+        table.title.replaceAll(' · ', '_') +
+        (table.dates.length ? '_' + $('From').value + '_' + $('To').value : '') +
+        '.csv',
+      '\uFEFF' + csv,
+    );
+  };
+  choose();
+}

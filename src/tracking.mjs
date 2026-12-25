@@ -334,6 +334,23 @@ export function tracking(deps) {
     );
   }
   return {
+    get rawTables() {
+      if (!report) return [];
+      return types.map((type) => ({
+        type: `tracking${type}`,
+        title: sources[type],
+        dates: [...report.data[type].keys()].sort(),
+        read(dates) {
+          return dates.flatMap((date) =>
+            (report.data[type].get(date) || []).map((row) => ({
+              date,
+              origin: book.manual[type].has(date) ? '原表' : '接口',
+              ...row,
+            })),
+          );
+        },
+      }));
+    },
     get busy() {
       return busy;
     },

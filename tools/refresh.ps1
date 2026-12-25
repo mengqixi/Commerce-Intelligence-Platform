@@ -12,8 +12,8 @@ try {
     $env:PYTHONPATH = (Resolve-Path -LiteralPath 'build/google-test-libs').Path
   }
   if (!(Test-Path -LiteralPath 'node_modules/esbuild')) { throw 'Run npm ci in the project root first.' }
-  if (!$HtmlOnly -and (Test-Path -LiteralPath 'dist/内部版/梦柒兮工作台.exe')) {
-    $stream = [IO.File]::Open((Resolve-Path -LiteralPath 'dist/内部版/梦柒兮工作台.exe').Path,'Open','ReadWrite','None')
+  if (!$HtmlOnly -and (Test-Path -LiteralPath 'build/private/offline/梦柒兮工作台.exe')) {
+    $stream = [IO.File]::Open((Resolve-Path -LiteralPath 'build/private/offline/梦柒兮工作台.exe').Path,'Open','ReadWrite','None')
     $stream.Dispose()
   }
   if (!$FromCache) {
@@ -37,7 +37,7 @@ try {
   } else {
     & ./tools/package.ps1 -Internal
   }
-  Write-Host '内部报表已生成，请打开 dist/内部版 下的新文件。'
+  Write-Host '内部报表已生成，请打开 build/private/offline 下的新文件。'
 } finally {
   $env:GOOGLE_APPLICATION_CREDENTIALS = $oldKey
   $env:PYTHONPATH = $oldPath

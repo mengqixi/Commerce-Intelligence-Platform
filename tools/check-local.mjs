@@ -42,7 +42,7 @@ await assert.rejects(
   ),
   /network/,
 );
-const file = 'dist/本机版/梦柒兮工作台.html';
+const file = 'build/client/梦柒兮工作台.html';
 const page = readFileSync(file, 'utf8');
 assert(
   !/shpss_|BEGIN PRIVATE KEY-----|@[^\s]*\.iam\.gserviceaccount\.com|const packed = Uint8Array/.test(page),

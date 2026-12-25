@@ -48,7 +48,7 @@ for (const engine of [chromium, webkit]) {
         await act('nav', v);
       },
       snap = async (id) => page.screenshot({ path: out + id + '.png', fullPage: true });
-    await page.goto(pathToFileURL('dist/梦柒兮工作台.html').href);
+    await page.goto(pathToFileURL('build/demo/梦柒兮工作台.html').href);
     await q('.kpi').first().waitFor();
     assert.equal(await q('tr[data-act]').count(), 6);
     assert.equal(await q('#side nav').first().locator('button').count(), 5);

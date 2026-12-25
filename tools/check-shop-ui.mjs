@@ -20,7 +20,7 @@ await assert.rejects(
   sales(async () => ({ shopifyqlQuery: { parseErrors: ['bad query'] } }), '2026-12-01', '2026-12-01', true),
   /销售/,
 );
-const file = pathToFileURL('dist/本机版/梦柒兮工作台.html').href;
+const file = pathToFileURL('build/client/梦柒兮工作台.html').href;
 const query = readFileSync('src/shopify-queries.json', 'utf8');
 assert(!/mutation|customer\s*\{|shippingAddress|billingAddress|email|phone/i.test(query));
 for (const engine of [chromium, webkit]) {
@@ -114,6 +114,8 @@ for (const engine of [chromium, webkit]) {
     await p.check('#shopRemember');
     await p.click('#shopLink');
     await p.waitForSelector('#shopLine svg');
+    assert.equal(await p.locator('#shopCSV').isVisible(), false);
+    assert.equal(await p.locator('[data-act=sync]').innerText(), '立即更新');
     assert.match(await p.locator('[data-act=dates]').innerText(), /2026\/12\/15.*2027\/01\/11/);
     assert.equal(
       await p.evaluate(() => window.calls.filter(([k]) => k === 'sales').length),
@@ -164,10 +166,7 @@ for (const engine of [chromium, webkit]) {
       window.calls = [];
     });
     await p.click('[data-act=sync]');
-    await p
-      .getByText(/已获全量订单权限/)
-      .first()
-      .waitFor();
+    await p.waitForFunction(() => window.__local.shop.status.includes('已获全量订单权限'));
     await p.waitForSelector('.shopGap', { state: 'detached' });
     const oldQueries = await p.evaluate(() => window.calls.filter(([k]) => k === 'orders'));
     assert.equal(oldQueries.length, ranges('2026-06-03', '2026-11-13', new Set()).length);
@@ -175,6 +174,17 @@ for (const engine of [chromium, webkit]) {
     assert.match(oldQueries.at(-1)[1], /2026-11-14T08:00:00/);
     assert.equal(await p.evaluate(() => window.calls.filter(([k]) => k === 'sales').length), 0);
     await p.click('[data-v=source]');
+    assert.match(await p.locator('#freshness').innerText(), /Shopify 至 2027-01-11/);
+    await p.selectOption('#rawTable', 'sales');
+    await p.waitForSelector('#rawGrid tbody td');
+    await p.fill('#rawSearch', 'brown');
+    await p.click('#rawCSV');
+    assert.match(await p.evaluate(() => window.csv), /'=BAG/);
+    assert.equal(await p.locator('#rawGrid bag').count(), 0);
+    await p.selectOption('#rawTable', 'catalog');
+    await p.waitForSelector('#rawGrid tbody td');
+    assert.equal(await p.locator('#rawGrid tbody tr').count(), 2);
+    assert(await p.locator('#rawDates').isHidden());
     assert.equal(await p.locator('.shopCoverage progress').count(), 3);
     assert(
       await p.evaluate(() =>
@@ -191,10 +201,7 @@ for (const engine of [chromium, webkit]) {
     await p.reload();
     await p.waitForSelector('#shopLine svg');
     assert.match(await p.locator('[data-act=dates]').innerText(), /2026\/06\/03.*2027\/01\/11/);
-    await p
-      .getByText(/已获全量订单权限/)
-      .first()
-      .waitFor();
+    await p.waitForFunction(() => window.__local.shop.status.includes('已获全量订单权限'));
     assert.equal(await p.evaluate(() => window.calls.length), 0);
     await p.evaluate(
       () =>
@@ -210,13 +217,24 @@ for (const engine of [chromium, webkit]) {
     );
     await p.reload();
     await p.waitForSelector('#shopLine svg');
-    await p
-      .getByText(/已同步至/)
-      .first()
-      .waitFor();
+    await p.waitForFunction(() => window.__local.shop.status.includes('已同步至'));
     const qs = await p.evaluate(() => window.calls.filter(([k]) => k === 'sales'));
     assert.equal(qs.length, 1);
     assert.match(qs[0][1], /SINCE 2026-11-01 UNTIL 2026-11-01/);
+    await p.waitForFunction(() => !window.__local.auto);
+    await p.clock.setFixedTime(new Date('2027-01-13T08:01:00Z'));
+    await p.evaluate(() => {
+      window.calls = [];
+      window.dispatchEvent(new Event('focus'));
+    });
+    await p.waitForFunction(() => !window.__local.auto && window.__local.shop.meta.checked === '2027-01-13');
+    const rollover = await p.evaluate(() => window.calls.filter(([k]) => k === 'sales' || k === 'orders'));
+    assert.equal(rollover.length, 3);
+    assert(
+      rollover
+        .filter(([k]) => k === 'sales')
+        .every(([, q]) => q.includes('SINCE 2027-01-12 UNTIL 2027-01-12')),
+    );
     await p.click('[data-act=connection]');
     await p.click('#shopForget');
     await p.click('#dismiss');

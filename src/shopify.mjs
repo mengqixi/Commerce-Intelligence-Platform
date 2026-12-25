@@ -169,13 +169,14 @@ export function shopDay(instant) {
   if (!instant || !Number.isFinite(Date.parse(instant))) throw Error('无法确定店铺创建时间');
   return pt.format(new Date(instant)).slice(0, 10);
 }
-export async function shopify(storage, legacyStart, notify) {
+export async function shopify(storage, legacyStart, notify, teamAuth) {
   const enabled = !!(window.webkit?.messageHandlers?.shopify || (window.__desktop && window.chrome?.webview));
   if (!enabled) return;
   window.mqxShopReply = reply;
   if (window.__desktop) window.chrome.webview.addEventListener('message', (e) => reply(e.data));
   let [meta, saved, inv] = await storage(['shop', 'shopAuth', 'shopInventory']),
-    auth;
+    auth = teamAuth;
+  if (teamAuth) saved = undefined;
   const shop = {
     meta,
     inv,
@@ -196,7 +197,7 @@ export async function shopify(storage, legacyStart, notify) {
     calendar,
     periodKey,
     enabled,
-    connected: !!saved,
+    connected: !!(auth || saved),
   };
   let cachedDates, bounds;
   function calendar(selection) {
@@ -226,6 +227,7 @@ export async function shopify(storage, legacyStart, notify) {
       return {
         label: ['销售日报', 'SKU 销售', '订单明细'][i],
         first: missing[0],
+        through: missing.length ? dates[dates.indexOf(missing[0]) - 1] : dates.at(-1),
         saved: dates.length - missing.length,
         total: dates.length,
       };
@@ -253,6 +255,10 @@ export async function shopify(storage, legacyStart, notify) {
       }
       rows.push(...chunk.rows);
     }
+    if (missing.length) {
+      coverage(new Set((await storage(['*']))[0]));
+      window.__local?.fresh?.();
+    }
     return { rows, missing };
   }
   async function forget() {
@@ -265,23 +271,27 @@ export async function shopify(storage, legacyStart, notify) {
   }
   function settings() {
     const el = document.querySelector('#shopSettings');
-    el.innerHTML = `<h3>Shopify · 美国站</h3><small class="shopStatus"></small><input id="shopDomain" aria-label="原始店铺域名" placeholder="原始域名，如 store.myshopify.com" autocomplete="off"><input id="shopClient" type="password" placeholder="Client ID" autocomplete="new-password"><input id="shopSecret" type="password" placeholder="Client secret" autocomplete="new-password"><label><input type="checkbox" id="shopRemember"> 在私人电脑上记住 Shopify 授权，打开自动补缺</label><small>授权加密保存在本机。同一电脑账户可使用授权和查看报表。切换店铺前请清除本机数据。</small><div class="picker"><button class="primary" id="shopLink">连接并同步</button><button id="shopRefresh">刷新 Shopify</button><button id="shopCalibrate">校准 Shopify</button><button id="shopForget">忘记 Shopify 授权</button></div>`;
-    const $ = (s) => el.querySelector(s);
-    $('#shopDomain').value = shop.meta?.domain || '';
-    $('#shopLink').onclick = () => {
-      const data = {
-        domain: $('#shopDomain').value.trim().toLowerCase(),
-        client: $('#shopClient').value.trim(),
-        secret: $('#shopSecret').value.trim(),
+    if (teamAuth) {
+      el.innerHTML = `<h3>Shopify · 团队授权</h3><small class="shopStatus"></small><div class="picker"><button id="shopRefresh">刷新 Shopify</button><button id="shopCalibrate">校准 Shopify</button></div>`;
+    } else {
+      el.innerHTML = `<h3>Shopify · 美国站</h3><small class="shopStatus"></small><input id="shopDomain" aria-label="原始店铺域名" placeholder="原始域名，如 store.myshopify.com" autocomplete="off"><input id="shopClient" type="password" placeholder="Client ID" autocomplete="new-password"><input id="shopSecret" type="password" placeholder="Client secret" autocomplete="new-password"><label><input type="checkbox" id="shopRemember"> 在私人电脑上记住 Shopify 授权，打开自动补缺</label><small>授权加密保存在本机。同一电脑账户可使用授权和查看报表。切换店铺前请清除本机数据。</small><div class="picker"><button class="primary" id="shopLink">连接并同步</button><button id="shopRefresh">刷新 Shopify</button><button id="shopCalibrate">校准 Shopify</button><button id="shopForget">忘记 Shopify 授权</button></div>`;
+      const $ = (s) => el.querySelector(s);
+      $('#shopDomain').value = shop.meta?.domain || '';
+      $('#shopLink').onclick = () => {
+        const data = {
+          domain: $('#shopDomain').value.trim().toLowerCase(),
+          client: $('#shopClient').value.trim(),
+          secret: $('#shopSecret').value.trim(),
+        };
+        if (!/^[a-z0-9][a-z0-9-]{0,62}\.myshopify\.com$/.test(data.domain) || !data.client || !data.secret)
+          return update('请填写原始店铺域名、Client ID 和 Client secret');
+        $('#shopSecret').value = $('#shopClient').value = '';
+        sync({ data, remember: $('#shopRemember').checked, manual: true });
       };
-      if (!/^[a-z0-9][a-z0-9-]{0,62}\.myshopify\.com$/.test(data.domain) || !data.client || !data.secret)
-        return update('请填写原始店铺域名、Client ID 和 Client secret');
-      $('#shopSecret').value = $('#shopClient').value = '';
-      sync({ data, remember: $('#shopRemember').checked, manual: true });
-    };
-    $('#shopRefresh').onclick = () => sync({ manual: true });
-    $('#shopForget').onclick = forget;
-    $('#shopCalibrate').onclick = () => {
+      $('#shopForget').onclick = forget;
+    }
+    el.querySelector('#shopRefresh').onclick = () => sync({ manual: true });
+    el.querySelector('#shopCalibrate').onclick = () => {
       if (confirm('重新查询 Shopify 全部可访问日期，更新金额和订单状态？'))
         sync({ manual: true, force: true });
     };
@@ -295,6 +305,7 @@ export async function shopify(storage, legacyStart, notify) {
     }
     const today = shift(cutoff(), 4),
       end = shift(today, -1);
+    shop.failed = false;
     update('正在检查 Shopify…', true);
     let stage = '连接',
       success = false;
@@ -316,6 +327,7 @@ export async function shopify(storage, legacyStart, notify) {
         !plan('sales').length &&
         !plan('orders', eligible()).length
       ) {
+        coverage(keys);
         success = true;
         return;
       }
@@ -333,6 +345,7 @@ export async function shopify(storage, legacyStart, notify) {
         opened,
         domain: c.domain,
         checked: today,
+        syncedAt: shop.meta?.syncedAt,
         all: currentAppInstallation.accessScopes.some((s) => s.handle === 'read_all_orders'),
       };
       const credential = data ? (remember ? await seal(data) : undefined) : saved;
@@ -382,8 +395,14 @@ export async function shopify(storage, legacyStart, notify) {
       }
       coverage(keys);
       if (problems.length) throw Error(problems.join(' / '));
+      if (jobs.length) {
+        const completed = { ...next, syncedAt: new Date().toISOString() };
+        await storage([], [['shop', completed]]);
+        shop.meta = completed;
+      }
       success = true;
     } catch (e) {
+      shop.failed = true;
       update('Shopify 同步未完成 · ' + e.message);
     } finally {
       if (success)
@@ -391,6 +410,6 @@ export async function shopify(storage, legacyStart, notify) {
       if (shop.busy) update('Shopify 同步中断');
     }
   }
-  shop.status = meta ? 'Shopify 本机缓存' + (saved ? '' : ' · 未记住授权') : '尚未连接 Shopify';
+  shop.status = meta ? 'Shopify 本机缓存' + (shop.connected ? '' : ' · 未记住授权') : '尚未连接 Shopify';
   return shop;
 }
