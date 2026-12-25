@@ -100,6 +100,10 @@ const deps = {
   shop: { connected: true, trackingApi: async () => api },
   progress: () => {},
 };
+const preview = await fillTracking(book, end, { ...deps, cacheOnly: true });
+assert.equal(calls.length, 0);
+assert(preview.data[5].has(start));
+assert(preview.coverage[0].missing.includes(gap));
 const out = await fillTracking(book, end, deps);
 assert.deepEqual(out.issues, []);
 assert(out.coverage.every((c) => !c.missing.length));

@@ -162,12 +162,15 @@ export const shift = (day, n) => new Date(Date.parse(day) + n * 86400000).toISOS
 export const cutoff = () => shift(new Intl.DateTimeFormat('sv-SE', { timeZone: PT }).format(new Date()), -4);
 export const days = (start, end) =>
   Array.from({ length: 1 + (Date.parse(end) - Date.parse(start)) / 86400000 }, (_, i) => shift(start, i));
-export function ranges(start, end, existing) {
+export function ranges(start, end, existing, latestFirst = false) {
   const out = [];
-  for (const d of days(start, end)) {
+  const list = days(start, end);
+  if (latestFirst) list.reverse();
+  for (const d of list) {
     if (existing.has(d)) continue;
     const last = out.at(-1);
-    if (last && shift(last[1], 1) === d && shift(last[0], 27) >= d) last[1] = d;
+    if (latestFirst && last && shift(last[0], -1) === d && shift(last[1], -27) <= d) last[0] = d;
+    else if (last && shift(last[1], 1) === d && shift(last[0], 27) >= d) last[1] = d;
     else out.push([d, d]);
   }
   return out;
@@ -368,11 +371,19 @@ export async function collect(api, start, end, progress) {
     }
     progress(key);
   }
-  const queue = [...tables];
-  async function worker() {
+  const ads = tables.filter((k) => k in plans),
+    search = ['query', 'page', 'organic'];
+  async function worker(queue) {
     while (queue.length) await load(queue.shift());
   }
-  const results = await Promise.allSettled([worker(), worker(), worker()]);
+  const results = await Promise.allSettled([
+    worker(ads),
+    worker(ads),
+    worker(ads),
+    load('site'),
+    worker(search),
+    worker(search),
+  ]);
   for (const r of results) if (r.status === 'rejected') throw r.reason;
   for (const d of chunks.values()) {
     for (const k of tables)
@@ -385,7 +396,7 @@ export async function collect(api, start, end, progress) {
   }
   return [...chunks.values()];
 }
-async function merchantAccount(c) {
+export async function merchantAccount(c) {
   const get = await session(c, 'content', 'Merchant Center'),
     base = 'https://merchantapi.googleapis.com/';
   const a = await get(base + 'accounts/v1/accounts?pageSize=10');

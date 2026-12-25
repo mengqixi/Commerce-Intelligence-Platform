@@ -1,3 +1,4 @@
+import { reports, insightView, readInsight } from './insights.mjs';
 import { tracking } from './tracking.mjs';
 import { fields } from './fields.mjs';
 import { shopify } from './shopify.mjs';
@@ -47,7 +48,8 @@ let db,
   identity,
   manifest = {},
   working = false,
-  ready = false;
+  ready = false,
+  storeGeneration = 0;
 function openDB() {
   return new Promise((ok, fail) => {
     const r = indexedDB.open(keyName, 1);
@@ -63,7 +65,7 @@ function storage(read = [], writes = [], clear = false) {
     tx.onabort = () => fail(Error('本地存储失败，请检查可用空间和浏览器权限。'));
     try {
       if (clear === 'reports') {
-        const keep = new Set(['credential', 'shopAuth', 'manualOnly']);
+        const keep = new Set(['credential', 'shopAuth', 'manualOnly', 'skipImport']);
         const cursor = s.openKeyCursor();
         cursor.onsuccess = () => {
           const row = cursor.result;
@@ -98,9 +100,10 @@ async function unpack(v) {
 function status(t, error = false) {
   for (const el of document.querySelectorAll('.syncStatus')) {
     el.textContent = t;
-    if (el.closest('#syncBar')) el.hidden = !error && (!working || !/正在|同步 \d/.test(t));
+    if (el.closest('#syncBar')) el.hidden = !error;
     el.classList.toggle('problem', error);
   }
+  memory.googleConnected = !!identity;
   memory.statusText = t;
   memory.error = error;
   memory.fresh?.();
@@ -175,7 +178,7 @@ function shopStatus() {
   if (memory.shop)
     for (const el of document.querySelectorAll('.shopStatus')) {
       el.textContent = memory.shop.status;
-      if (el.closest('#syncBar')) el.hidden = !memory.shop.busy && !memory.shop.failed;
+      if (el.closest('#syncBar')) el.hidden = !memory.shop.failed;
     }
   updateButtons();
 }
@@ -184,6 +187,8 @@ function updateButtons() {
     '#connection .mbody button,#startSync,#shopOpen,#restoreTeam,[data-act=sync]',
   ))
     el.disabled = busy();
+  const indicator = $('#syncProgress');
+  if (indicator) indicator.hidden = !busy();
 }
 async function reset(mode) {
   const prompts = {
@@ -196,6 +201,8 @@ async function reset(mode) {
   shopStatus();
   try {
     const writes = mode === 'switch' && memory.team ? [['manualOnly', true]] : [];
+    writes.push(['skipImport', true]);
+    storeGeneration++;
     await storage([], writes, mode === 'purge' ? 'reports' : 'all');
     for (const name of Object.keys(localStorage))
       if (
@@ -259,93 +266,112 @@ async function coverage() {
 }
 async function sync(force = false, c = identity, remember) {
   if (working || memory.shop?.busy || memory.tracking?.busy) return;
+  const updateInsight =
+    ready && !memory.auto && !force && remember === undefined ? memory.reloadInsight : null;
   working = true;
   shopStatus();
-  let changed = false;
+  memory.googleBusy = !!c;
+  const shopSync =
+    !force && remember === undefined && memory.shop?.connected
+      ? memory.shop.sync({ force, manual: ready && !memory.auto })
+      : null;
+  let changed = false,
+    googleError = '',
+    merchantError = '',
+    directory;
   try {
-    if (!force && remember === undefined && memory.shop?.connected)
-      await memory.shop.sync({ force, manual: ready && !memory.auto });
-    if (!c) {
-      if (!ready && memory.shop?.meta) await show();
-      if (!ready) return status(memory.shop?.status || '请连接数据来源。', true);
-      return status('Google 未连接 · 可在数据来源管理密钥');
-    }
-    const have = await coverage(),
-      end = cutoff(),
-      plan = ranges(start, end, force ? new Set() : have);
-    let api;
-    if (plan.length || remember !== undefined) {
-      status('正在连接 Google…');
-      api = await connect(c);
-      if (manifest.id && manifest.id !== api.id) throw Error('授权资源发生变化，已停止同步以免混用数据。');
-      if (remember !== undefined) {
-        if (memory.gmc) await verifyMerchant(c, memory.gmc.account);
-        await storage([], [['credential', remember ? c : null]]);
-        identity = c;
-        if (remember) navigator.storage?.persist?.().catch(() => {});
-      }
-    }
-    let merchantError = '';
-    if (c && (force || memory.gmc?.date !== shift(end, 4))) {
-      try {
-        status('正在读取 Merchant Center 商品目录…');
-        const latest = await merchant(c);
-        if (memory.gmc && memory.gmc.account !== latest.account)
-          throw Error('GMC 账号已更改，请先确认店铺。');
-        await storage([], [['gmc', latest]]);
-        memory.gmc = latest;
-        memory.merchantError = '';
-        if (ready && !plan.length) {
-          location.reload();
-          return;
+    if (c) {
+      const have = await coverage(),
+        end = cutoff(),
+        plan = ranges(start, end, force ? new Set() : have);
+      let api;
+      if (plan.length || remember !== undefined) {
+        status('正在连接 Google…');
+        api = await connect(c);
+        if (manifest.id && manifest.id !== api.id) throw Error('授权资源发生变化，已停止同步以免混用数据。');
+        if (remember !== undefined) {
+          if (memory.gmc) await verifyMerchant(c, memory.gmc.account);
+          await storage([], [['credential', remember ? c : null]]);
+          identity = c;
+          if (remember) navigator.storage?.persist?.().catch(() => {});
         }
-      } catch (e) {
-        merchantError = e.message;
-        memory.merchantError = merchantError;
       }
-    }
-    if (!plan.length) {
-      if (merchantError) return status('历史已齐全 · ' + merchantError, true);
-      if (remember !== undefined && ready) $('#connection').close();
-      return status(`Google 日报已齐全 · 截至 ${end} PT`);
-    }
-    for (const [from, to] of plan) {
-      let n = 0;
-      const report = () =>
-        status(`同步 ${from}${from !== to ? ' 至 ' + to : ''} · ${n}/${tables.length} 张表`);
-      report();
-      const chunks = await collect(api, from, to, () => {
-        n++;
+      if (force || memory.gmc?.date !== shift(end, 4)) {
+        directory = (async () => {
+          try {
+            status('正在读取商品目录…');
+            const latest = await merchant(c);
+            if (memory.gmc && memory.gmc.account !== latest.account)
+              throw Error('GMC 账号已更改，请先确认店铺。');
+            await storage([], [['gmc', latest]]);
+            memory.gmc = latest;
+            changed = true;
+          } catch (e) {
+            merchantError = e.message;
+          }
+          memory.merchantError = merchantError;
+        })();
+      }
+      for (const [from, to] of plan) {
+        let n = 0;
+        const report = () =>
+          status(`同步 ${from}${from !== to ? ' 至 ' + to : ''} · ${n}/${tables.length} 张表`);
         report();
-      });
-      const m = { ...manifest, id: api.id, email: c.email, index: { ...manifest.index } };
-      const writes = [];
-      for (const day of chunks) {
-        const { date, hash, generated, warning } = day;
-        m.index[date] = { hash, generated, warning };
-        writes.push([date, await packed(day)]);
+        const chunks = await collect(api, from, to, () => {
+          n++;
+          report();
+        });
+        const m = { ...manifest, id: api.id, email: c.email, index: { ...manifest.index } };
+        const writes = [];
+        for (let i = 0; i < chunks.length; i += 5) {
+          const batch = chunks.slice(i, i + 5);
+          writes.push(
+            ...(await Promise.all(
+              batch.map(async (day) => {
+                const { date, hash, generated, warning } = day;
+                m.index[date] = { hash, generated, warning };
+                return [date, await packed(day)];
+              }),
+            )),
+          );
+        }
+        await storage([], [...writes, ['manifest', m]]);
+        manifest = m;
+        changed = true;
+        if (!ready && !memory.shop?.busy && to !== end) await show();
       }
-      await storage([], [...writes, ['manifest', m]]);
-      manifest = m;
-      changed = true;
+      if (remember !== undefined) $('#connection').close();
     }
-    if (ready) {
-      location.reload();
-      return;
-    }
-    $('#connection').close();
-    await show();
-    if (merchantError) return status(merchantError, true);
-    status(`Google 日报已齐全 · 截至 ${end} PT`);
   } catch (e) {
-    if (changed && ready) return location.reload();
-    if ((changed || memory.shop?.meta) && !ready) await show();
-    status('同步未完成 · ' + e.message + ' 已保存的日期仍可用。', true);
+    googleError = e.message;
+  }
+  try {
+    await directory;
+    memory.googleBusy = false;
+    if (changed) await show();
+    else if (ready && memory.shopOnly) memory.refreshGoogle?.();
+  } catch (e) {
+    googleError = e.message;
   } finally {
-    working = false;
-    if (ready) await memory.tracking?.refresh();
-    status(memory.statusText, memory.error);
-    shopStatus();
+    try {
+      await shopSync;
+      if (!ready && memory.shop?.meta) await show();
+      if (!ready && !c) status(memory.shop?.status || '请连接数据来源。', true);
+      else if (googleError || merchantError)
+        status('同步未完成 · ' + [googleError, merchantError].filter(Boolean).join(' / '), true);
+      else status(c ? `Google 日报已齐全 · 截至 ${cutoff()} PT` : 'Google 未连接');
+    } finally {
+      if (updateInsight) await updateInsight();
+      working = false;
+      if (ready) {
+        await memory.preview;
+        await memory.tracking?.refresh();
+
+        memory.refreshRaw?.();
+      }
+      status(memory.statusText, memory.error);
+      shopStatus();
+    }
   }
 }
 async function report(from, to, rawTable) {
@@ -356,7 +382,7 @@ async function report(from, to, rawTable) {
     items = new Map();
   for (let i = 0; !memory.shopOnly && i < slice.length; i += 10) {
     const list = slice.slice(i, i + 10),
-      entries = await storage(list);
+      [index, ...entries] = await storage(['manifest', ...list]);
     for (const [idx, v] of entries.entries()) {
       const date = list[idx];
       let day;
@@ -366,11 +392,11 @@ async function report(from, to, rawTable) {
           !day ||
           day.date !== date ||
           tables.some((k) => !Array.isArray(day.rows[k])) ||
-          (await digest(JSON.stringify(day.rows))) !== manifest.index[date].hash
+          (await digest(JSON.stringify(day.rows))) !== index.index[date].hash
         )
           throw Error();
       } catch {
-        await storage([], [[date, undefined]]);
+        if (!working || !ready) await storage([], [[date, undefined]]);
         await coverage();
         memory.fresh?.();
         throw Error(date + ' 缓存缺失或损坏，请重新打开补齐。');
@@ -412,7 +438,13 @@ async function report(from, to, rawTable) {
     to,
   };
 }
-async function show() {
+let rendering = Promise.resolve();
+function show() {
+  rendering = rendering.catch(() => {}).then(displayReport);
+  return rendering;
+}
+async function displayReport() {
+  const initial = memory.shopOnly;
   const have = await coverage(),
     dates = [];
   for (const d of days(start, cutoff())) {
@@ -441,28 +473,42 @@ async function show() {
   const from = f >= 0 && t >= f ? f : dates.length - n,
     to = f >= 0 && t >= f ? t : dates.length - 1;
   window.__report = await report(Math.max(0, from - (to - from + 1)), to);
+  if (ready) {
+    Object.assign(memory, { from, to });
+    memory.replaceReport(window.__report, initial);
+    return;
+  }
   Object.assign(memory, {
     from,
     to,
     report,
-    raw: (type, a, b) => report(dates.indexOf(a), dates.indexOf(b), type),
+    raw: (type, a, b) => report(memory.dates.indexOf(a), memory.dates.indexOf(b), type),
     cutoff,
     settings,
     updateShopStatus: shopStatus,
     keyName,
     names: dims,
     period: periodForDay,
-    fields: (...args) =>
-      fields(
-        ...args,
-        async () => {
-          if (!identity) throw Error('请在「数据来源 → 管理密钥」选择服务账号文件。');
-          const api = await connect(identity);
-          if (api.id !== manifest.id) throw Error('授权资源已更改');
-          return api;
-        },
-        storage,
-      ),
+    reports,
+    insightView,
+    insight: (page, from, to, force) => {
+      const generation = storeGeneration;
+      const guardedStorage = (...args) => {
+        if (generation !== storeGeneration) throw Error('店铺已切换');
+        return storage(...args);
+      };
+      return readInsight(
+        page,
+        from,
+        to,
+        identity,
+        memory.gmc?.account,
+        verifiedGoogle,
+        guardedStorage,
+        force,
+      );
+    },
+    fields: (...args) => fields(...args, verifiedGoogle, storage),
     sync: () => sync(),
     status,
   });
@@ -470,6 +516,13 @@ async function show() {
   memory.launch();
   ready = true;
   $('#welcome')?.remove();
+  if (memory.tracking) memory.preview = memory.tracking.preview();
+}
+async function verifiedGoogle() {
+  if (!identity) throw Error('请在「数据来源 → 管理密钥」连接 Google');
+  const api = await connect(identity);
+  if (api.id !== manifest.id) throw Error('授权资源已更改');
+  return api;
 }
 function watchDates() {
   let checked = cutoff();
@@ -531,9 +584,11 @@ export async function boot(launch) {
         const finished = syncingShop && !memory.shop.busy;
         syncingShop = memory.shop.busy;
         shopStatus();
+
         if (ready && !memory.shop.busy) {
           memory.refreshShop?.();
-          if (finished && !working && memory.shop.connected) memory.tracking?.refresh();
+          if (finished && !working && memory.shop.connected)
+            memory.preview?.then(() => memory.tracking.refresh());
         }
         if (!ready && !memory.shop?.busy && memory.shop?.meta && !working) {
           $('#connection').close();
@@ -541,19 +596,24 @@ export async function boot(launch) {
         }
       },
       teamShop,
+      async () => {
+        if (ready) return;
+        $('#connection').close();
+        await show();
+      },
     );
     if (memory.shop) {
       memory.tracking = tracking({
         storage,
         shop: memory.shop,
         lock: shopStatus,
+        importEnabled:
+          window.__trackingImport &&
+          !manualOnly &&
+          userKey === undefined &&
+          (await storage(['shopAuth']))[0] === undefined,
         blocked: () => working || memory.shop.busy,
-        google: async () => {
-          if (!identity) throw Error('请在「数据来源 → 管理密钥」连接 Google');
-          const api = await connect(identity);
-          if (api.id !== manifest.id) throw Error('授权资源已更改');
-          return api;
-        },
+        google: verifiedGoogle,
       });
     }
     $('#startupKeys').disabled = false;

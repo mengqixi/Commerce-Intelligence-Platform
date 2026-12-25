@@ -26,12 +26,26 @@ export async function checkMatchingEditions(p) {
       window.googleCalls = [];
       window.fetch = async (url, options) => {
         window.googleCalls.push(url);
+        if (url.endsWith('/query') && sessionStorage.getItem('holdGoogle'))
+          await new Promise((resolve) => (window.resumeGoogle ??= []).push(resolve));
         const result = (data) => ({ ok: true, json: async () => data });
         if (url.endsWith('/token')) return result({ access_token: 'test' });
         if (url.endsWith(':listAccessibleCustomers')) return result({ resourceNames: ['customers/1'] });
         if (url.includes('/accountSummaries'))
           return result({ accountSummaries: [{ propertySummaries: [{ property: 'properties/1' }] }] });
         if (url.endsWith('/sites')) return result({ siteEntry: [{ siteUrl: 'https://example.invalid/' }] });
+        if (url.endsWith('/reports:search')) {
+          const { query } = JSON.parse(options.body);
+          const view = query.match(/FROM (\w+)/)[1].replace(/_(.)/g, (_, c) => c.toUpperCase());
+          const data = {
+            rank: '1',
+            reportDate: { year: 2027, month: 1, day: 4 },
+            brand: 'Example',
+            title: 'Test <bag>',
+            price: { amountMicros: '11000000', currencyCode: 'USD' },
+          };
+          return result({ results: query.includes('price_competitiveness') ? [] : [{ [view]: data }] });
+        }
         if (url.endsWith(':search')) {
           const customer = { currencyCode: 'USD', timeZone: 'America/New_York' };
           return result({
@@ -82,7 +96,11 @@ export async function checkMatchingEditions(p) {
   await p.evaluate(() => sessionStorage.setItem('fullAccess', '1'));
   let baseline;
   for (const team of [false, true]) {
-    if (team) await p.evaluate(() => sessionStorage.setItem('teamTest', '1'));
+    if (team)
+      await p.evaluate(() => {
+        sessionStorage.setItem('teamTest', '1');
+        sessionStorage.setItem('holdGoogle', '1');
+      });
     await p.reload();
     if (!team) {
       await p.waitForSelector('#startSync');
@@ -97,31 +115,60 @@ export async function checkMatchingEditions(p) {
       await p.waitForSelector('#shopForget', { state: 'attached' });
       await p.reload();
     }
+    if (team) {
+      await p.waitForSelector('#shopLine svg');
+      await p.waitForFunction(() => window.resumeGoogle?.length > 0);
+      assert(await p.locator('[data-act=sync]').isDisabled());
+      await p.click('[data-v=tracking]');
+      assert.equal(await p.locator('[data-track]').count(), 4);
+      await p.click('[data-track="3"]');
+      assert.equal(await p.locator('.trackList thead tr:last-child th').count(), 34);
+      await p.evaluate(() => {
+        sessionStorage.removeItem('holdGoogle');
+        window.resumeGoogle.forEach((resolve) => resolve());
+      });
+      await p.waitForFunction(() => !window.__local.auto);
+      assert(await p.locator('[data-track="3"][aria-pressed=true]').isVisible());
+      await p.click('[data-v=home]');
+    }
     const view = await dashboard();
     assert(view.code);
     if (team) assert.deepEqual(view, baseline);
     else baseline = view;
     for (const page of [
       'home',
+      'orders',
       'sales',
-      'site',
       'product',
       'catalog',
-      'orders',
+      'site',
+      'channels',
+      'origins',
+      'arrivals',
+      'devices',
+      'best',
+      'brands',
+      'rivals',
+      'benchmark',
+      'suggested',
+      'exposure',
+      'diagnosis',
+      'custom',
       'camp',
       'hour',
       'region',
       'placement',
       'term',
       'age',
+      'pivot',
       'organic',
       'query',
       'page',
-      'pivot',
       'tracking',
       'saved',
       'source',
     ]) {
+      if (page === 'saved') await p.click('#moreActions summary');
       await p.click(`[data-act=nav][data-v="${page}"]`);
       await p.waitForSelector(`body[data-page="${page}"] #freshness`);
       assert.equal(await p.getByRole('button', { name: '立即更新', exact: true }).count(), 1, page);
@@ -131,14 +178,31 @@ export async function checkMatchingEditions(p) {
         page,
       );
       assert((await p.getByRole('button', { name: '导出 CSV', exact: true }).count()) <= 1, page);
+      const snapshot = ['best', 'brands', 'benchmark', 'suggested', 'diagnosis'].includes(page);
+      if (await p.locator('.insights').count()) {
+        await p.waitForSelector('.insights[data-cutoff]');
+        if (page === 'benchmark') assert.match(await p.innerText('.insights'), /平台暂未返回数据/);
+        if (page === 'best') assert.equal(await p.locator('.insights tbody tr').count(), 1);
+      }
       const text = await p.innerText('#freshness');
       const daily = ['product', 'pivot', 'region', 'placement', 'term', 'age'].includes(page);
       assert.match(
         text,
-        page === 'catalog' ? /快照 2027-01-13/ : daily ? /2027-01-09 20:59:59/ : /23:59:59/,
+        snapshot
+          ? /快照|周榜日期/
+          : page === 'catalog'
+            ? /快照 2027-01-13/
+            : daily
+              ? /2027-01-09 20:59:59/
+              : /23:59:59/,
         page,
       );
       assert.doesNotMatch(await p.innerText('main'), /上次拉取|最近拉取/);
+      if (page === 'custom') {
+        assert.equal(await p.locator('#querySource option').count(), 5);
+        await p.click('#configureQuery');
+        await p.waitForSelector('#shopFields:not([hidden])');
+      }
       if (page === 'organic') {
         await p.click('[data-act=apiFields]');
         await p.click('#getFields');
@@ -175,6 +239,7 @@ export async function checkMatchingEditions(p) {
     await upload('replacement');
     await p.waitForSelector('#connection[open]', { state: 'detached' });
     assert.equal(await savedId(), 'replacement');
+    await p.click('#moreActions summary');
     await p.click('[data-act=connection]');
     await confirmReload('#purge');
     assert.deepEqual(await dashboard(), baseline);

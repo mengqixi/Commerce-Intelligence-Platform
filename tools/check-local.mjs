@@ -21,6 +21,12 @@ assert.equal(pacific('2026-11-01', 1), '2026-10-31 22:00');
 assert.equal(pacific('2026-11-01', 3), '2026-11-01 01:00');
 assert.equal(pacific('2027-03-14', 3), '2027-03-13 23:00');
 assert.equal(pacific('2027-01-01', 2), '2026-12-31 23:00');
+const recent = ranges(dates[0], dates.at(-1), new Set(missing), true);
+assert.deepEqual(
+  recent.flatMap(([a, b]) => days(a, b)).sort(),
+  dates.filter((d) => !missing.includes(d)),
+);
+assert.deepEqual(ranges('2026-12-01', '2027-01-13', new Set(), true)[0], ['2026-12-17', '2027-01-13']);
 const fixture = {
   ga: async () => ({ metadata: { currencyCode: 'USD', timeZone: 'America/Los_Angeles' }, rows: [] }),
   search: async () => [],
@@ -58,13 +64,11 @@ for (const engine of [chromium, webkit]) {
     });
     await p.goto(pathToFileURL(file).href);
     await p.getByText('请选择本机 JSON 文件。').waitFor();
-    await p
-      .locator('#keyInput')
-      .setInputFiles({
-        name: 'bad.json',
-        mimeType: 'application/json',
-        buffer: Buffer.from('{"token_uri":"https://example.invalid/"}'),
-      });
+    await p.locator('#keyInput').setInputFiles({
+      name: 'bad.json',
+      mimeType: 'application/json',
+      buffer: Buffer.from('{"token_uri":"https://example.invalid/"}'),
+    });
     await p.locator('.problem').waitFor();
     assert.deepEqual(errors, []);
     console.log(engine.name(), 'PASS local startup, invalid file rejection, no network');

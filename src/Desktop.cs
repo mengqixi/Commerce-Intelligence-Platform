@@ -9,8 +9,8 @@ using System.Web.Script.Serialization;
 using System.Collections.Generic;
 using Microsoft.Web.WebView2.WinForms;
 using Microsoft.Web.WebView2.Core;
-[assembly: AssemblyVersion("0.5.3.0")]
-[assembly: AssemblyFileVersion("0.5.3.0")]
+[assembly: AssemblyVersion("0.5.4.0")]
+[assembly: AssemblyFileVersion("0.5.4.0")]
 
 static class Launcher {
   [DllImport("user32.dll")] static extern bool SetProcessDpiAwarenessContext(IntPtr value);
@@ -71,6 +71,10 @@ class Dashboard:Form{
 #if TEAM_SYNC
       await core.AddScriptToExecuteOnDocumentCreatedAsync("window.__team=true");
 #endif
+      // Only an explicit, profile-specific local binding may seed a workbook. Never scan for stores or files.
+      string binding=Path.Combine(profile,"tracking-import.txt");
+      bool importEnabled=File.Exists(binding);
+      if(importEnabled)await core.AddScriptToExecuteOnDocumentCreatedAsync("window.__trackingImport=true");
       var shop=new Shopify();
       core.WebMessageReceived+=async(o,r)=>{if(r.Source!=Origin)return;try{
 #else
@@ -86,6 +90,25 @@ class Dashboard:Form{
             return;
           }
 #endif
+          if(data.ContainsKey("trackingImport")){
+            if(!importEnabled || core.Source!=Origin)return;
+            importEnabled=false;
+            try{
+              var info=new FileInfo(binding);
+              if(info.Length>512 || (info.Attributes&FileAttributes.ReparsePoint)!=0)throw new InvalidDataException();
+              var lines=File.ReadAllLines(binding);
+              if(lines.Length!=2 || !System.Text.RegularExpressions.Regex.IsMatch(lines[0],@"^独立站追踪表_[0-9]{4}-[0-9]{2}-[0-9]{2}_更新副本\.xlsx$"))throw new InvalidDataException();
+              var dir=new DirectoryInfo(Path.Combine(Application.StartupPath,"历史记录"));
+              var source=new FileInfo(Path.Combine(dir.FullName,lines[0]));
+              if((dir.Attributes&FileAttributes.ReparsePoint)!=0 || (source.Attributes&FileAttributes.ReparsePoint)!=0 || source.Length>30000000)throw new InvalidDataException();
+              var bytes=File.ReadAllBytes(source.FullName);
+              using(var sha=System.Security.Cryptography.SHA256.Create()){
+                if(BitConverter.ToString(sha.ComputeHash(bytes)).Replace("-","")!=lines[1])throw new InvalidDataException();
+              }
+              core.PostWebMessageAsJson(new JavaScriptSerializer{MaxJsonLength=64000000}.Serialize(new { trackingImport=lines[0], workbook=Convert.ToBase64String(bytes) }));
+            }catch{core.PostWebMessageAsJson("{\"trackingImport\":false}");}
+            return;
+          }
           if(data.ContainsKey("xlsx")){
             var bytes=Convert.FromBase64String(data["xlsx"]);
             if(bytes.Length<4 || bytes[0]!=80 || bytes[1]!=75)throw new InvalidDataException("Excel 文件无效。");
@@ -110,18 +133,36 @@ class Dashboard:Form{
         }catch(Exception ex){if(test)Fail(ex);else MessageBox.Show(this,ex.Message,"导出失败");}};
       if(test)core.NavigationCompleted+=async(o,n)=>{try{
 #if TEAM_SYNC
+        string first="";
         for(int i=0;i<560;i++){
+          if(first=="" && await core.ExecuteScriptAsync("!!document.querySelector('#shopLine svg')")=="true")first=await core.ExecuteScriptAsync("Math.round(performance.now())");
           string ready=await core.ExecuteScriptAsync("!!(window.__local?.team && !__local.auto && __local.shop.meta && !__local.shop.busy && __local.gmc && !__local.shopOnly && !__local.error && !__local.missing.length && __local.shop.coverage?.every(c=>c.saved===c.total) && !document.querySelector('#keyInput') && document.querySelector('#freshness') && !document.querySelector('#freshness .stale') && document.querySelector('[data-v=tracking]') && document.querySelector('#shopLine svg') && document.querySelector('[data-act=sync]:enabled'))");
           if(ready=="true"){
             string summary=await core.ExecuteScriptAsync("document.querySelector('#freshness').innerText");
             if(!summary.Contains("23:59:59"))throw new Exception("Missing reporting cutoff");
             if(await core.ExecuteScriptAsync("document.querySelector('[data-act=connection]').click();!!(document.querySelector('#connection[open]')&&!document.querySelector('#keyInput,#shopSecret')&&!!document.querySelector('#reveal')===__local.team.owner)")!="true")throw new Exception("Team settings");
-            await core.ExecuteScriptAsync("document.querySelector('#dismiss').click();document.querySelector('[data-v=source]').click();let picker=document.querySelector('#rawTable');picker.value='hour';picker.dispatchEvent(new Event('change'));");
-            if(await core.ExecuteScriptAsync("document.querySelector('[data-act=keys]').click();!!(document.querySelector('#freshness').innerText.includes('GMC') && document.querySelector('#connection[open]') && document.querySelector('#keyInput') && document.querySelector('#shopSecret').value==='' && document.querySelector('#restoreTeam'))")!="true")throw new Exception("Key management");
+            await core.ExecuteScriptAsync("document.querySelector('#dismiss').click();document.querySelector('[data-v=source]').click();if(document.querySelector('#rawGrid'))throw Error('Unexpected raw');document.querySelectorAll('[data-provider]')[1].click();");
+            if(await core.ExecuteScriptAsync("document.querySelector('[data-act=keys]').click();!!(document.querySelector('#freshness').innerText.includes('Google Ads') && document.querySelector('#connection[open]') && document.querySelector('#keyInput') && document.querySelector('#shopSecret').value==='' && document.querySelector('#restoreTeam'))")!="true")throw new Exception("Key management");
             await core.ExecuteScriptAsync("document.querySelector('#dismiss').click()");
             for(int j=0;j<60;j++){
               if(await core.ExecuteScriptAsync("!!document.querySelector('#rawGrid tbody tr') && !!document.querySelector('#rawCSV:enabled') && document.querySelector('#rawTable').value==='hour'")=="true"){
-                File.WriteAllText("desktop-check.txt","PASS: team startup, settings, Google, GMC, Shopify, coverage, raw and tracking "+summary);
+                string tables=await core.ExecuteScriptAsync("document.querySelector('[data-v=tracking]').click();Array.from(document.querySelectorAll('[data-track]'),(_,i)=>{document.querySelectorAll('[data-track]')[i].click();return document.querySelectorAll('.trackList tbody tr:first-child td').length===[20,33,34,15][i]}).filter(Boolean).length");
+                string gaps=await core.ExecuteScriptAsync("!!__local.tracking.hasGaps");
+                if(File.Exists(binding) && tables!="4")throw new Exception("Missing tracking sheets");
+                if(Environment.GetEnvironmentVariable("MQX_TEST_INSIGHTS")=="1"){
+                  foreach(var name in new[]{"site","channels","origins","arrivals","devices","best","brands","rivals","benchmark","suggested","exposure","diagnosis"}){
+                    await core.ExecuteScriptAsync("document.querySelector('[data-v="+name+"]').click()");
+                    if(name=="site")continue;
+                    for(int k=0;k<250;k++){
+                      if(await core.ExecuteScriptAsync("!!document.querySelector('.insights[data-cutoff]')")=="true")break;
+                      if(k==249 || await core.ExecuteScriptAsync("!!document.querySelector('.insights:not([data-loading])')")=="true" && await core.ExecuteScriptAsync("!!document.querySelector('.insights[data-cutoff]')")!="true")throw new Exception("Report failed: "+name);
+                      await System.Threading.Tasks.Task.Delay(200);
+                    }
+                    string hasRows=await core.ExecuteScriptAsync("!!document.querySelector('.insights tbody tr')");
+                    summary+=" "+name+"="+hasRows;
+                  }
+                }
+                File.WriteAllText("desktop-check.txt","PASS: team startup, settings, Google, GMC, Shopify, coverage, raw. Chart by "+first+"ms, sheets="+tables+", tracking gaps="+gaps+" "+summary);
                 Result=0;BeginInvoke(new Action(Close));return;
               }
               await System.Threading.Tasks.Task.Delay(200);

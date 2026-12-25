@@ -79,13 +79,38 @@ function archive(bytes) {
   return { files, wb, paths, ids };
 }
 const excelDate = (n) => new Date((n - 25569) * 86400000).toISOString().slice(0, 10);
+// WPS DISPIMG cells can reference pictures already inside the workbook. Never fetch linked images.
+function pictures(files) {
+  const images = new Map();
+  if (!files['xl/cellimages.xml'] || !files['xl/_rels/cellimages.xml.rels']) return images;
+  const targets = new Map(
+    Array.from(xml(files['xl/_rels/cellimages.xml.rels']).documentElement.children, (r) => [
+      attr(r, 'Id'),
+      attr(r, 'Target'),
+    ]),
+  );
+  for (const item of xml(files['xl/cellimages.xml']).documentElement.children) {
+    const id = attr(tag(item, 'xdr:cNvPr'), 'name');
+    const path = targets.get(attr(tag(item, 'a:blip'), 'r:embed'));
+    if (!id || !/^media\/[^/]+\.(?:jpe?g|png)$/i.test(path)) continue;
+    const bytes = files['xl/' + path];
+    if (!bytes || bytes.length > 2000000) continue;
+    let text = '';
+    for (let i = 0; i < bytes.length; i += 24576)
+      text += btoa(String.fromCharCode(...bytes.subarray(i, i + 24576)));
+    images.set(id, `data:image/${/png$/i.test(path) ? 'png' : 'jpeg'};base64,${text}`);
+  }
+  return images;
+}
 export function parseBook(bytes) {
   const { files, paths } = archive(bytes),
     strings = files['xl/sharedStrings.xml']
       ? Array.from(xml(files['xl/sharedStrings.xml']).documentElement.children, (x) => x.textContent)
       : [];
   let anchored = false;
-  const manual = {},
+  const images = pictures(files),
+    extras = { 1: new Map(), 2: new Map() },
+    manual = {},
     starts = {},
     chosen = {},
     base = [],
@@ -98,17 +123,25 @@ export function parseBook(bytes) {
     for (const row of tag(sheet, 'sheetData').children) {
       const line = Number(attr(row, 'r')),
         r = {};
-      if ([1, 2, 4].includes(i) && line > 5) break;
+      if (i === 4 && line > 5) break;
       for (const c of row.children) {
         if (c.localName !== 'c') continue;
         const type = attr(c, 't'),
           v = tag(c, 'v')?.textContent;
+        if (i <= 2 && line > 4 && type === 'e') continue;
         const value = type === 'inlineStr' ? tag(c, 'is')?.textContent : type === 's' ? strings[v] : v;
         if (value == null || value === '') continue;
         r[column(c)] = value;
         if (line <= 5) header[attr(c, 'r')] = value;
       }
       if (line <= 1) continue;
+      if (i <= 2 && line > 4 && Number.isInteger(+r.A) && +r.A >= 36526 && +r.A <= 73050) {
+        const cols = letters.slice(17, i === 1 ? 20 : 33);
+        extras[i].set(
+          excelDate(+r.A),
+          cols.map((k) => r[k]),
+        );
+      }
       if (keys[i] && r[keys[i]]) {
         const n = Number(r[keys[i]]);
         if (!Number.isInteger(n) || n < 36526 || n > 73050) fail(names[i - 1] + ' 的日期格式不匹配');
@@ -119,6 +152,8 @@ export function parseBook(bytes) {
       if (((i === 3 && line > 2) || i === 10) && r.B && r.D && r.B !== '守门数据行')
         (i === 3 ? products : base).push({
           line,
+          year: r.A,
+          picture: i === 3 ? images.get(r.E?.match(/DISPIMG\("([^"]+)"/)?.[1]) : undefined,
           slug: r.B,
           spu: r.D,
           title: r.C || '',
@@ -150,8 +185,9 @@ export function parseBook(bytes) {
     ![...manual[12].values()].flat().some((r) => r.E === 'session_start' && r.F != null)
   )
     fail('请检查产品映射及漏斗事件列 E、人数列 F');
+  const originalSlug = chosen[2];
   for (const i of [2, 4]) if (!base.some((p) => p.slug === chosen[i])) chosen[i] = base[0].slug;
-  return { manual, starts, chosen, base, products, anchored };
+  return { manual, starts, chosen, base, products, anchored, extras, originalSlug };
 }
 const create = (node, name) => node.ownerDocument.createElementNS(node.namespaceURI, name);
 function cell(row, col) {

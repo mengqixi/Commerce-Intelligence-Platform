@@ -1,0 +1,318 @@
+import { analytics, merchantAccount, digest, shift, cutoff } from './google.mjs';
+import { csvCell } from './raw-view.mjs';
+
+// US Google product taxonomy 3032 = Handbags. Only these fixed read-only views are allowed.
+const category = "report_country_code = 'US' AND report_category_id = 3032";
+const weekly = (brand) => ({
+  title: brand ? '热销品牌' : '热销商品',
+  view: brand ? 'best_sellers_brand_view' : 'best_sellers_product_cluster_view',
+  scope: '美国 · 手提包 · 周榜前 100',
+  snapshot: true,
+  select: 'report_date, report_granularity, report_country_code, report_category_id',
+  where: `report_granularity = 'WEEKLY' AND ${category} ORDER BY rank LIMIT 100`,
+  fields: {
+    rank: '排名',
+    ...(!brand && { title: '商品' }),
+    brand: '品牌',
+    previousRank: '上周排名',
+    relativeDemand: '相对需求',
+    relativeDemandChange: '需求变化',
+  },
+});
+const traffic = (dimension, title) => ({
+  title,
+  dimension,
+  scope: 'GA4',
+  fields: {
+    [dimension]: title,
+    activeUsers: '活跃用户',
+    newUsers: '新用户',
+    sessions: '会话',
+    engagedSessions: '互动会话',
+    engagementRate: '互动率',
+    bounceRate: '跳出率',
+    screenPageViews: '浏览量',
+    ecommercePurchases: '购买次数',
+    purchaseRevenue: '购买收入（美元）',
+  },
+});
+export const reports = {
+  channels: traffic('sessionDefaultChannelGroup', '流量渠道'),
+  origins: traffic('sessionSourceMedium', '来源与媒介'),
+  arrivals: traffic('landingPage', '着陆页'),
+  devices: traffic('deviceCategory', '设备'),
+  best: weekly(false),
+  brands: weekly(true),
+  rivals: {
+    title: '竞争商家',
+    view: 'competitive_visibility_competitor_view',
+    scope: '美国 · 手提包',
+    select: 'report_country_code, report_category_id',
+    where: `date BETWEEN '{from}' AND '{to}' AND ${category}`,
+    fields: {
+      rank: '排名',
+      domain: '商家域名',
+      isYourDomain: '本店',
+      trafficSource: '流量',
+      pageOverlapRate: '页面重叠率',
+      higherPositionRate: '对方排名更高',
+      relativeVisibility: '相对可见度',
+    },
+  },
+  benchmark: {
+    title: '市场基准价',
+    view: 'price_competitiveness_product_view',
+    scope: '美国 · 当前基准',
+    snapshot: true,
+    select: 'id, report_country_code',
+    where: "report_country_code = 'US'",
+    fields: { offerId: '商品 ID', title: '商品', price: '当前价', benchmarkPrice: '市场基准价' },
+  },
+  suggested: {
+    title: '建议售价',
+    view: 'price_insights_product_view',
+    scope: 'GMC · 定价建议',
+    snapshot: true,
+    select: 'id',
+    fields: {
+      offerId: '商品 ID',
+      title: '商品',
+      price: '当前价',
+      suggestedPrice: '建议价',
+      effectiveness: '预期效果',
+    },
+  },
+  exposure: {
+    title: '免费与付费展示',
+    view: 'product_performance_view',
+    scope: '美国 · GMC',
+    where: "date BETWEEN '{from}' AND '{to}' AND customer_country_code='US'",
+    fields: {
+      offerId: '商品 ID',
+      title: '商品',
+      marketingMethod: '展示方式',
+      impressions: '曝光',
+      clicks: '点击',
+      clickThroughRate: '点击率',
+    },
+  },
+  diagnosis: {
+    title: '商品诊断',
+    view: 'product_view',
+    scope: 'GMC · 商品状态',
+    select: 'id',
+    snapshot: true,
+    fields: { offerId: '商品 ID', title: '商品', clickPotential: '点击潜力', itemIssues: '商品问题' },
+  },
+};
+const words = {
+  VERY_LOW: '很低',
+  LOW: '低',
+  MEDIUM: '中',
+  HIGH: '高',
+  VERY_HIGH: '很高',
+  SINKER: '下降',
+  FLAT: '持平',
+  RISER: '上升',
+  ADS: '广告',
+  ORGANIC: '自然',
+  ALL: '全部',
+  FREE: '免费',
+  FREE_LISTINGS: '免费展示',
+  SHOPPING_ADS: '购物广告',
+};
+const percent = new Set([
+  'engagementRate',
+  'bounceRate',
+  'clickThroughRate',
+  'higherPositionRate',
+  'pageOverlapRate',
+  'relativeVisibility',
+]);
+const numeric = new Set(['rank', 'previousRank', 'impressions', 'clicks']);
+function value(key, v) {
+  if (key === 'itemIssues')
+    return (
+      v
+        ?.map((x) => x.code || x.description)
+        .filter(Boolean)
+        .join('、') || '—'
+    );
+  if (v == null) return null;
+  if (key === 'isYourDomain') return v ? '是' : '否';
+  if (key.toLowerCase().endsWith('price'))
+    return v.amountMicros == null ? null : `${v.currencyCode} ${(Number(v.amountMicros) / 1e6).toFixed(2)}`;
+  if (numeric.has(key)) return Number(v);
+  if (
+    [
+      'trafficSource',
+      'marketingMethod',
+      'relativeDemand',
+      'relativeDemandChange',
+      'clickPotential',
+      'effectiveness',
+    ].includes(key)
+  )
+    return words[v] || v;
+  return v;
+}
+export async function marketRows(spec, from, to, { get, base, account }) {
+  const fields = Object.keys(spec.fields);
+  const cols = fields.map((k) => k.replace(/[A-Z]/g, (c) => '_' + c.toLowerCase()));
+  if (spec.select) cols.unshift(spec.select);
+  const where = spec.where?.replace('{from}', from).replace('{to}', to);
+  const query = `SELECT ${cols.join(', ')} FROM ${spec.view}${where ? ' WHERE ' + where : ''}`;
+  const name = spec.view.replace(/_(.)/g, (_, c) => c.toUpperCase());
+  let pageToken, week;
+  const rows = [],
+    seen = new Set();
+  do {
+    if (seen.has(pageToken)) throw Error('GMC 分页重复');
+    seen.add(pageToken);
+    const page = await get(base + 'reports/v1/' + account + '/reports:search', {
+      query,
+      pageSize: 1000,
+      pageToken,
+    });
+    for (const entry of page.results || []) {
+      const r = entry[name];
+      if (!r) throw Error('GMC 返回格式异常');
+      if (r.reportDate) {
+        const { year, month, day } = r.reportDate;
+        week = [year, month, day].map((x) => String(x).padStart(2, '0')).join('-');
+      }
+      rows.push(fields.map((k) => value(k, r[k])));
+    }
+    pageToken = page.nextPageToken;
+  } while (pageToken);
+  return { rows, week };
+}
+export async function readInsight(page, from, to, credential, account, login, storage, refresh) {
+  const spec = reports[page];
+  if (!spec || !/^\d{4}-\d\d-\d\d$/.test(from) || !/^\d{4}-\d\d-\d\d$/.test(to) || from > to)
+    throw Error('日期无效');
+  const day = shift(cutoff(), 4);
+  const key = 'insight:1:' + page + ':' + (spec.snapshot ? 'snapshot' : from + ':' + to);
+  const [saved] = await storage([key]);
+  if (!refresh && saved && (!spec.snapshot || saved.day === day)) return saved;
+  try {
+    let result;
+    if (spec.dimension) {
+      const api = await login();
+      result = await analytics(api, from, to, [spec.dimension], Object.keys(spec.fields).slice(1));
+      result.rows.sort((a, b) => b[3] - a[3]);
+    } else {
+      if (!account || !credential) throw Error('请先连接 GMC 并同步商品目录');
+      const service = await merchantAccount(credential);
+      if ((await digest(service.account)) !== account) throw Error('GMC 账号已变更');
+      result = await marketRows(spec, from, to, service);
+    }
+    const report = { ...result, day };
+    await storage([], [[key, report]]);
+    return report;
+  } catch (error) {
+    if (saved) return { ...saved, problem: error.message };
+    throw error;
+  }
+}
+export function insightView(root, page, from, to, local, esc, sendCSV) {
+  const spec = reports[page],
+    keys = Object.keys(spec.fields),
+    headers = Object.values(spec.fields);
+  root.innerHTML = `<section class="special list insights"><div class="rawTools"><strong>${spec.scope}</strong><div class="grow"></div><input id="insightSearch" type="search" placeholder="搜索当前表" aria-label="搜索当前表"><button id="insightCSV" disabled>导出 CSV</button></div><small role="status"></small><div class="scroller"></div><div class="rawTools"></div></section>`;
+  const panel = root.firstElementChild,
+    search = panel.querySelector('input'),
+    csv = panel.querySelector('button'),
+    note = panel.querySelector('small'),
+    grid = panel.querySelector('.scroller'),
+    pager = panel.lastElementChild;
+  panel.dataset.range = from + '|' + to;
+  let rows = [],
+    offset = 0,
+    sort = -1,
+    direction = 1,
+    active = [];
+  const format = (v, i) =>
+    v == null
+      ? '—'
+      : percent.has(keys[i])
+        ? (100 * v).toFixed(2) + '%'
+        : typeof v === 'number'
+          ? v.toLocaleString('zh-CN', { maximumFractionDigits: 2 })
+          : v;
+  function paint() {
+    const q = search.value.trim().toLowerCase();
+    active = rows.filter((r) => !q || r.join(' ').toLowerCase().includes(q));
+    if (sort >= 0)
+      active.sort(
+        (a, b) =>
+          String(a[sort] ?? '').localeCompare(String(b[sort] ?? ''), 'zh-CN', { numeric: true }) * direction,
+      );
+    grid.innerHTML = `<table><thead><tr>${headers.map((h, i) => `<th><button data-column="${i}">${h}${sort === i ? (direction === 1 ? ' ↑' : ' ↓') : ''}</button></th>`).join('')}</tr></thead><tbody>${active
+      .slice(offset, offset + 25)
+      .map((row) => `<tr>${row.map((v, i) => `<td>${esc(format(v, i))}</td>`).join('')}</tr>`)
+      .join('')}</tbody></table>`;
+    pager.innerHTML =
+      `${active.length} 条` +
+      (active.length > 25
+        ? `<div class="grow"></div><button ${offset ? '' : 'disabled'}>上一页</button>${offset / 25 + 1} / ${Math.ceil(active.length / 25)}<button ${offset + 25 >= active.length ? 'disabled' : ''}>下一页</button>`
+        : '');
+    csv.disabled = !active.length;
+  }
+  grid.onclick = (e) => {
+    const b = e.target.closest('button');
+    if (!b) return;
+    const i = +b.dataset.column;
+    direction = sort === i ? -direction : 1;
+    sort = i;
+    offset = 0;
+    paint();
+  };
+  pager.onclick = (e) => {
+    if (e.target.tagName === 'BUTTON') {
+      offset += e.target === pager.lastElementChild ? 25 : -25;
+      paint();
+    }
+  };
+  search.oninput = () => {
+    offset = 0;
+    paint();
+  };
+  csv.onclick = () =>
+    sendCSV(
+      `${spec.title}_${panel.dataset.date || to}.csv`,
+      '\ufeff' +
+        [headers, ...active.map((r) => r.map((v, i) => (percent.has(keys[i]) ? format(v, i) : v)))]
+          .map((r) => r.map(csvCell).join(','))
+          .join('\r\n'),
+    );
+  async function load(refresh) {
+    note.textContent = '正在读取…';
+    panel.dataset.loading = 'true';
+    try {
+      const result = await local.insight(page, from, to, refresh);
+      if (!panel.isConnected) return;
+      rows = result.rows;
+      offset = 0;
+      panel.dataset.date = spec.snapshot ? result.week || result.day : to;
+      panel.dataset.cutoff = spec.snapshot
+        ? (result.week ? '周榜日期 ' : '快照 ') + panel.dataset.date
+        : `数据截至 ${to} 23:59:59`;
+      note.textContent = result.problem
+        ? '已保留缓存 · ' + result.problem
+        : !rows.length
+          ? '平台暂未返回数据'
+          : result.warning
+            ? 'GA4 提示阈值、采样或合并。'
+            : '';
+      paint();
+    } catch (e) {
+      note.textContent = e.message;
+    } finally {
+      delete panel.dataset.loading;
+      if (panel.isConnected) local.fresh();
+    }
+  }
+  local.reloadInsight = () => panel.isConnected && !panel.dataset.loading && load(true);
+  load(false);
+}

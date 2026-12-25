@@ -52,7 +52,7 @@ function matchProduct(book, r) {
   return { ...r, A: product?.slug || '未匹配' };
 }
 const key = (type, d) => `tracking:1:${type}:${d}`;
-export async function fillTracking(book, end, { storage, google, shop, progress }, force = false) {
+export async function fillTracking(book, end, { storage, google, shop, progress, cacheOnly }, force = false) {
   const data = {},
     issues = [],
     coverage = [],
@@ -88,7 +88,7 @@ export async function fillTracking(book, end, { storage, google, shop, progress 
         if (!force && (!c.provisional || date > cutoff())) settled.add(date);
       }),
     );
-    for (const [a, b] of ranges(start, end, settled)) {
+    for (const [a, b] of cacheOnly ? [] : ranges(start, end, settled)) {
       progress(`${sources[type]}　${a} 至 ${b}`);
       try {
         let res;
@@ -159,6 +159,26 @@ function deliver(bytes, end, partial) {
   link.click();
   setTimeout(() => URL.revokeObjectURL(url), 60000);
 }
+function readBoundBook() {
+  const bridge = window.chrome.webview;
+  return new Promise((resolve, reject) => {
+    const done = (data) => {
+      clearTimeout(timer);
+      bridge.removeEventListener('message', receive);
+      if (!data?.trackingImport) return reject(Error('无法读取绑定的副本，请重新选择原表。'));
+      resolve({
+        name: data.trackingImport,
+        bytes: Uint8Array.from(atob(data.workbook), (c) => c.charCodeAt(0)),
+      });
+    };
+    const receive = ({ data }) => {
+      if (data?.trackingImport !== undefined) done(data);
+    };
+    const timer = setTimeout(() => done(), 10000);
+    bridge.addEventListener('message', receive);
+    bridge.postMessage(JSON.stringify({ trackingImport: 'read' }));
+  });
+}
 export function tracking(deps) {
   const { storage } = deps;
   let template,
@@ -169,42 +189,65 @@ export function tracking(deps) {
     message = '',
     error = '',
     busy = false,
+    loading = false,
     root,
     esc,
     from,
-    until,
-    period = 0;
+    until;
   const $ = (s) => root?.querySelector(s);
   const active = () => root?.isConnected && document.body.dataset.page === 'tracking';
   function progress(msg) {
     message = msg;
     if (active() && $('#trackStatus')) $('#trackStatus').textContent = msg;
   }
+  async function loadBook(file) {
+    const [saved, skip] = file ? [] : await storage(['trackingBook', 'skipImport']);
+    const next = file
+      ? { name: file.name, bytes: new Uint8Array(await file.arrayBuffer()) }
+      : saved || (deps.importEnabled && !skip ? await readBoundBook() : null);
+    if (!next) return;
+    const parsed = next.parsedV2 || parseBook(next.bytes);
+    if (Object.values(parsed.starts).some((d) => d > end)) throw Error('原表开始日期晚于美西昨天');
+    if (!next.parsedV2)
+      await storage(
+        [],
+        [
+          ['trackingBook', { ...next, parsedV2: parsed }],
+          ['skipImport', true],
+        ],
+      );
+    template = next;
+    book = parsed;
+    from = until = null;
+    report = await fillTracking(book, end, { ...deps, cacheOnly: true });
+    render();
+  }
+  async function preview() {
+    loading = true;
+    end = shift(cutoff(), 3);
+    try {
+      await loadBook();
+    } catch (e) {
+      error = e.message || '无法读取原表';
+    } finally {
+      loading = false;
+      render();
+      deps.lock();
+    }
+  }
   async function refresh(file, force = false) {
-    if (busy || deps.blocked()) return;
+    if (busy || deps.blocked() || (!file && !book)) {
+      render();
+      return;
+    }
     busy = true;
     error = '';
     deps.lock();
-    progress(file ? '正在核对原表结构…' : '检查原表缺口…');
+    progress(file ? '正在核对原表结构…' : '正在补齐数据…');
     render();
     try {
-      const saved = file
-        ? { name: file.name, bytes: new Uint8Array(await file.arrayBuffer()) }
-        : template || (await storage(['trackingBook']))[0];
-      if (!saved) {
-        message = '';
-        return;
-      }
       end = shift(cutoff(), 3);
-      if (file || !book) {
-        const parsed = parseBook(saved.bytes);
-        if (Object.values(parsed.starts).some((d) => d > end)) throw Error('原表开始日期晚于美西昨天');
-        if (file) await storage([], [['trackingBook', saved]]);
-        template = saved;
-        book = parsed;
-        report = null;
-        from = until = null;
-      }
+      if (file) await loadBook(file);
       report = await fillTracking(book, end, { ...deps, progress }, force);
       const gaps = report.coverage.reduce((s, c) => s + c.missing.length, 0);
       message = gaps ? `还缺 ${gaps} 份日报，已保留可用数据` : '六项来源已齐全';
@@ -221,8 +264,70 @@ export function tracking(deps) {
   function render() {
     if (!active()) return;
     window.__local?.fresh?.();
-    const disabled = busy || deps.blocked() ? 'disabled' : '';
-    root.innerHTML = `<section class="trackHead"><div><h2>${esc(template?.name || '导入独立站追踪表')}</h2><small role="status" id="trackStatus">${esc(message || '仅保存在这台电脑，原文件不会被改写。')}</small></div><div class="grow"></div><input type="file" id="trackFile" accept=".xlsx" hidden><button id="trackImport" ${disabled} class="${template ? '' : 'primary'}">${template ? '更换原表' : '选择原表'}</button>${template ? `<button class="primary" id="trackExport" ${disabled || (!report ? 'disabled' : '')}>导出 Excel 副本</button>` : ''}</section>${error ? `<div class="trackError">${esc(error)}</div>` : ''}`;
+    const disabled = busy || loading || deps.blocked() ? 'disabled' : '';
+    const traffic = tab === 3,
+      steps = tab === 4;
+    const metrics = steps ? stages : traffic ? labels.slice(0, 14) : labels;
+    const extra =
+      tab === 1
+        ? ['在售库存', '在途库存', '生产中']
+        : tab === 2
+          ? [
+              '大类排名',
+              '小类排名',
+              '售价',
+              '评分',
+              '评论数',
+              '优惠券',
+              '促销形式',
+              '在售库存',
+              '在途库存',
+              '生产中',
+              '1',
+              '2',
+              '3',
+              '4',
+              '5',
+              '分析与优化',
+            ]
+          : [];
+    const headings = traffic
+      ? ['年份', 'Handle', '商品名称', 'SPU', '图片', '排序', ...metrics, ...metrics]
+      : ['日期', '星期', ...metrics, ...extra];
+    const groups = traffic
+      ? [
+          ['商品资料', 6],
+          ['近 7 天 · 销售', 5],
+          ['近 7 天 · 广告', 9],
+          ['本月至今 · 销售', 5],
+          ['本月至今 · 广告', 9],
+        ]
+      : steps
+        ? [
+            ['日期', 2],
+            ['转化漏斗', 5],
+            ['转化率', 8],
+          ]
+        : [
+            ['日期', 2],
+            [tab === 1 ? '店铺表现' : '单品表现', 5],
+            ['广告表现', 10],
+            ...(tab === 1
+              ? [['库存', 3]]
+              : [
+                  ['商品信息', 7],
+                  ['库存', 3],
+                  ['运营记录', 6],
+                ]),
+          ];
+    const bands = groups.map(([name, n]) => `<th colspan="${n}" scope="colgroup">${name}</th>`).join('');
+    const tabsBar = `<div class="tabs trackTabs">${tabs.map((t, i) => `<button class="tab" data-track="${i + 1}" aria-pressed="${i + 1 === tab}">${t}</button>`).join('')}</div>`;
+    root.innerHTML = `${tabsBar}<section class="list trackList"><div class="trackHead"><div class="trackFilter"></div><div class="grow"></div><small role="status" id="trackStatus">${esc(loading ? '正在读取原表…' : busy || !template || report?.coverage.some((c) => c.missing.length) ? message : '')}</small><input type="file" id="trackFile" accept=".xlsx" hidden><button id="trackImport" ${disabled} class="${template ? '' : 'primary'}">${template ? '更换原表' : '选择原表'}</button>${template ? `<button class="primary" id="trackExport" ${disabled || (!report ? 'disabled' : '')}>导出 Excel</button>` : ''}</div>${error ? `<div class="trackError">${esc(error)}</div>` : ''}<div class="scroller"><table><thead><tr class="trackBands">${bands}</tr><tr>${headings.map((k) => `<th>${k}</th>`).join('')}</tr></thead><tbody></tbody></table></div></section>`;
+    for (const btn of root.querySelectorAll('[data-track]'))
+      btn.onclick = () => {
+        tab = Number(btn.dataset.track);
+        render();
+      };
     $('#trackImport').onclick = () => $('#trackFile').click();
     $('#trackFile').onchange = (e) => {
       const f = e.target.files[0];
@@ -236,10 +341,8 @@ export function tracking(deps) {
       }
     };
     if (!template) {
-      root.insertAdjacentHTML(
-        'beforeend',
-        `<section class="special trackIntro"><h2>四张经营报表</h2><p>首次选择团队维护的 .xlsx 文件。记住 Shopify 和 Google 授权后，每次打开会自动检查缺失日期。</p><div>${tabs.map((t, i) => `<article><strong>${t}</strong><p>${['按日核对店铺会话、订单、销售和花费', '选择产品链接，查看销售与广告效果', '对比近 7 天和本月至今', '查看从访问到购买的五个环节'][i]}</p></article>`).join('')}</div></section>`,
-      );
+      $('.trackList tbody').innerHTML =
+        `<tr><td colspan="${headings.length}">${loading ? '正在读取…' : '首次使用，请先选择追踪表（.xlsx）'}</td></tr>`;
       return;
     }
     $('#trackExport').onclick = async () => {
@@ -264,27 +367,17 @@ export function tracking(deps) {
     };
     if (!report) return;
     const { coverage, data } = report;
-    const details = `<details class="trackInfo" ${coverage.some((c) => c.missing.length) ? 'open' : ''}><summary>同步明细与计算口径</summary><div>${coverage.map((c) => `<span>${c.name}　原表 ${c.manual} 天，接口 ${c.api} 天${c.missing.length ? `，缺 ${c.missing.length} 天，首缺 ${c.missing[0]}` : ''}</span>`).join('')}</div><p>以原表已有来源日期为准。新补店铺广告按美西小时合并，链接广告按美东账户日（通常美西 21 时结束）。最近 3 天 Google 数据可能修订。店铺销量沿用原表的商品订单数合计。单品销售额取毛销售额，广告销售额取 Google Ads 最后点击的净销售额。库存、排名、评论与运营备注保留在 Excel，外部链接和已有公式错误需人工核对。</p><button id="trackRecheck" ${disabled}>重新核对接口数据</button></details>`;
-    root.insertAdjacentHTML(
-      'beforeend',
-      `<div class="tabs trackTabs">${tabs.map((t, i) => `<button class="tab" data-track="${i + 1}" aria-pressed="${i + 1 === tab}">${t}</button>`).join('')}</div><section class="list trackList"><div class="trackFilter"></div><div class="scroller"></div></section>${details}`,
-    );
+    const details = `<details class="trackInfo"><summary>原表与同步明细</summary><p>${esc(template.name)}</p><div>${coverage.map((c) => `<span>${c.name}　原表 ${c.manual} 天，接口 ${c.api} 天${c.missing.length ? `，缺 ${c.missing.length} 天，首缺 ${c.missing[0]}` : ''}</span>`).join('')}</div><p>以原表已有来源日期为准。新补店铺广告按美西小时合并，链接广告按美东账户日（通常美西 21 时结束）。最近 3 天 Google 数据可能修订。店铺销量沿用原表的商品订单数合计。单品销售额取毛销售额，广告销售额取 Google Ads 最后点击的净销售额。库存、排名、评论与运营备注仅显示原表已有值，切换单品后留空。外部链接和已有公式错误需人工核对。</p><button id="trackRecheck" ${disabled}>重新核对接口数据</button></details>`;
+    root.insertAdjacentHTML('beforeend', details);
     $('#trackRecheck').onclick = () => {
       if (confirm('重新读取全部接口补入的日期？原表已有日期仍保持不变。')) refresh(null, true);
     };
-    for (const btn of root.querySelectorAll('[data-track]'))
-      btn.onclick = () => {
-        tab = Number(btn.dataset.track);
-        render();
-      };
     const filter = $('.trackFilter'),
-      slug = book.chosen[tab],
-      traffic = tab === 3,
-      steps = tab === 4;
+      slug = book.chosen[tab];
     const start = book.starts[tab],
       last = until && until >= start && until <= end ? until : end,
       first = from && from >= start && from <= last ? from : start;
-    const dates = traffic ? periods(end)[period] : days(first, last);
+    const dates = traffic ? periods(end) : days(first, last);
     if (slug) {
       filter.innerHTML = `<select id="trackProduct" aria-label="选择产品链接">${book.base.map((p) => `<option value="${esc(p.slug)}" ${p.slug === slug ? 'selected' : ''}>${esc(p.spu + '　' + p.title)}</option>`).join('')}</select>`;
       $('#trackProduct').onchange = (e) => {
@@ -293,11 +386,7 @@ export function tracking(deps) {
       };
     }
     if (traffic) {
-      filter.innerHTML = `<select id="trackPeriod" aria-label="产品流量时间范围"><option value="0">近 7 天</option><option value="1" ${period ? 'selected' : ''}>本月至今</option></select><small>${dates[0]} 至 ${end}　${book.products.length} 条链接</small>`;
-      $('#trackPeriod').onchange = (e) => {
-        period = Number(e.target.value);
-        render();
-      };
+      filter.innerHTML = `<small>${book.products.length} 条链接</small>`;
     } else {
       filter.insertAdjacentHTML(
         'beforeend',
@@ -316,19 +405,25 @@ export function tracking(deps) {
         render();
       };
     }
-    const metrics = steps ? stages : traffic ? labels.slice(0, 14) : labels;
-    const tableRows = traffic
-      ? book.products.map((p) => [p.spu, p.title, summarize(data, dates, p.slug)])
+
+    const cell = (v) => `<td title="${esc(v ?? '')}">${esc(v ?? '—')}</td>`;
+    const numbers = (values) => metrics.map((k, i) => `<td>${fmt(values[i], k)}</td>`).join('');
+    $('.trackList tbody').innerHTML = traffic
+      ? book.products
+          .map(
+            (p) =>
+              `<tr>${[p.year, p.slug, p.title, p.spu].map(cell).join('')}<td>${p.picture ? `<img alt="商品图" loading="lazy" width="42" height="42" src="${esc(p.picture)}">` : '—'}</td>${cell(p.sort)}${dates.map((range) => numbers(summarize(data, range, p.slug))).join('')}</tr>`,
+          )
+          .join('')
       : dates
           .reverse()
-          .map((d) => [
-            d,
-            '周' + '日一二三四五六'[new Date(d).getUTCDay()],
-            steps ? funnel(data, d, slug) : summarize(data, [d], slug),
-          ]);
-    $('.scroller').innerHTML =
-      `<table><thead><tr>${[...(traffic ? ['SPU', '商品名称'] : ['日期', '星期']), ...metrics].map((k) => `<th>${k}</th>`).join('')}</tr></thead><tbody>${tableRows.map(([a, b, values]) => `<tr><td>${esc(a)}</td><td title="${esc(b)}">${esc(b)}</td>${metrics.map((k, i) => `<td>${fmt(values[i], k)}</td>`).join('')}</tr>`).join('')}</tbody></table>`;
-    $('.trackList').insertAdjacentHTML(
+          .map((d) => {
+            const values = steps ? funnel(data, d, slug) : summarize(data, [d], slug);
+            const cached = tab === 2 && slug !== book.originalSlug ? null : book.extras[tab]?.get(d);
+            return `<tr>${cell(d)}${cell('周' + '日一二三四五六'[new Date(d).getUTCDay()])}${numbers(values)}${extra.map((_, i) => cell(cached?.[i])).join('')}</tr>`;
+          })
+          .join('');
+    $('.trackInfo').insertAdjacentHTML(
       'beforeend',
       `<p>${steps ? '按着陆页、渠道和事件汇总 GA4 活跃用户，跨渠道可能重复。' : tab === 1 ? '广告订单与销售额取 Shopify 最后点击归因。' : '链接广告按美东账户日统计。广告订单与销售额取 Shopify 最后点击归因。'}　— 表示缺数据或比率无分母。筛选仅用于预览，导出包含全部日期和所有工作表。</p>`,
     );
@@ -370,6 +465,10 @@ export function tracking(deps) {
     get busy() {
       return busy;
     },
+    get hasGaps() {
+      return report?.coverage.some((c) => c.missing.length);
+    },
+    preview,
     refresh,
     render,
     view(el, escape) {

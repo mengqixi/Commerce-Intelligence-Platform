@@ -10,6 +10,7 @@ export const metrics = {
   orders: '广告购买转化',
   cvr: '点击转化率',
   cpa: 'CPA',
+  cpm: 'CPM',
   views: '商品浏览',
   carts: '加购次数',
   cartRate: '加购率',
@@ -38,16 +39,9 @@ export const dims = {
   interest: '兴趣',
   intent: '购买意向',
 };
-export const adKeys = Object.keys(metrics).slice(0, 10),
-  siteKeys = Object.keys(metrics).slice(10);
-export const names = [
-  '云朵托特包',
-  '月牙腋下包',
-  '复古邮差包',
-  '水桶手提包',
-  '迷你马鞍包',
-  '通勤波士顿包',
-];
+export const adKeys = Object.keys(metrics).slice(0, 11),
+  siteKeys = Object.keys(metrics).slice(11);
+export const names = ['云朵托特包', '月牙腋下包', '复古邮差包', '水桶手提包', '迷你马鞍包', '通勤波士顿包'];
 export const colors = {
   BK: ['曜石黑', '#373636'],
   BR: ['焦糖棕', '#a2643e'],
@@ -87,6 +81,7 @@ export function total(rows) {
     ctr: ratio('clicks', 'imps'),
     cpc: ratio('cost', 'clicks'),
     cpa: ratio('cost', 'orders'),
+    cpm: a.imps && a.cost != null ? (1000 * a.cost) / a.imps : null,
     cvr: ratio('orders', 'clicks'),
     cartRate: ratio('carts', 'views'),
     buyRate: ratio('buys', 'views'),
@@ -129,8 +124,7 @@ export function createDemoSource() {
       for (const [v, device] of devices.entries()) {
         const { spu, sku, color, i, j } = p,
           base = { date, spu, sku, color, device };
-        const demand =
-          [1, 0.86, 0.72, 0.57, 0.43, 0.38][i] * [1, 0.75, 0.48][j] * [1, 0.52, 0.16][v] * lift;
+        const demand = [1, 0.86, 0.72, 0.57, 0.43, 0.38][i] * [1, 0.75, 0.48][j] * [1, 0.52, 0.16][v] * lift;
         let paid = 0;
         for (const [m, c] of [i < 3 ? 0 : 2, i % 2 ? 3 : 1].entries()) {
           const imps = round(2450 * demand * (m ? 0.6 : 1) * (0.64 + 0.72 * rnd())),
@@ -169,16 +163,7 @@ export function createDemoSource() {
       [3, 2, 1, 1, 1, 2, 4, 6, 9, 11, 10, 9, 13, 14, 10, 8, 9, 12, 16, 18, 19, 15, 11, 6],
     ],
     region: [
-      [
-        '加利福尼亚州',
-        '纽约州',
-        '得克萨斯州',
-        '佛罗里达州',
-        '华盛顿州',
-        '伊利诺伊州',
-        '新泽西州',
-        '其他州',
-      ],
+      ['加利福尼亚州', '纽约州', '得克萨斯州', '佛罗里达州', '华盛顿州', '伊利诺伊州', '新泽西州', '其他州'],
       [25, 18, 16, 12, 8, 6, 5, 10],
     ],
     placement: [

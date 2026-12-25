@@ -101,6 +101,10 @@ export async function shopView(root, s, { dates, from, to }, { esc, sendCSV, cha
     sort: stat ? 'net' : page === 'orders' ? 'time' : 'stock',
     asc: false,
   });
+  if (s.openShopFields) {
+    options.open = true;
+    delete s.openShopFields;
+  }
   const keys = options.keys.filter((k) => [...dims, ...metrics].includes(k)),
     selected = dims.filter((d) => keys.includes(d)),
     measures = metrics.filter((m) => keys.includes(m));

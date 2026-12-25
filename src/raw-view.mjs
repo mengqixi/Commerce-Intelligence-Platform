@@ -2,6 +2,7 @@ import { dailyAds } from './live.mjs';
 const stamp = (v) =>
   v ? new Date(v).toLocaleString('sv-SE', { timeZone: 'America/Los_Angeles' }).slice(0, 16) : '暂无时间';
 const shift = (d, n) => new Date(Date.parse(d) + 86400000 * n).toISOString().slice(0, 10);
+const endDate = (date, ads = false) => date + (ads ? ' 20:59:59' : ' 23:59:59');
 export function freshness(el, db, local, state, usingShop, selectedEnd) {
   el.replaceChildren();
   function label(text, warning = false) {
@@ -20,10 +21,92 @@ export function freshness(el, db, local, state, usingShop, selectedEnd) {
     yesterday = shift(target, 3);
   const shop = local.shop,
     { page } = state;
-  const details = document.querySelector('#syncDetails');
-  if (details) details.textContent = local.code ? 'Google 校验码 ' + local.code : '';
-  const combined = ['source', 'saved'].includes(page);
-  const end = (date, ads = false) => date + (ads ? ' 20:59:59' : ' 23:59:59');
+  if (local.reports?.[page] && !local.shopOnly) {
+    const panel = document.querySelector('.insights');
+    return label(
+      panel?.dataset.cutoff ||
+        (local.reports[page].snapshot ? '等待平台数据' : `查询至 ${endDate(selectedEnd)}`),
+    );
+  }
+  const combined = ['source', 'saved', 'custom'].includes(page);
+  const end = endDate;
+  if (page === 'source') {
+    const coverage = shop?.coverage || [];
+    const latest =
+      coverage.length && coverage.every((c) => c.last) ? coverage.map((c) => c.last).sort()[0] : null;
+    const google = local.shopOnly ? null : local.dates.at(-1);
+    const googleStatus = local.googleBusy
+      ? '同步中'
+      : !local.googleConnected
+        ? google
+          ? '仅缓存'
+          : '未连接'
+        : !google
+          ? '未同步'
+          : local.missing.length || google !== target
+            ? '待补齐'
+            : '已齐全';
+    const tracking = local.tracking?.rawTables || [];
+    const rows = [
+      [
+        'Shopify',
+        latest && end(latest),
+        shop?.busy
+          ? '同步中'
+          : shop?.failed
+            ? '同步失败'
+            : !shop?.connected
+              ? latest
+                ? '仅缓存'
+                : '未连接'
+              : !latest
+                ? '未同步'
+                : coverage.some((c) => c.saved < c.total) || latest !== yesterday
+                  ? '待补齐'
+                  : '已齐全',
+        !!shop?.meta,
+      ],
+      ['Google Ads', google && end(google), googleStatus, google],
+      ['GA4', google && end(google), googleStatus, google],
+      ['GSC', google && end(google), googleStatus, google],
+      [
+        'GMC',
+        local.gmc?.date && local.gmc.date + ' 快照',
+        local.merchantError
+          ? '同步失败'
+          : !local.googleConnected
+            ? local.gmc
+              ? '仅缓存'
+              : '未连接'
+            : local.gmc?.date === today
+              ? '已齐全'
+              : local.googleBusy
+                ? '同步中'
+                : '待更新',
+        local.gmc,
+      ],
+    ];
+    if (tracking.some((t) => t.dates.length)) {
+      const last = tracking.every((t) => t.dates.length)
+        ? tracking.map((t) => t.dates.at(-1)).sort()[0]
+        : null;
+      rows.push([
+        '原表格',
+        last && end(last),
+        local.tracking.busy ? '同步中' : local.tracking.hasGaps ? '待补齐' : '已齐全',
+        true,
+      ]);
+    }
+    const raw = document.querySelector('#content .raw');
+    if (raw?.dataset.provider)
+      return label(
+        raw.dataset.provider +
+          ' · ' +
+          (raw.dataset.through || rows.find((r) => r[0] === raw.dataset.provider)?.[1] || '暂无数据'),
+      );
+    el.innerHTML = `<div class="sourceList"><div class="sourceRow"><span>数据来源</span><span>状态</span><span>数据截至（美西）</span><span></span></div>${rows.map(([name, date, status, enabled]) => `<div class="sourceRow"><strong>${name}</strong><span class="${status === '已齐全' ? 'ok' : status === '同步中' ? '' : 'stale'}">${status}</span><span>${date || '—'}</span>${enabled ? `<button data-provider="${name}">原始数据 ›</button>` : ''}</div>`).join('')}</div>`;
+    return;
+  }
   const through = (date) => (!combined && selectedEnd && selectedEnd < date ? selectedEnd : date);
   if (page === 'tracking') {
     const info = local.tracking?.cutoffInfo;
@@ -45,7 +128,7 @@ export function freshness(el, db, local, state, usingShop, selectedEnd) {
     const mode = document.querySelector('.fields')?.dataset.cutoff;
     return label(mode ? '查询截至 ' + end(selectedEnd, mode === 'ads') : '自选字段 · 暂无查询结果');
   }
-  const all = combined || page === 'tracking' || page === 'home';
+  const all = combined || page === 'tracking';
   if (!local.shopOnly && (all || !usingShop)) {
     const last = local.dates.at(-1),
       missing = local.missing.length;
@@ -159,8 +242,27 @@ export function csvCell(v) {
     text = "'" + text;
   return '"' + text.replaceAll('"', '""') + '"';
 }
-export function rawView(root, db, local, esc, sendCSV) {
-  const tables = [];
+export function rawView(root, db, local, esc, sendCSV, provider) {
+  if (local && !provider) {
+    root.replaceChildren();
+    local.refreshRaw = undefined;
+    const summary = document.querySelector('#freshness');
+    summary.onclick = (event) => {
+      const name = event.target.closest('button')?.dataset.provider;
+      if (name) rawView(root, db, local, esc, sendCSV, name);
+    };
+    local.fresh();
+    const details = document.createElement('details');
+    details.className = 'explain sourceDetails';
+    details.innerHTML = `<summary>同步明细</summary><div></div>`;
+    details.ontoggle = () => {
+      if (!details.open) return;
+      details.lastElementChild.innerHTML = `<p>${esc(local.shop?.status || '')}</p><div class="shopCoverage">${(local.shop?.coverage || []).map(({ label, first, saved, total }) => `<div><strong>${label}</strong><span>${saved} / ${total} 天</span><progress value="${saved}" max="${total}"></progress><small>${first ? '首个缺口 ' + first : '已齐全'}</small></div>`).join('')}</div><p>${local.code ? 'Google 校验码 ' + local.code : ''}</p>${local.gmc ? `<p>GMC 校验码 ${esc(local.gmc.hash.slice(0, 12))}</p>` : ''}${db.notes.map((n) => `<p>${esc(n)}</p>`).join('')}`;
+    };
+    root.append(details);
+    return;
+  }
+  let tables = [];
   if (local?.shop?.meta) {
     for (const [type, title] of shopTables)
       tables.push({
@@ -175,6 +277,7 @@ export function rawView(root, db, local, esc, sendCSV) {
   if (local?.gmc) tables.push({ type: 'gmc', title: 'GMC · 商品目录', dates: [] });
   for (const t of local?.tracking?.rawTables || [])
     if (t.dates.length) tables.push({ ...t, title: '原表格 · ' + t.title });
+  if (provider) tables = tables.filter((t) => t.title.startsWith(provider + ' · '));
   if (!tables.length) return;
   const panel = document.createElement('section');
   panel.className = 'special list raw';
@@ -182,8 +285,12 @@ export function rawView(root, db, local, esc, sendCSV) {
     <div class="rawTools"><div id="rawDates"><input type="date" aria-label="开始日期" id="rawFrom"> 至 <input type="date" aria-label="结束日期" id="rawTo"> <button id="rawAll">全部日期</button></div><input type="search" id="rawSearch" aria-label="搜索明细" placeholder="搜索 SKU、订单号或关键词"></div>
     <small id="rawNote"></small><div class="scroller"><table id="rawGrid"></table></div><div class="rawTools"><span id="rawCount" role="status"></span><div class="grow"></div><button id="rawPrev">上一页</button><button id="rawNext">下一页</button></div>`;
   if (local) {
-    panel.insertAdjacentHTML('afterbegin', '<p id="syncDetails"></p>');
-    root.prepend(panel);
+    panel.dataset.provider = provider;
+    const back = document.createElement('button');
+    back.textContent = '‹ 返回';
+    back.onclick = () => rawView(root, db, local, esc, sendCSV);
+    panel.querySelector('h2').replaceWith(back);
+    root.replaceChildren(panel);
     local.fresh();
   } else root.prepend(panel);
   const $ = (id) => panel.querySelector('#raw' + id),
@@ -200,7 +307,9 @@ export function rawView(root, db, local, esc, sendCSV) {
     const pages = Math.max(1, Math.ceil(filtered.length / size));
     $('Count').textContent = loading
       ? '正在读取本机数据…'
-      : `${filtered.length.toLocaleString('zh-CN')} 条 · 第 ${page + 1} / ${pages} 页`;
+      : `${filtered.length.toLocaleString('zh-CN')} 条` +
+        (pages > 1 ? ` · 第 ${page + 1} / ${pages} 页` : '');
+    $('Prev').hidden = $('Next').hidden = pages === 1;
     $('Prev').disabled = page === 0;
     $('Next').disabled = page + 1 >= pages;
     $('CSV').disabled = !filtered.length;
@@ -258,9 +367,25 @@ export function rawView(root, db, local, esc, sendCSV) {
         result = local
           ? await local.raw(type, from, to)
           : (db[type] || db.reports[type] || []).filter((r) => r.date >= from && r.date <= to);
-        if (['ads', 'region', 'placement', 'term', 'age', 'gender'].includes(type)) note = `广告账户日截至美西 ${to} 20:59:59`;
+        if (['ads', 'region', 'placement', 'term', 'age', 'gender'].includes(type))
+          note = `广告账户日截至美西 ${to} 20:59:59`;
       }
       if (ticket !== revision) return;
+      if (local && panel.isConnected) {
+        const ads = ['ads', 'region', 'placement', 'term', 'age', 'gender', 'tracking8'].includes(type);
+        const last = table.shop
+          ? local.shop.coverage?.[shopTables.findIndex((t) => t[0] === type)]?.last
+          : dates.at(-1);
+        panel.dataset.through =
+          type === 'catalog'
+            ? '库存快照 ' + (local.shop.inv?.date || '未同步')
+            : !dates.length
+              ? ''
+              : last
+                ? endDate(to < last ? to : last, ads)
+                : '暂无数据';
+        local.fresh();
+      }
       rows = result;
       const keys = new Set();
       for (const r of rows) for (const k of Object.keys(r)) keys.add(k);
@@ -319,5 +444,23 @@ export function rawView(root, db, local, esc, sendCSV) {
       '\uFEFF' + csv,
     );
   };
+  if (local)
+    local.refreshRaw = () => {
+      if (!panel.isConnected) return;
+      const dates = table.shop
+        ? local.shop.calendar().dates
+        : table.read
+          ? local.tracking.rawTables.find((t) => t.type === table.type)?.dates
+          : db.dates;
+      if (table.dates.length && dates?.length) {
+        if ($('To').value === table.dates.at(-1)) $('To').value = dates.at(-1);
+        table.dates = dates;
+        for (const input of [$('From'), $('To')]) {
+          input.min = dates[0];
+          input.max = dates.at(-1);
+        }
+      }
+      load();
+    };
   choose();
 }

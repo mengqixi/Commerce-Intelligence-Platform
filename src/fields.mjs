@@ -164,7 +164,9 @@ export async function fields(root, s, dates, sendCSV, login, storage) {
   const from = dates[s.from],
     to = dates[s.to];
   const id = [s.page, platform, resource].join('-');
-  const prefs = JSON.parse(JSON.stringify(s.picks?.[id] || JSON.parse(localStorage.getItem('mqx-fields-' + id) || 'null')));
+  const prefs = JSON.parse(
+    JSON.stringify(s.picks?.[id] || JSON.parse(localStorage.getItem('mqx-fields-' + id) || 'null')),
+  );
   let d =
     prefs?.d ||
     (catalog
@@ -358,6 +360,10 @@ export async function fields(root, s, dates, sendCSV, login, storage) {
       await storage([], [[name, meta]]);
     }
     show();
+    if (s.openFields && panel.isConnected) {
+      s.openFields = false;
+      if ($('fieldList').hidden) $('selectFields').click();
+    }
     await load(false);
   } catch (e) {
     info(e.message);

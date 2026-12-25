@@ -169,7 +169,7 @@ export function shopDay(instant) {
   if (!instant || !Number.isFinite(Date.parse(instant))) throw Error('无法确定店铺创建时间');
   return pt.format(new Date(instant)).slice(0, 10);
 }
-export async function shopify(storage, legacyStart, notify, teamAuth) {
+export async function shopify(storage, legacyStart, notify, teamAuth, onHome) {
   const enabled = !!(window.webkit?.messageHandlers?.shopify || (window.__desktop && window.chrome?.webview));
   if (!enabled) return;
   window.mqxShopReply = reply;
@@ -324,7 +324,12 @@ export async function shopify(storage, legacyStart, notify, teamAuth) {
     try {
       const keys = new Set((await storage(['*']))[0]);
       const plan = (type, first = shop.meta.opened) =>
-        ranges(first, end, new Set(force ? [] : days(first, end).filter((d) => keys.has(keyFor(type, d)))));
+        ranges(
+          first,
+          end,
+          new Set(force ? [] : days(first, end).filter((d) => keys.has(keyFor(type, d)))),
+          type === 'home',
+        );
       const eligible = () =>
         shop.meta.all ? shop.meta.opened : [shop.meta.opened, shift(today, -59)].sort().at(-1);
       if (
@@ -396,6 +401,10 @@ export async function shopify(storage, legacyStart, notify, teamAuth) {
           );
           await storage([], writes);
           for (const [k] of writes) keys.add(k);
+          if (index === 0 && type === 'home' && onHome) {
+            coverage(keys);
+            await onHome();
+          }
         } catch (e) {
           if (!problems.some((p) => p.startsWith(stage)))
             problems.push(stage + ' · ' + (a ? a + ' · ' : '') + e.message);
