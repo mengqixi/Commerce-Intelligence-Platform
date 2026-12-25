@@ -336,9 +336,9 @@ async function show() {
     status,
   });
   window.__local = memory;
-  $('#welcome')?.remove();
-  ready = true;
   memory.launch();
+  ready = true;
+  $('#welcome')?.remove();
 }
 export async function boot(launch) {
   memory.launch = launch;

@@ -8,7 +8,7 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - os: macos-latest
+          - os: macos-15
             cpu: arm64
           - os: macos-15-intel
             cpu: x86_64
@@ -45,7 +45,7 @@ jobs:
           EOF
           codesign --force --sign - "$app"
           codesign --verify --deep --strict "$app"
-          lipo -verify_arch "$CPU" "$app/Contents/MacOS/MQX"
+          lipo "$app/Contents/MacOS/MQX" -verify_arch "$CPU"
           "$app/Contents/MacOS/MQX" --self-test
           ln -s /Applications build/mac/Applications
           hdiutil create -volname '梦柒兮工作台' -srcfolder build/mac -format UDZO "MQX-$CPU.dmg"

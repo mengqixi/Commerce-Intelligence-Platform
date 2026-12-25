@@ -177,6 +177,7 @@
 @media (max-width: 1240px) {
   .internal #content:has(#localOptions) {
     display: flex;
+    flex-direction: column;
   }
   .internal #content #localOptions {
     align-self: flex-start;
