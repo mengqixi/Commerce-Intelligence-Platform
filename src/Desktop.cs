@@ -9,8 +9,8 @@ using System.Web.Script.Serialization;
 using System.Collections.Generic;
 using Microsoft.Web.WebView2.WinForms;
 using Microsoft.Web.WebView2.Core;
-[assembly: AssemblyVersion("0.5.5.0")]
-[assembly: AssemblyFileVersion("0.5.5.0")]
+[assembly: AssemblyVersion("0.5.6.0")]
+[assembly: AssemblyFileVersion("0.5.6.0")]
 
 static class Launcher {
   [DllImport("user32.dll")] static extern bool SetProcessDpiAwarenessContext(IntPtr value);
@@ -53,8 +53,7 @@ class Dashboard:Form{
       }
       CoreWebView2Environment.SetLoaderDllFolderPath(folder);
 #if TEAM_SYNC
-      var team=new Team(root);
-      if(!team.Activate(test)){Result=test?1:0;Close();return;}
+      var team=new Team();
       string profile=test?Path.Combine(Environment.CurrentDirectory,"TeamTestProfile"):Path.Combine(Application.StartupPath,"历史记录",team.Profile);
       Directory.CreateDirectory(profile);
 #else
@@ -86,7 +85,6 @@ class Dashboard:Form{
           if(data.ContainsKey("team")){
             if(core.Source!=Origin)return;
             if(data["team"]=="boot")core.PostWebMessageAsJson(team.Bootstrap());
-            if(data["team"]=="reveal")team.Reveal(this);
             return;
           }
 #endif
@@ -140,7 +138,7 @@ class Dashboard:Form{
           if(ready=="true"){
             string summary=await core.ExecuteScriptAsync("document.querySelector('#freshness').innerText");
             if(!summary.Contains("23:59:59"))throw new Exception("Missing reporting cutoff");
-            if(await core.ExecuteScriptAsync("document.querySelector('[data-v=source]').click();document.querySelector('.sourceDetails summary').click();document.querySelector('[data-act=connection]').click();!!(document.querySelector('#connection[open]')&&!document.querySelector('#keyInput,#shopSecret')&&!!document.querySelector('#reveal')===__local.team.owner)")!="true")throw new Exception("Team settings");
+            if(await core.ExecuteScriptAsync("document.querySelector('[data-v=source]').click();document.querySelector('.sourceDetails summary').click();document.querySelector('[data-act=connection]').click();!!(document.querySelector('#connection[open]')&&!document.querySelector('#keyInput,#shopSecret,#reveal')&&!!document.querySelector('#purge'))")!="true")throw new Exception("Team settings");
             await core.ExecuteScriptAsync("document.querySelector('#dismiss').click();if(document.querySelector('#rawGrid'))throw Error('Unexpected raw');document.querySelectorAll('[data-provider]')[1].click();");
             if(await core.ExecuteScriptAsync("document.querySelector('[data-act=keys]').click();!!(document.querySelector('#freshness').innerText.includes('Google Ads') && document.querySelector('#connection[open]') && document.querySelector('#keyInput') && document.querySelector('#shopSecret').value==='' && document.querySelector('#restoreTeam'))")!="true")throw new Exception("Key management");
             await core.ExecuteScriptAsync("document.querySelector('#dismiss').click()");

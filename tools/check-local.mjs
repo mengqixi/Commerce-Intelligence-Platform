@@ -64,6 +64,9 @@ for (const engine of [chromium, webkit]) {
     });
     await p.goto(pathToFileURL(file).href);
     await p.getByText('请选择本机 JSON 文件。').waitFor();
+    assert(await p.locator('#welcome .brandIcon').evaluate((el) =>
+      getComputedStyle(el).backgroundImage.includes('data:image/png;base64,'),
+    ));
     await p.locator('#keyInput').setInputFiles({
       name: 'bad.json',
       mimeType: 'application/json',

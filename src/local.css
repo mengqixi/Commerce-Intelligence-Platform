@@ -18,12 +18,8 @@
   display: grid;
   gap: 16px;
 }
-#welcome .mark {
-  display: grid;
-  place-items: center;
+#welcome .brandIcon {
   border-radius: 14px;
-  background: var(--g);
-  color: white;
   width: 52px;
   height: 52px;
 }

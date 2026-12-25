@@ -372,7 +372,7 @@ function shell() {
   const link = ([title, ic, tabs]) =>
     `<button class="nav ${title === p.header ? 'current' : ''}" data-act="nav" data-v="${tabs[0][0]}" aria-label="${title}" ${title === p.header ? 'aria-current="page"' : ''} title="${title}">${I(ic, 18)}<span>${title}</span></button>`;
   $('#side').innerHTML =
-    `<div class="logo" title="梦柒兮"><em><svg width="29" height="29" viewBox="0 0 64 64" fill="none" stroke="currentColor" stroke-width="3.5" stroke-linejoin="round" stroke-linecap="round"><path d="M15 24H49L52 51H12Z M23 24V21a9 10 0 0 1 18 0v3 M25 33L32 40L39 33"/></svg></em><div>梦柒兮</div></div><nav aria-label="业务模块">${modules.slice(0, toolsStart).map(link).join('')}</nav><nav class="tools" aria-label="工具">${modules
+    `<div class="logo" title="梦柒兮"><span class="brandIcon" aria-hidden="true"></span><div>梦柒兮</div></div><nav aria-label="业务模块">${modules.slice(0, toolsStart).map(link).join('')}</nav><nav class="tools" aria-label="工具">${modules
       .slice(toolsStart)
       .map(link)
       .join(

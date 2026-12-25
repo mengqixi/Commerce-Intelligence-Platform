@@ -26,6 +26,10 @@ try {
     if ($page -match 'const packed = Uint8Array|function openReport\(|BEGIN PRIVATE KEY-----|shpss_[a-z0-9]{16}|[\w.-]+@[\w.-]+\.gserviceaccount\.com') {
         throw 'Possible snapshot or embedded credentials.'
     }
+    $portableMarker = '"unlock"\s*:\s*"[A-Za-z0-9+/]{43}="'
+    if ($page -match $portableMarker) { throw 'Portable team payload in public client.' }
+    git grep --cached -a -q -E -e '"unlock"[[:space:]]*:[[:space:]]*"[A-Za-z0-9+/]{43}="' --
+    if ($LASTEXITCODE -ne 1) { throw 'Portable resource scan failed or matched a team credential.' }
     git grep --cached -a -q -E -e 'shp(ss|at|ca|pa)_[a-zA-Z0-9]{16,}|-----BEGIN (RSA )?PRIVATE KEY-----|[[:alnum:]._-]+@[[:alnum:]._-]+\.gserviceaccount\.com' --
     if ($LASTEXITCODE -ne 1) { throw 'Credential scan failed or found a potential secret.' }
     Write-Host 'PASS: staged distribution, resource allowlist, public client bytes and credential markers.'

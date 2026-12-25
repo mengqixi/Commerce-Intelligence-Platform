@@ -2,6 +2,14 @@ import { build } from 'esbuild';
 import fs from 'node:fs';
 import { gzipSync } from 'node:zlib';
 const read = (p) => fs.readFileSync(p, 'utf8');
+// Use the same high-DPI PNG as the Windows executable, with no external assets.
+const ico = fs.readFileSync('src/app.ico');
+const entry = Array.from({ length: ico.readUInt16LE(4) }, (_, i) => 6 + i * 16)
+  .find((pos) => ico[pos] === 96 && ico[pos + 1] === 96);
+if (entry === undefined) throw Error('Missing 96px application icon');
+const offset = ico.readUInt32LE(entry + 12);
+const logo = ico.subarray(offset, offset + ico.readUInt32LE(entry + 8));
+if (logo.readUInt32BE(0) !== 0x89504e47) throw Error('Application icon must contain PNG data');
 const js = (
   await build({
     entryPoints: ['src/app.mjs'],
@@ -23,7 +31,7 @@ const notices = [
 ]
   .map((p) => p + '\n' + read('node_modules/' + p))
   .join('\n\n');
-const page = `<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data: blob:; font-src data:; connect-src 'none';base-uri 'none'"><title>梦柒兮 · 女包经营工作台</title><style>${read('src/styles.css')}</style></head><body><aside id="side"></aside><main><header id="top"></header><div id="main"><div id="heading"></div><div id="content">正在加载本地模拟数据…</div></div></main><dialog></dialog><div role="status" id="toast"></div><script>${js.replace(/<\/script/gi, '<\\/script')}</script><!-- ${notices.replaceAll('--', '—')} --></body></html>`;
+const page = `<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data: blob:; font-src data:; connect-src 'none';base-uri 'none'"><title>梦柒兮 · 女包经营工作台</title><style>:root{--brand-icon:url(data:image/png;base64,${logo.toString('base64')})}${read('src/styles.css')}</style></head><body><aside id="side"></aside><main><header id="top"></header><div id="main"><div id="heading"></div><div id="content">正在加载本地模拟数据…</div></div></main><dialog></dialog><div role="status" id="toast"></div><script>${js.replace(/<\/script/gi, '<\\/script')}</script><!-- ${notices.replaceAll('--', '—')} --></body></html>`;
 const internal = process.argv.includes('--internal');
 const local = process.argv.includes('--local');
 if (internal && local) throw Error('Choose one distribution');

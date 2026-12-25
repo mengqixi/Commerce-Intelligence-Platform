@@ -69,8 +69,7 @@ export async function checkMatchingEditions(p) {
       }
     },
     {
-      teamPackage: JSON.stringify({ iv: iv.toString('base64'), box: box.toString('base64') }),
-      unlock: key.toString('base64'),
+      teamPackage: { iv: iv.toString('base64'), box: box.toString('base64'), unlock: key.toString('base64') },
     },
   );
   const upload = (kid) =>

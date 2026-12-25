@@ -112,7 +112,7 @@ function status(t, error = false) {
 }
 async function teamCredentials() {
   const bridge = window.chrome.webview;
-  const { teamPackage, unlock, owner } = await new Promise((resolve, reject) => {
+  const { teamPackage } = await new Promise((resolve, reject) => {
     const receive = ({ data }) => {
       if (!data?.teamPackage) return;
       clearTimeout(timer);
@@ -127,24 +127,24 @@ async function teamCredentials() {
     bridge.postMessage(JSON.stringify({ team: 'boot' }));
   });
   const bytes = (s) => Uint8Array.from(atob(s), (c) => c.charCodeAt(0));
-  const { iv, box } = JSON.parse(teamPackage);
+  const { iv, box, unlock } = teamPackage;
   const key = await crypto.subtle.importKey('raw', bytes(unlock), 'AES-GCM', false, ['decrypt']);
   const buffer = await crypto.subtle.decrypt({ name: 'AES-GCM', iv: bytes(iv) }, key, bytes(box));
   try {
     const { google, shop } = JSON.parse(new TextDecoder().decode(buffer));
     identity = await credentials(new Blob([JSON.stringify(google)]));
-    memory.team = { owner: !!owner };
+    memory.team = true;
     return shop;
   } finally {
     new Uint8Array(buffer).fill(0);
   }
 }
 function welcome() {
-  return `<div id="welcome"><section><div class="mark">${icon('ShoppingBag', 29)}</div><small>梦柒兮　/　美国站</small><h1>正在同步本机数据</h1><p class="shopStatus"></p><p class="syncStatus" role="status"></p><button id="retryTeam" hidden>重新连接</button><button id="startupKeys" hidden>管理密钥</button></section></div>`;
+  return `<div id="welcome"><section><span class="brandIcon" aria-hidden="true"></span><small>梦柒兮　/　美国站</small><h1>正在同步本机数据</h1><p class="shopStatus"></p><p class="syncStatus" role="status"></p><button id="retryTeam" hidden>重新连接</button><button id="startupKeys" hidden>管理密钥</button></section></div>`;
 }
 function firstSetup() {
   $('#welcome section').innerHTML =
-    `<div class="mark">${icon('ShoppingBag', 29)}</div><small>梦柒兮　/　美国站</small><h1>连接经营数据</h1><div class="providers"><span>Google Ads</span><span>GA4</span><span>Search Console</span><span>GMC</span></div>${fileBox()}${memory.shop ? '<button id="shopOpen">连接 Shopify</button>' : ''}<p class="syncStatus" role="status"></p>${memory.team ? '<button id="restoreTeam">恢复内置授权</button>' : ''}`;
+    `<span class="brandIcon" aria-hidden="true"></span><small>梦柒兮　/　美国站</small><h1>连接经营数据</h1><div class="providers"><span>Google Ads</span><span>GA4</span><span>Search Console</span><span>GMC</span></div>${fileBox()}${memory.shop ? '<button id="shopOpen">连接 Shopify</button>' : ''}<p class="syncStatus" role="status"></p>${memory.team ? '<button id="restoreTeam">恢复内置授权</button>' : ''}`;
   bindFile();
   if ($('#shopOpen')) $('#shopOpen').onclick = () => settings('shop');
   if ($('#restoreTeam')) $('#restoreTeam').onclick = () => reset('restore');
@@ -230,11 +230,9 @@ function settings(mode = 'sync') {
   if (!onlyShop) {
     const controls = keys
       ? `<details class="keyGroup" id="googleKeys" ${identity ? '' : 'open'}><summary>Google <span>${identity ? '已配置' : '未配置'}</span></summary><div class="keyForm"><p class="syncStatus" role="status"></p>${fileBox()}${identity ? '<button id="forget">忘记 Google 授权</button>' : ''}</div></details><div class="picker"><button id="switchStore">切换店铺</button>${memory.team ? '<button id="restoreTeam">恢复内置授权</button>' : ''}</div>`
-      : `<div class="providerLine"><h3>Google</h3>${identity ? '<button id="calibrate">校准 Google</button>' : '<small>未配置</small>'}</div><p class="syncStatus" role="status"></p><div class="picker"><button id="purge">清除本机数据</button>${memory.team?.owner ? '<button id="reveal">查看团队激活码</button>' : ''}</div>`;
+      : `<div class="providerLine"><h3>Google</h3>${identity ? '<button id="calibrate">校准 Google</button>' : '<small>未配置</small>'}</div><p class="syncStatus" role="status"></p><div class="picker"><button id="purge">清除本机数据</button></div>`;
     dlg.querySelector('.mbody').insertAdjacentHTML('beforeend', controls);
     bindFile();
-    if ($('#reveal'))
-      $('#reveal').onclick = () => window.chrome.webview.postMessage(JSON.stringify({ team: 'reveal' }));
     if ($('#forget'))
       $('#forget').onclick = async () => {
         if (busy() || !confirm('忘记 Google 授权？已保存的报表会保留。')) return;
@@ -570,7 +568,7 @@ export async function boot(launch) {
       try {
         teamShop = await teamCredentials();
       } catch {
-        return status('团队授权无法解锁，请核对程序和激活信息。', true);
+        return status('无法读取内置授权，请检查团队版程序。', true);
       }
     }
     // Absent records inherit bundled credentials. Explicit null means the user opted out.

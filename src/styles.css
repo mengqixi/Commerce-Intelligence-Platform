@@ -222,14 +222,13 @@ h1 span {
   letter-spacing: 1.75px;
   margin-top: 4px;
 }
-.logo em {
-  display: grid;
-  place-items: center;
-  height: 39px;
-  width: 39px;
-  border-radius: 12px 12px 12px 3px;
-  background: var(--g);
-  color: white;
+.brandIcon {
+  display: block;
+  flex: none;
+  width: 40px;
+  height: 40px;
+  border-radius: 10px;
+  background: var(--brand-icon) center / contain no-repeat;
 }
 .space {
   background: #f6f9f8;
@@ -1013,7 +1012,7 @@ body.slim #side {
   #side {
     padding: 0 4px;
   }
-  .logo em {
+  .logo .brandIcon {
     width: 34px;
     height: 34px;
   }
@@ -1215,11 +1214,6 @@ dialog #toast {
   gap: 12px;
   font-size: 22px;
   letter-spacing: 2.5px;
-}
-.logo em {
-  width: 38px;
-  height: 38px;
-  border-radius: 12px;
 }
 .nav {
   min-height: 44px;

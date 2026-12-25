@@ -116,6 +116,16 @@ for (const engine of [chromium, webkit]) {
     await p.click('#shopLink');
     await p.waitForSelector('#shopLine svg');
     await p.waitForSelector('[data-act=sync]:enabled');
+    const checkBrand = async () => {
+      const size = await p.locator('.logo .brandIcon').evaluate(async (el) => {
+        const image = new Image();
+        image.src = getComputedStyle(el).backgroundImage.match(/data:image\/png;base64,[\w+/=]+/)[0];
+        await image.decode();
+        return [image.naturalWidth, image.naturalHeight, el.offsetWidth > 0];
+      });
+      assert.deepEqual(size, [96, 96, true]);
+    };
+    await checkBrand();
     const checkSourcePosition = async () => {
       const tabs = await p.locator('#heading .tabs').boundingBox();
       const choices = await p.locator('#heading .shopSource').boundingBox();
@@ -169,6 +179,7 @@ for (const engine of [chromium, webkit]) {
     await p.click('[data-v=catalog]');
     await p.waitForSelector('#shopRows td');
     await p.setViewportSize({ width: 820, height: 740 });
+    await checkBrand();
     await checkSourcePosition();
     await p.setViewportSize({ width: 1190, height: 880 });
     assert.equal(await p.locator('#shopRows tbody tr').count(), 2);

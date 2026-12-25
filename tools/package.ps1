@@ -36,12 +36,11 @@ function Build-DesktopVariant([bool]$PrivateBuild) {
     $output=Join-Path $teamDir '梦柒兮.exe'
     $mode='/define:LOCAL_SYNC,TEAM_SYNC'
     $resource=Join-Path $PWD ('build/private/'+[guid]::NewGuid().ToString('N')+'.bin')
-    $payload = & ./tools/team-resource.ps1 -Existing $output -Rotate:$Rotate
-    $shopArgs+=@('/reference:System.Security.dll', "/resource:$resource,team.bin", 'src\Team.cs')
+    $shopArgs+=@("/resource:$resource,team.bin", 'src\Team.cs')
   }
   $target=if($PrivateBuild){"$resource.exe"}else{$output}
   try {
-  if($PrivateBuild){[IO.File]::WriteAllText($resource,$payload)}
+  if($PrivateBuild){ & ./tools/team-resource.ps1 -Existing $output -Rotate:$Rotate -Destination $resource }
   & $csc $mode /nologo /codepage:65001 /target:winexe /platform:x64 /optimize /win32icon:src\app.ico "/out:$target" /reference:System.Web.Extensions.dll "/reference:$ref.Core.dll" "/reference:$ref.WinForms.dll" "/resource:$ref.Core.dll,Microsoft.Web.WebView2.Core.dll" "/resource:$ref.WinForms.dll,Microsoft.Web.WebView2.WinForms.dll" '/resource:build\wv\runtimes\win-x64\native\WebView2Loader.dll,WebView2Loader.dll' "/resource:$folder\梦柒兮工作台.html,index.html" '/resource:build\wv\LICENSE.txt,LICENSE.txt' '/resource:build\wv\NOTICE.txt,NOTICE.txt' @shopArgs src\Desktop.cs
   if($LASTEXITCODE){throw 'Desktop build failed'}
   if($PrivateBuild){[IO.File]::Move($target,$output,$true)}
