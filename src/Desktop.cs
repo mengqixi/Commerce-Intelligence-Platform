@@ -9,8 +9,8 @@ using System.Web.Script.Serialization;
 using System.Collections.Generic;
 using Microsoft.Web.WebView2.WinForms;
 using Microsoft.Web.WebView2.Core;
-[assembly: AssemblyVersion("0.5.4.0")]
-[assembly: AssemblyFileVersion("0.5.4.0")]
+[assembly: AssemblyVersion("0.5.5.0")]
+[assembly: AssemblyFileVersion("0.5.5.0")]
 
 static class Launcher {
   [DllImport("user32.dll")] static extern bool SetProcessDpiAwarenessContext(IntPtr value);
@@ -140,8 +140,8 @@ class Dashboard:Form{
           if(ready=="true"){
             string summary=await core.ExecuteScriptAsync("document.querySelector('#freshness').innerText");
             if(!summary.Contains("23:59:59"))throw new Exception("Missing reporting cutoff");
-            if(await core.ExecuteScriptAsync("document.querySelector('[data-act=connection]').click();!!(document.querySelector('#connection[open]')&&!document.querySelector('#keyInput,#shopSecret')&&!!document.querySelector('#reveal')===__local.team.owner)")!="true")throw new Exception("Team settings");
-            await core.ExecuteScriptAsync("document.querySelector('#dismiss').click();document.querySelector('[data-v=source]').click();if(document.querySelector('#rawGrid'))throw Error('Unexpected raw');document.querySelectorAll('[data-provider]')[1].click();");
+            if(await core.ExecuteScriptAsync("document.querySelector('[data-v=source]').click();document.querySelector('.sourceDetails summary').click();document.querySelector('[data-act=connection]').click();!!(document.querySelector('#connection[open]')&&!document.querySelector('#keyInput,#shopSecret')&&!!document.querySelector('#reveal')===__local.team.owner)")!="true")throw new Exception("Team settings");
+            await core.ExecuteScriptAsync("document.querySelector('#dismiss').click();if(document.querySelector('#rawGrid'))throw Error('Unexpected raw');document.querySelectorAll('[data-provider]')[1].click();");
             if(await core.ExecuteScriptAsync("document.querySelector('[data-act=keys]').click();!!(document.querySelector('#freshness').innerText.includes('Google Ads') && document.querySelector('#connection[open]') && document.querySelector('#keyInput') && document.querySelector('#shopSecret').value==='' && document.querySelector('#restoreTeam'))")!="true")throw new Exception("Key management");
             await core.ExecuteScriptAsync("document.querySelector('#dismiss').click()");
             for(int j=0;j<60;j++){

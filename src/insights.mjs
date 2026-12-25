@@ -1,5 +1,4 @@
 import { analytics, merchantAccount, digest, shift, cutoff } from './google.mjs';
-import { csvCell } from './raw-view.mjs';
 
 // US Google product taxonomy 3032 = Handbags. Only these fixed read-only views are allowed.
 const category = "report_country_code = 'US' AND report_category_id = 3032";
@@ -215,14 +214,13 @@ export async function readInsight(page, from, to, credential, account, login, st
     throw error;
   }
 }
-export function insightView(root, page, from, to, local, esc, sendCSV) {
+export function insightView(root, page, from, to, local, esc) {
   const spec = reports[page],
     keys = Object.keys(spec.fields),
     headers = Object.values(spec.fields);
-  root.innerHTML = `<section class="special list insights"><div class="rawTools"><strong>${spec.scope}</strong><div class="grow"></div><input id="insightSearch" type="search" placeholder="搜索当前表" aria-label="搜索当前表"><button id="insightCSV" disabled>导出 CSV</button></div><small role="status"></small><div class="scroller"></div><div class="rawTools"></div></section>`;
+  root.innerHTML = `<section class="special list insights"><div class="rawTools"><strong>${spec.scope}</strong><div class="grow"></div><input id="insightSearch" type="search" placeholder="搜索当前表" aria-label="搜索当前表"></div><small role="status"></small><div class="scroller"></div><div class="rawTools"></div></section>`;
   const panel = root.firstElementChild,
     search = panel.querySelector('input'),
-    csv = panel.querySelector('button'),
     note = panel.querySelector('small'),
     grid = panel.querySelector('.scroller'),
     pager = panel.lastElementChild;
@@ -230,8 +228,7 @@ export function insightView(root, page, from, to, local, esc, sendCSV) {
   let rows = [],
     offset = 0,
     sort = -1,
-    direction = 1,
-    active = [];
+    direction = 1;
   const format = (v, i) =>
     v == null
       ? '—'
@@ -242,7 +239,7 @@ export function insightView(root, page, from, to, local, esc, sendCSV) {
           : v;
   function paint() {
     const q = search.value.trim().toLowerCase();
-    active = rows.filter((r) => !q || r.join(' ').toLowerCase().includes(q));
+    const active = rows.filter((r) => !q || r.join(' ').toLowerCase().includes(q));
     if (sort >= 0)
       active.sort(
         (a, b) =>
@@ -257,7 +254,6 @@ export function insightView(root, page, from, to, local, esc, sendCSV) {
       (active.length > 25
         ? `<div class="grow"></div><button ${offset ? '' : 'disabled'}>上一页</button>${offset / 25 + 1} / ${Math.ceil(active.length / 25)}<button ${offset + 25 >= active.length ? 'disabled' : ''}>下一页</button>`
         : '');
-    csv.disabled = !active.length;
   }
   grid.onclick = (e) => {
     const b = e.target.closest('button');
@@ -278,14 +274,6 @@ export function insightView(root, page, from, to, local, esc, sendCSV) {
     offset = 0;
     paint();
   };
-  csv.onclick = () =>
-    sendCSV(
-      `${spec.title}_${panel.dataset.date || to}.csv`,
-      '\ufeff' +
-        [headers, ...active.map((r) => r.map((v, i) => (percent.has(keys[i]) ? format(v, i) : v)))]
-          .map((r) => r.map(csvCell).join(','))
-          .join('\r\n'),
-    );
   async function load(refresh) {
     note.textContent = '正在读取…';
     panel.dataset.loading = 'true';

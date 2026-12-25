@@ -116,9 +116,21 @@ for (const engine of [chromium, webkit]) {
     await p.click('#shopLink');
     await p.waitForSelector('#shopLine svg');
     await p.waitForSelector('[data-act=sync]:enabled');
+    const checkSourcePosition = async () => {
+      const tabs = await p.locator('#heading .tabs').boundingBox();
+      const choices = await p.locator('#heading .shopSource').boundingBox();
+      const nextToTabs = Math.abs(choices.x - tabs.x - tabs.width - 24) < 2;
+      const nextLine = choices.y >= tabs.y + tabs.height && Math.abs(choices.x - tabs.x) < 2;
+      assert(nextToTabs || nextLine, 'Source switch must stay beside or below the tabs on the left');
+      assert(choices.x + choices.width <= p.viewportSize().width);
+    };
+    await checkSourcePosition();
     assert.equal(await p.locator('#side .nav').count(), 9);
     assert.deepEqual(await p.locator('#side .tools .nav span').allTextContents(), ['原表格', '数据来源']);
-    assert.equal(await p.locator('#shopCSV').isVisible(), false);
+    assert.equal(await p.locator('#shopCSV,#moreActions').count(), 0);
+    assert.deepEqual(await p.locator('#top button').evaluateAll((buttons) => buttons.map(b => b.dataset.act)), [
+      'toggle', 'dates', 'sync',
+    ]);
     assert.equal(await p.locator('[data-act=sync]').innerText(), '立即更新');
     assert.match(await p.locator('[data-act=dates]').innerText(), /2026\/12\/15.*2027\/01\/11/);
     assert.equal(
@@ -132,10 +144,7 @@ for (const engine of [chromium, webkit]) {
     await p.fill('#from', '2026-10-01');
     await p.fill('#to', '2026-10-10');
     await p.click('.mfoot .primary');
-    await p.click('#moreActions summary');
-    await p.click('[data-act=save]');
-    await p.fill('#viewname', '旧日期');
-    await p.click('[data-act=store]');
+    assert.match(await p.locator('[data-act=dates]').innerText(), /2026\/10\/01.*10\/10/);
     await p.click('[data-v=google]');
     await p.click('[data-act=dates]');
     assert.equal(await p.locator('#from').getAttribute('min'), '2026-10-26');
@@ -149,16 +158,19 @@ for (const engine of [chromium, webkit]) {
     await p.click('[data-metric=units]');
     await p.click('[data-v=sales]');
     await p.waitForSelector('#shopRows td');
+    await checkSourcePosition();
     await p.click('#shopPick');
     await p.check('#shopFields input[value=variant]');
     await p.waitForSelector('[data-order=variant]');
     await p.fill('#shopFind', 'brown');
-    await p.click('#moreActions summary');
-    await p.click('[data-act=export]');
-    assert.match(await p.evaluate(() => window.csv), /\'=BAG/);
+    assert.match(await p.innerText('#shopRows'), /=BAG/);
+    assert.equal(await p.locator('#shopCSV,[data-act=export]').count(), 0);
     assert.equal(await p.locator('bag').count(), 0);
     await p.click('[data-v=catalog]');
     await p.waitForSelector('#shopRows td');
+    await p.setViewportSize({ width: 820, height: 740 });
+    await checkSourcePosition();
+    await p.setViewportSize({ width: 1190, height: 880 });
     assert.equal(await p.locator('#shopRows tbody tr').count(), 2);
     assert(await p.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
     await p.click('[data-v=home]');
@@ -206,8 +218,16 @@ for (const engine of [chromium, webkit]) {
     await p.waitForSelector('#rawGrid tbody td');
     assert.equal(await p.locator('#rawGrid tbody tr').count(), 2);
     assert(await p.locator('#rawDates').isHidden());
-    await p.click('#moreActions summary');
-    await p.click('[data-v=saved]');
+    await p.click('[data-v=custom]');
+    assert.equal(await p.locator('[data-act=openView]').count(), 0);
+    await p.evaluate(() => localStorage.setItem('mqx-local-v1', JSON.stringify([{
+      name: '旧日期',
+      s: { page: 'home', shopSource: true, shopRange: {from: '2026-10-01', to: '2026-10-10'} },
+    }])));
+    await p.reload();
+    await p.waitForSelector('#shopLine svg');
+    await p.click('[data-v=custom]');
+    await p.click('#content details summary');
     await p.click('[data-act=openView]');
     assert.match(await p.locator('[data-act=dates]').innerText(), /2026\/10\/01.*10\/10/);
     await p.reload();
@@ -260,7 +280,7 @@ for (const engine of [chromium, webkit]) {
     await p.locator('#connection .shopStatus').filter({ hasText: '店铺不同' }).waitFor();
     assert(await p.evaluate(() => window.__local.shop.connected));
     await p.click('#dismiss');
-    await p.click('#moreActions summary');
+    await p.click('.sourceDetails summary');
     await p.click('[data-act=connection]');
     assert.equal(await p.locator('#shopSecret,#keyInput').count(), 0);
     p.once('dialog', (d) => d.accept());

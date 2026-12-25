@@ -257,10 +257,6 @@
   align-items: center;
   gap: 9px;
 }
-.shopSource {
-  margin: 8px 0 14px;
-}
-.shopSource button[aria-pressed='true'],
 .shopCards button[aria-pressed='true'] {
   background: #eaf7f2;
   color: #0b6f57;
@@ -343,15 +339,41 @@
 
 .internal #heading:has(.shopSource) {
   flex-wrap: wrap;
-  justify-content: space-between;
-  gap: 6px;
+  justify-content: flex-start;
+  gap: 8px 24px;
+  border-bottom: 1px solid #d8e3df;
 }
 .internal #heading:has(.shopSource) .tabs {
   width: auto;
-  flex-wrap: wrap;
+  border-bottom: 0;
 }
-.internal #heading:has(.shopSource) .shopSource {
-  margin: 0;
+.shopSource {
+  flex-wrap: nowrap;
+  gap: 2px;
+  padding: 2px;
+  margin-bottom: 10px;
+  border: 1px solid #d8e3df;
+  border-radius: 8px;
+  background: #edf2ef;
+}
+.shopSource button {
+  height: 26px;
+  min-height: 0;
+  padding: 0 10px;
+  font-size: 13px;
+  border: 0;
+  border-radius: 5px;
+  background: transparent;
+  color: #526b65;
+}
+.shopSource button:hover {
+  color: var(--g);
+}
+.shopSource button[aria-pressed='true'] {
+  color: var(--g);
+  font-weight: 600;
+  background: white;
+  box-shadow: 0 1px 3px #17372e20;
 }
 #shopSettings .picker {
   flex-wrap: wrap;
@@ -502,51 +524,6 @@
 .raw button[hidden],
 #retryTeam[hidden] {
   display: none;
-}
-#moreActions {
-  position: relative;
-}
-#moreActions summary {
-  display: flex;
-  align-items: center;
-  gap: 5px;
-  cursor: pointer;
-  border: 1px solid var(--border);
-  border-radius: 8px;
-  padding: 0 12px;
-  height: 36px;
-  color: #374f4a;
-  font-size: 13px;
-}
-#moreActions summary::-webkit-details-marker {
-  display: none;
-}
-#moreActions > div {
-  position: absolute;
-  top: calc(100% + 6px);
-  right: 0;
-  z-index: 50;
-  min-width: 154px;
-  background: white;
-  border: 1px solid var(--border);
-  padding: 5px;
-  border-radius: 11px;
-  box-shadow: 0 6px 24px #17372e1f;
-}
-#top #moreActions button {
-  display: flex;
-  justify-content: flex-start;
-  gap: 10px;
-  font-size: 14px;
-  width: 100%;
-  border: 0;
-  padding: 10px 12px;
-  color: #374f4a;
-  background: transparent;
-}
-#top #moreActions button:hover,
-#moreActions summary:hover {
-  background: #edf7f3;
 }
 #top [data-act='sync']:disabled {
   opacity: 0.65;

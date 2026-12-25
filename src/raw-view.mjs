@@ -28,7 +28,7 @@ export function freshness(el, db, local, state, usingShop, selectedEnd) {
         (local.reports[page].snapshot ? '等待平台数据' : `查询至 ${endDate(selectedEnd)}`),
     );
   }
-  const combined = ['source', 'saved', 'custom'].includes(page);
+  const combined = ['source', 'custom'].includes(page);
   const end = endDate;
   if (page === 'source') {
     const coverage = shop?.coverage || [];
@@ -254,10 +254,10 @@ export function rawView(root, db, local, esc, sendCSV, provider) {
     local.fresh();
     const details = document.createElement('details');
     details.className = 'explain sourceDetails';
-    details.innerHTML = `<summary>同步明细</summary><div></div>`;
+    details.innerHTML = `<summary>同步明细</summary><div></div><button data-act="connection">本机同步</button>`;
     details.ontoggle = () => {
       if (!details.open) return;
-      details.lastElementChild.innerHTML = `<p>${esc(local.shop?.status || '')}</p><div class="shopCoverage">${(local.shop?.coverage || []).map(({ label, first, saved, total }) => `<div><strong>${label}</strong><span>${saved} / ${total} 天</span><progress value="${saved}" max="${total}"></progress><small>${first ? '首个缺口 ' + first : '已齐全'}</small></div>`).join('')}</div><p>${local.code ? 'Google 校验码 ' + local.code : ''}</p>${local.gmc ? `<p>GMC 校验码 ${esc(local.gmc.hash.slice(0, 12))}</p>` : ''}${db.notes.map((n) => `<p>${esc(n)}</p>`).join('')}`;
+      details.querySelector('div').innerHTML = `<p>${esc(local.shop?.status || '')}</p><div class="shopCoverage">${(local.shop?.coverage || []).map(({ label, first, saved, total }) => `<div><strong>${label}</strong><span>${saved} / ${total} 天</span><progress value="${saved}" max="${total}"></progress><small>${first ? '首个缺口 ' + first : '已齐全'}</small></div>`).join('')}</div><p>${local.code ? 'Google 校验码 ' + local.code : ''}</p>${local.gmc ? `<p>GMC 校验码 ${esc(local.gmc.hash.slice(0, 12))}</p>` : ''}${db.notes.map((n) => `<p>${esc(n)}</p>`).join('')}`;
     };
     root.append(details);
     return;

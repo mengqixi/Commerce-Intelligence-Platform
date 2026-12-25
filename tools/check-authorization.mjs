@@ -165,10 +165,8 @@ export async function checkMatchingEditions(p) {
       'query',
       'page',
       'tracking',
-      'saved',
       'source',
     ]) {
-      if (page === 'saved') await p.click('#moreActions summary');
       await p.click(`[data-act=nav][data-v="${page}"]`);
       await p.waitForSelector(`body[data-page="${page}"] #freshness`);
       assert.equal(await p.getByRole('button', { name: '立即更新', exact: true }).count(), 1, page);
@@ -177,7 +175,8 @@ export async function checkMatchingEditions(p) {
         page === 'source' ? 1 : 0,
         page,
       );
-      assert((await p.getByRole('button', { name: '导出 CSV', exact: true }).count()) <= 1, page);
+      assert.equal(await p.locator('#moreActions,[data-act=save],[data-act=help],[data-v=saved],#top [data-act=connection]').count(), 0, page);
+      assert.equal(await p.getByRole('button', { name: '导出 CSV', exact: true }).count(), 0, page);
       const snapshot = ['best', 'brands', 'benchmark', 'suggested', 'diagnosis'].includes(page);
       if (await p.locator('.insights').count()) {
         await p.waitForSelector('.insights[data-cutoff]');
@@ -207,7 +206,7 @@ export async function checkMatchingEditions(p) {
         await p.click('[data-act=apiFields]');
         await p.click('#getFields');
         await p.locator('#freshness').filter({ hasText: '2027-01-09 23:59:59' }).waitFor();
-        assert.equal(await p.getByRole('button', { name: '导出 CSV', exact: true }).count(), 1);
+        assert.equal(await p.getByRole('button', { name: '导出 CSV', exact: true }).count(), 0);
       }
     }
     await p.click('[data-v=source]');
@@ -239,7 +238,8 @@ export async function checkMatchingEditions(p) {
     await upload('replacement');
     await p.waitForSelector('#connection[open]', { state: 'detached' });
     assert.equal(await savedId(), 'replacement');
-    await p.click('#moreActions summary');
+    await p.click('[data-v=source]');
+    await p.click('.sourceDetails summary');
     await p.click('[data-act=connection]');
     await confirmReload('#purge');
     assert.deepEqual(await dashboard(), baseline);

@@ -125,11 +125,10 @@ const modules = [
     ? ['自定义数据查询', 'SlidersHorizontal', [['custom', '自定义数据查询']]]
     : ['多维对比', 'TableProperties', [['pivot', '多维对比']]],
   ...(local?.tracking ? [['原表格', 'TableProperties', [['tracking', '原表格']]]] : []),
-  ['我的视图', 'Bookmark', [['saved', '我的视图']]],
+  ...(local ? [] : [['我的视图', 'Bookmark', [['saved', '我的视图']]]]),
   ['数据来源', 'Database', [['source', '数据来源']]],
 ];
-const sidebar = modules.filter((m) => !local || m[2][0][0] !== 'saved');
-const toolsStart = sidebar.findIndex((m) => ['tracking', 'saved', 'source'].includes(m[2][0][0]));
+const toolsStart = modules.findIndex((m) => ['tracking', 'saved', 'source'].includes(m[2][0][0]));
 const pages = Object.fromEntries(
   modules.flatMap(([header, icon, tabs]) => tabs.map(([id, title]) => [id, { title, header, icon, tabs }])),
 );
@@ -169,7 +168,8 @@ let state = defaults(),
   toastTimer,
   store = [];
 try {
-  store = JSON.parse(localStorage.getItem(viewKey) || '[]');
+  const saved = JSON.parse(localStorage.getItem(viewKey) || '[]');
+  if (Array.isArray(saved)) store = saved.filter((item) => item?.s && Object.hasOwn(pages, item.s.page));
   // 0.5.0 stored both platforms as offsets from the original Google calendar.
   if (local?.shop)
     for (const { s } of store) {
@@ -372,7 +372,7 @@ function shell() {
   const link = ([title, ic, tabs]) =>
     `<button class="nav ${title === p.header ? 'current' : ''}" data-act="nav" data-v="${tabs[0][0]}" aria-label="${title}" ${title === p.header ? 'aria-current="page"' : ''} title="${title}">${I(ic, 18)}<span>${title}</span></button>`;
   $('#side').innerHTML =
-    `<div class="logo" title="梦柒兮"><em><svg width="29" height="29" viewBox="0 0 64 64" fill="none" stroke="currentColor" stroke-width="3.5" stroke-linejoin="round" stroke-linecap="round"><path d="M15 24H49L52 51H12Z M23 24V21a9 10 0 0 1 18 0v3 M25 33L32 40L39 33"/></svg></em><div>梦柒兮</div></div><nav aria-label="业务模块">${sidebar.slice(0, toolsStart).map(link).join('')}</nav><nav class="tools" aria-label="工具">${sidebar
+    `<div class="logo" title="梦柒兮"><em><svg width="29" height="29" viewBox="0 0 64 64" fill="none" stroke="currentColor" stroke-width="3.5" stroke-linejoin="round" stroke-linecap="round"><path d="M15 24H49L52 51H12Z M23 24V21a9 10 0 0 1 18 0v3 M25 33L32 40L39 33"/></svg></em><div>梦柒兮</div></div><nav aria-label="业务模块">${modules.slice(0, toolsStart).map(link).join('')}</nav><nav class="tools" aria-label="工具">${modules
       .slice(toolsStart)
       .map(link)
       .join(
@@ -381,17 +381,12 @@ function shell() {
   const dateButton = extra
     ? ''
     : b('dates', `${dateCaption(s, true)} ${I('ChevronDown', 14)}`, 'CalendarDays');
-  const actions =
-    extra || insight
-      ? ''
-      : b('save', '保存视图', 'Bookmark') +
-        (local && s.apiFields && !usingShop() ? '' : b('export', '导出 CSV', 'ArrowDownToLine', 'sm'));
-  const help = b('help', '指标说明', 'BookOpen', 'ghost');
-  const more = local
-    ? `<details id="moreActions"><summary>更多 ${I('ChevronDown', 14)}</summary><div>${actions}${s.page === 'saved' ? '' : b('nav', '我的视图', 'Bookmark', '', 'saved')}${help}${b('connection', '本机设置', 'SlidersHorizontal')}</div></details>`
-    : '';
+  const actions = local
+    ? dateButton + (s.page === 'source' ? b('keys', '管理密钥') : '') + b('sync', '立即更新', 'RefreshCcw', 'primary')
+    : b('help', '指标说明', 'BookOpen', 'ghost') + dateButton +
+      (extra ? '' : b('save', '保存视图', 'Bookmark') + b('export', '导出 CSV', 'ArrowDownToLine', 'sm'));
   $('#top').innerHTML =
-    `${b('toggle', I('PanelLeft', 18), '', 'ghost')}<h1>${p.header}</h1>${local ? '' : `<span class="badge ${live ? 'connected' : ''}"><i></i>${live ? '离线 · 美西' : '模拟数据'}</span>`}<div class="grow"></div>${local ? dateButton + (s.page === 'source' ? b('keys', '管理密钥') : '') + b('sync', '立即更新', 'RefreshCcw', 'primary') + more : help + dateButton + actions}`;
+    `${b('toggle', I('PanelLeft', 18), '', 'ghost')}<h1>${p.header}</h1>${local ? '' : `<span class="badge ${live ? 'connected' : ''}"><i></i>${live ? '离线 · 美西' : '模拟数据'}</span>`}<div class="grow"></div>${actions}`;
   $('#heading').innerHTML =
     p.tabs.length > 1
       ? `<div class="tabs" role="group" aria-label="${p.header}">${p.tabs.map(([id, title]) => `<button class="tab" data-act="nav" data-v="${id}" aria-pressed="${s.page === id}">${title}</button>`).join('')}</div>`
@@ -400,7 +395,7 @@ function shell() {
     if (local.shop && ['home', 'sales', 'catalog'].includes(s.page)) {
       $('#heading').insertAdjacentHTML(
         'beforeend',
-        `<div class="shopSource"><button data-act="sourceChoice" data-v="google" aria-pressed="${!usingShop()}">${s.page === 'home' ? 'GA4 与广告' : s.page === 'catalog' ? 'Merchant Center' : 'GA4'}</button><button data-act="sourceChoice" data-v="shop" aria-pressed="${usingShop()}">Shopify</button></div>`,
+        `<div class="shopSource" role="group" aria-label="报表来源"><button data-act="sourceChoice" data-v="google" aria-pressed="${!usingShop()}">${s.page === 'home' ? 'GA4 与广告' : s.page === 'catalog' ? 'Merchant Center' : 'GA4'}</button><button data-act="sourceChoice" data-v="shop" aria-pressed="${usingShop()}">Shopify</button></div>`,
       );
     }
     let bar = $('#syncBar');
@@ -789,6 +784,9 @@ function pagesTitle() {
     placement: '位置明细',
   }[state.page];
 }
+function viewRows() {
+  return store.map(({ name, s }, i) => `<div class="saved"><strong>${esc(name)}</strong><small>${usingShop(s) ? 'Shopify · ' : ''}${pages[s.page].title} · ${dateCaption(s)}</small><div class="grow"></div>${b('openView', '打开', 'FolderOpen', '', i)}${b('delete', '删除', 'Trash2', 'ghost', i)}</div>`).join('');
+}
 function extra() {
   if (live && state.page === 'source') return sourcePanel(db, esc);
   if (state.page === 'saved')
@@ -805,7 +803,7 @@ function extra() {
                 `<div class="saved"><strong>${n}</strong><small>${desc}</small><div class="grow"></div>${b('preset', '打开示例', 'FolderOpen', '', i)}</div>`,
             )
             .join('')}</section>`
-    }<section class="special"><h2>本机保存的分析视图</h2><p>保存筛选条件、时间范围和指标。只在当前设备及应用中生效。</p>${store.length ? store.map(({ name, s }, i) => `<div class="saved"><strong>${esc(name)}</strong><small>${usingShop(s) ? 'Shopify · ' : ''}${pages[s.page].title} · ${dateCaption(s)}</small><div class="grow"></div>${b('openView', '打开', 'FolderOpen', '', i)}${b('delete', '删除', 'Trash2', 'ghost', i)}</div>`).join('') : b('nav', '去多维对比创建视图', 'Plus', 'primary', 'pivot')}</section>`;
+    }<section class="special"><h2>本机保存的分析视图</h2><p>保存筛选条件、时间范围和指标。只在当前设备及应用中生效。</p>${store.length ? viewRows() : b('nav', '去多维对比创建视图', 'Plus', 'primary', 'pivot')}</section>`;
   return `<section class="special"><h2>模拟数据集 · 美国女包店</h2><p>2026/09/26 – 2026/12/24 · 90 天 · 美西时间 PT · 美元 USD</p>${[
     ['Google Ads', '商品广告和系列明细', db.ads.length.toLocaleString() + ' 条商品广告记录 · 4 个广告系列'],
     [
@@ -881,6 +879,9 @@ function customQuery(root) {
   };
   if (!local.shop) delete sources.Shopify;
   root.innerHTML = `<section class="special"><div class="picker">${sel('querySource', Object.keys(sources), '', '数据来源')}<select id="queryReport" aria-label="报表"></select><button class="primary" id="configureQuery">选择字段</button></div></section>`;
+  // Keep pre-upgrade views accessible only on devices that already have them.
+  if (store.length)
+    root.insertAdjacentHTML('beforeend', `<details class="special"><summary>已保存的查询</summary>${viewRows()}</details>`);
   const source = $('#querySource'),
     report = $('#queryReport');
   source.onchange = () => {
@@ -934,7 +935,6 @@ function draw(retain = false) {
       dates[state.to],
       local,
       esc,
-      sendCSV,
     );
   const extraPage = ['saved', 'source'].includes(state.page);
   if (extraPage) {
@@ -949,7 +949,7 @@ function draw(retain = false) {
       root.innerHTML = `<section class="empty"><h2>连接 Shopify 后查看</h2>请在「数据来源」配置授权</section>`;
       return;
     }
-    local.shop.view(root, state, calendar(), { esc, sendCSV, chart, draw, period: local.period });
+    local.shop.view(root, state, calendar(), { esc, chart, draw, period: local.period });
     return;
   }
   if (local?.shopOnly) {
@@ -959,12 +959,12 @@ function draw(retain = false) {
     return;
   }
   if (local && state.page === 'catalog') {
-    local.fields($('#content'), state, dates, sendCSV);
+    local.fields($('#content'), state, dates);
     return;
   }
   ctx = query();
   if (local && state.apiFields) {
-    local.fields($('#content'), state, dates, sendCSV);
+    local.fields($('#content'), state, dates);
     return;
   }
   const expanded = ctx.home || state.chartsOpen;
@@ -1179,8 +1179,6 @@ function act(a, v) {
     case 'dates':
       return datesModal();
     case 'export':
-      if (usingShop()) return $('#shopCSV')?.click();
-      if (local?.shopOnly) return toast('请先连接 Google');
       return download();
     case 'dims':
     case 'cols':
@@ -1188,11 +1186,6 @@ function act(a, v) {
     case 'detail':
       return detail(+v);
     case 'help':
-      if (usingShop())
-        return modal(
-          'Shopify 销售口径',
-          '<p>按美西自然日和美元统计。净销售额为毛销售额经折扣、退货调整后的金额。总销售额还包括税费、运费等。销售以 ShopifyQL 为准，不与 GA4 或广告转化价值相加。订单按创建时间展示，库存为当前快照。</p>',
-        );
       if (live)
         return modal(
           '指标与时间口径',
@@ -1260,10 +1253,9 @@ function act(a, v) {
       const name = $('#viewname').value.trim();
       if (!name) return toast('请输入视图名称');
       const saved = JSON.parse(JSON.stringify(s));
-      if (usingShop()) saved.shopRange = selectedPeriod(s);
       if (!save([{ name, s: saved }, ...store])) return;
       close();
-      return toast(local ? '已保存，可在「更多 → 我的视图」中打开' : '已保存，可在「我的视图」中打开');
+      return toast('已保存，可在「我的视图」中打开');
     }
     case 'preset':
       state = defaults();
@@ -1394,15 +1386,9 @@ function act(a, v) {
 }
 document.addEventListener('click', (e) => {
   const el = e.target.closest('[data-act]');
-  const menu = $('#moreActions[open]');
-  if (menu && (el || !menu.contains(e.target))) menu.open = false;
   if (el) act(el.dataset.act, el.dataset.v);
 });
 document.addEventListener('keydown', (e) => {
-  if (e.key === 'Escape' && $('#moreActions[open]')) {
-    $('#moreActions').open = false;
-    $('#moreActions summary').focus();
-  }
   if (e.key === 'Enter' && e.target.id === 'rowSearch') act('rowSearch');
   if (e.key === 'Enter' && e.target.matches('tr[data-act]')) e.target.click();
 });

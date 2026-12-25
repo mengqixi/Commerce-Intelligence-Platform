@@ -45,8 +45,6 @@ const fmt = (k, v) =>
   typeof v === 'number'
     ? v.toLocaleString('en-US', money.includes(k) ? { style: 'currency', currency: 'USD' } : {})
     : v;
-const csv = (v) =>
-  '"' + (typeof v === 'string' && /^\s*[=+@-]/.test(v) ? "'" : '') + String(v).replaceAll('"', '""') + '"';
 function group(rows, dims, metrics) {
   const map = new Map();
   for (const row of rows) {
@@ -59,7 +57,7 @@ function group(rows, dims, metrics) {
   for (const r of map.values()) for (const k of metrics) r[k] /= 100;
   return [...map.values()];
 }
-export async function shopView(root, s, { dates, from, to }, { esc, sendCSV, chart, draw, period }) {
+export async function shopView(root, s, { dates, from, to }, { esc, chart, draw, period }) {
   const page = s.page,
     shop = this,
     range = dates.slice(from, to + 1),
@@ -114,9 +112,8 @@ export async function shopView(root, s, { dates, from, to }, { esc, sendCSV, cha
     catalog: `${shop.inv?.date || '未同步'} PT · 当前各地点库存合计，不随报表日期变化。`,
     orders: '按下单时间列示，排除测试订单，保留取消标记。金额和状态为读取时快照，不等于销售日报。',
   };
-  panel.innerHTML = `<div class="shopTools"><strong>${names[page]}</strong><input type="search" id="shopFind" placeholder="搜索当前报表" aria-label="搜索当前报表" value="${esc(options.search || '')}"><button id="shopPick">${stat ? '选择维度和指标' : '选择字段'}</button><button id="shopCSV">导出 CSV</button></div><div id="shopFields" hidden>${[...dims, ...metrics].map((k) => `<label><input type="checkbox" value="${k}" ${keys.includes(k) ? 'checked' : ''}>${labels[k]}</label>`).join('')}</div><details class="explain"><summary>统计口径与校验码</summary><small>${info[page]}　校验码 <code>${code}</code></small></details>${missing.length ? `<p class="shopGap">${missing.length} 天未同步（首个缺口 ${missing[0]}），仅展示已读取的日期。${page === 'orders' && !shop.meta.all ? '店铺尚未授予全部历史订单权限。' : ''}</p>` : ''}<div id="shopRows"></div>`;
+  panel.innerHTML = `<div class="shopTools"><strong>${names[page]}</strong><input type="search" id="shopFind" placeholder="搜索当前报表" aria-label="搜索当前报表" value="${esc(options.search || '')}"><button id="shopPick">${stat ? '选择维度和指标' : '选择字段'}</button></div><div id="shopFields" hidden>${[...dims, ...metrics].map((k) => `<label><input type="checkbox" value="${k}" ${keys.includes(k) ? 'checked' : ''}>${labels[k]}</label>`).join('')}</div><details class="explain"><summary>统计口径与校验码</summary><small>${info[page]}　校验码 <code>${code}</code></small></details>${missing.length ? `<p class="shopGap">${missing.length} 天未同步（首个缺口 ${missing[0]}），仅展示已读取的日期。${page === 'orders' && !shop.meta.all ? '店铺尚未授予全部历史订单权限。' : ''}</p>` : ''}<div id="shopRows"></div>`;
   const $ = (q) => panel.querySelector(q);
-  if (page !== 'catalog') $('#shopCSV').hidden = true;
   $('#shopPick').onclick = () => {
     options.open = $('#shopFields').hidden;
     $('#shopFields').hidden = !options.open;
@@ -134,22 +131,13 @@ export async function shopView(root, s, { dates, from, to }, { esc, sendCSV, cha
   $('#shopFields').hidden = !options.open;
   if (stat) for (const r of rows) Object.assign(r, period(r.date));
   let line,
-    offset = 0,
-    output = [];
-  $('#shopCSV').onclick = () =>
-    sendCSV(
-      `Shopify-${names[page]}-${page === 'catalog' ? shop.inv.date : range.at(-1)}.csv`,
-      '\uFEFF' +
-        [keys.map((k) => labels[k]), ...output.map((r) => keys.map((k) => r[k]))]
-          .map((row) => row.map(csv).join(','))
-          .join('\r\n'),
-    );
+    offset = 0;
   const render = () => {
     const filter = (options.search || '').trim().toLowerCase(),
       filtered = filter
         ? rows.filter((r) => Object.values(r).some((v) => String(v).toLowerCase().includes(filter)))
         : rows;
-    output = stat ? group(filtered, selected, measures) : [...filtered];
+    const output = stat ? group(filtered, selected, measures) : [...filtered];
     const sort = keys.includes(options.sort) ? options.sort : measures[0] || keys[0];
     output.sort(
       (a, b) =>
@@ -158,7 +146,6 @@ export async function shopView(root, s, { dates, from, to }, { esc, sendCSV, cha
           : String(a[sort]).localeCompare(String(b[sort]), 'zh-CN', { numeric: true })) *
         (options.asc ? 1 : -1),
     );
-    $('#shopCSV').disabled = !output.length;
     const box = $('#shopRows');
     if (!output.length) {
       box.innerHTML = '<section class="empty">没有可显示的记录</section>';

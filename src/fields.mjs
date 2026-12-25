@@ -151,7 +151,7 @@ async function run(api, platform, resource, from, to, d, m) {
       : 'Google Ads 原始日历字段按账号美东时间统计，按美西结束日选取。花费已转换为美元，其他 micros 字段保留原单位。',
   };
 }
-export async function fields(root, s, dates, sendCSV, login, storage) {
+export async function fields(root, s, dates, login, storage) {
   const catalog = s.page === 'catalog',
     source = ['sales', 'site'].includes(s.page)
       ? 'GA4'
@@ -187,7 +187,7 @@ export async function fields(root, s, dates, sendCSV, login, storage) {
           : s.page === 'placement'
             ? ['metrics.impressions']
             : ['metrics.cost_micros', 'metrics.clicks']);
-  root.innerHTML = `<section class="special fields"><div class="boxhead"><h2>${catalog ? 'Merchant Center · 商品目录' : '选择 API 字段'}</h2>${s.page === 'home' ? `<select id="chooseSource">${['GA4', 'Google Ads'].map((k) => `<option ${platform === k ? 'selected' : ''}>${k}</option>`).join('')}</select>` : platform}<div class="grow"></div>${catalog ? '' : '<button data-act="apiFields">返回常规报表</button>'}<button id="fieldExport" disabled>导出 CSV</button></div><p>${catalog ? '美国商品目录 · 当前状态' : `${from} 至 ${to} · 自选字段按需查询，与自动补缺的基础表分开保存。`}</p><div class="picker"><input type="search" id="findField" placeholder="搜索字段或 API 名称"><button id="selectFields">展开字段</button><button id="getFields" class="primary">${catalog ? '应用列' : '查询所选字段'}</button></div><div id="pickedFields"></div><div id="fieldList" hidden></div><p id="fieldInfo" role="status"></p><div id="fieldResults"></div></section>`;
+  root.innerHTML = `<section class="special fields"><div class="boxhead"><h2>${catalog ? 'Merchant Center · 商品目录' : '选择 API 字段'}</h2>${s.page === 'home' ? `<select id="chooseSource">${['GA4', 'Google Ads'].map((k) => `<option ${platform === k ? 'selected' : ''}>${k}</option>`).join('')}</select>` : platform}<div class="grow"></div>${catalog ? '' : '<button data-act="apiFields">返回常规报表</button>'}</div><p>${catalog ? '美国商品目录 · 当前状态' : `${from} 至 ${to} · 自选字段按需查询，与自动补缺的基础表分开保存。`}</p><div class="picker"><input type="search" id="findField" placeholder="搜索字段或 API 名称"><button id="selectFields">展开字段</button><button id="getFields" class="primary">${catalog ? '应用列' : '查询所选字段'}</button></div><div id="pickedFields"></div><div id="fieldList" hidden></div><p id="fieldInfo" role="status"></p><div id="fieldResults"></div></section>`;
   const panel = root.firstElementChild,
     $ = (k) => panel.querySelector('#' + k);
   window.__local.fresh();
@@ -196,24 +196,18 @@ export async function fields(root, s, dates, sendCSV, login, storage) {
     raw = [],
     idx = 0,
     chartKey = 0,
-    active = [],
     query = '',
     sort = -1,
     asc = false;
   if ($('chooseSource'))
     $('chooseSource').onchange = (e) => {
       s.apiSource = e.target.value;
-      fields(root, s, dates, sendCSV, login, storage);
+      fields(root, s, dates, login, storage);
     };
   const info = (t) => ($('fieldInfo').textContent = t);
-  const csvCell = (x) =>
-    '"' +
-    (typeof x === 'string' && /^[\s]*[=+@-]/.test(x) ? "'" : '') +
-    String(x ?? '').replaceAll('"', '""') +
-    '"';
   function paint() {
     const headers = [...d, ...m].map((k) => (catalog ? gmc[k] : fieldName(k, meta)));
-    active = raw.filter((r) => !query || r.join(' ').toLowerCase().includes(query));
+    const active = raw.filter((r) => !query || r.join(' ').toLowerCase().includes(query));
     if (sort >= 0)
       active.sort((a, b) => (a[sort] < b[sort] ? -1 : a[sort] > b[sort] ? 1 : 0) * (asc ? 1 : -1));
     const chunk = active.slice(idx * 20, idx * 20 + 20);
@@ -237,12 +231,6 @@ export async function fields(root, s, dates, sendCSV, login, storage) {
         idx = 0;
         paint();
       };
-    $('fieldExport').disabled = !active.length;
-    $('fieldExport').onclick = () =>
-      sendCSV(
-        `梦柒兮-${platform}-${catalog ? window.__local.gmc.date : to}.csv`,
-        '\ufeff' + [headers, ...active].map((r) => r.map(csvCell).join(',')).join('\r\n'),
-      );
   }
   function display(result, where) {
     if (!catalog && panel.isConnected) {
@@ -297,7 +285,6 @@ export async function fields(root, s, dates, sendCSV, login, storage) {
       list = meta.dims.includes(k) ? d : m;
     if (e.target.checked) list.push(k);
     else list.splice(list.indexOf(k), 1);
-    $('fieldExport').disabled = true;
     $('fieldResults').innerHTML = '';
     delete panel.dataset.cutoff;
     window.__local.fresh();
