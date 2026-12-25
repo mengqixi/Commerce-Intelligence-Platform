@@ -164,14 +164,74 @@ async function unseal({ key, iv, box }) {
   return JSON.parse(new TextDecoder().decode(await crypto.subtle.decrypt({ name: 'AES-GCM', iv }, key, box)));
 }
 const keyFor = (type, d) => `shop:${type}:${d}`;
-export async function shopify(storage, start, notify) {
+const periodKey = 'mqx-local-v1-shop-period';
+export function shopDay(instant) {
+  if (!instant || !Number.isFinite(Date.parse(instant))) throw Error('无法确定店铺创建时间');
+  return pt.format(new Date(instant)).slice(0, 10);
+}
+export async function shopify(storage, legacyStart, notify) {
   const enabled = !!(window.webkit?.messageHandlers?.shopify || (window.__desktop && window.chrome?.webview));
   if (!enabled) return;
   window.mqxShopReply = reply;
   if (window.__desktop) window.chrome.webview.addEventListener('message', (e) => reply(e.data));
   let [meta, saved, inv] = await storage(['shop', 'shopAuth', 'shopInventory']),
     auth;
-  const shop = { meta, inv, view: shopView, read, forget, sync, settings, enabled, connected: !!saved };
+  const shop = {
+    meta,
+    inv,
+    async trackingApi() {
+      if (!shop.connected || !shop.meta) throw Error('请连接 Shopify');
+      const c = auth || (await unseal(saved));
+      await native('login', {}, c);
+      const { shop: store } = await api('profile');
+      if (store.id !== shop.meta.id || store.currencyCode !== 'USD' || store.ianaTimezone !== zone)
+        throw Error('店铺或时区已变更');
+      return api;
+    },
+    view: shopView,
+    read,
+    forget,
+    sync,
+    settings,
+    calendar,
+    periodKey,
+    enabled,
+    connected: !!saved,
+  };
+  let cachedDates, bounds;
+  function calendar(selection) {
+    const start = shop.meta?.opened || legacyStart,
+      end = shift(cutoff(), 3);
+    if (bounds !== start + end) {
+      cachedDates = days(start, end);
+      bounds = start + end;
+    }
+    const dates = cachedDates;
+    const period =
+      selection ||
+      JSON.parse(localStorage.getItem(periodKey) || localStorage.getItem('mqx-local-v1-period') || 'null');
+    const first = dates.indexOf(period?.from),
+      last = dates.indexOf(period?.to);
+    if (first >= 0 && last >= first) return { dates, from: first, to: last };
+    return {
+      dates,
+      from: Math.max(0, dates.length - (period?.all ? dates.length : period?.last || 28)),
+      to: dates.length - 1,
+    };
+  }
+  function coverage(keys) {
+    const { dates } = calendar();
+    shop.coverage = ['home', 'sales', 'orders'].map((type, i) => {
+      const missing = dates.filter((d) => !keys.has(keyFor(type, d)));
+      return {
+        label: ['销售日报', 'SKU 销售', '订单明细'][i],
+        first: missing[0],
+        saved: dates.length - missing.length,
+        total: dates.length,
+      };
+    });
+  }
+  if (meta) coverage(new Set((await storage(['*']))[0]));
   function update(text, busy = false) {
     shop.busy = busy;
     shop.status = text;
@@ -182,13 +242,11 @@ export async function shopify(storage, start, notify) {
     const chunks = await storage(dates.map((d) => keyFor(type, d))),
       rows = [],
       missing = [];
+    const hashes = await Promise.all(
+      chunks.map((chunk) => (Array.isArray(chunk?.rows) ? digest(JSON.stringify(chunk.rows)) : null)),
+    );
     for (const [i, chunk] of chunks.entries()) {
-      if (
-        !chunk ||
-        chunk.date !== dates[i] ||
-        !Array.isArray(chunk.rows) ||
-        (await digest(JSON.stringify(chunk.rows))) !== chunk.hash
-      ) {
+      if (!chunk || chunk.date !== dates[i] || !Array.isArray(chunk.rows) || hashes[i] !== chunk.hash) {
         missing.push(dates[i]);
         if (chunk) await storage([], [[keyFor(type, dates[i]), undefined]]);
         continue;
@@ -235,20 +293,22 @@ export async function shopify(storage, start, notify) {
       if (manual) update('请先填写 Shopify 授权');
       return;
     }
-    const end = cutoff(),
-      today = shift(end, 4);
+    const today = shift(cutoff(), 4),
+      end = shift(today, -1);
     update('正在检查 Shopify…', true);
     let stage = '连接',
       success = false;
     try {
       const keys = new Set((await storage(['*']))[0]);
-      const plan = (type, first = start) =>
+      const plan = (type, first = shop.meta.opened) =>
         ranges(first, end, new Set(force ? [] : days(first, end).filter((d) => keys.has(keyFor(type, d)))));
-      const eligible = () => (shop.meta?.all ? start : [start, shift(today, -59)].sort().at(-1));
+      const eligible = () =>
+        shop.meta.all ? shop.meta.opened : [shop.meta.opened, shift(today, -59)].sort().at(-1);
       if (
         !data &&
         !manual &&
         !force &&
+        shop.meta?.opened &&
         shop.inv?.date === today &&
         shop.meta?.checked === today &&
         (shop.meta.all || !plan('orders').length) &&
@@ -266,8 +326,11 @@ export async function shopify(storage, start, notify) {
       if (store.currencyCode !== 'USD' || store.ianaTimezone !== zone)
         throw Error('仅支持美元、美西时区的店铺');
       if (shop.meta && shop.meta.id !== store.id) throw Error('店铺编号不同');
+      const opened = shopDay(store.createdAt);
+      if (opened > end) throw Error('店铺尚无完整的美西自然日，请明天再试');
       const next = {
         id: store.id,
+        opened,
         domain: c.domain,
         checked: today,
         all: currentAppInstallation.accessScopes.some((s) => s.handle === 'read_all_orders'),
@@ -285,37 +348,39 @@ export async function shopify(storage, start, notify) {
       auth = c;
       shop.connected = true;
       const problems = [];
-      for (const type of ['home', 'sales', 'catalog', 'orders']) {
+      const jobs = ['home', 'sales', 'catalog', 'orders'].flatMap((type) => {
+        if (type === 'catalog') return manual || force || shop.inv?.date !== today ? [{ type }] : [];
+        return plan(type, type === 'orders' ? eligible() : opened).map(([a, b]) => ({ type, a, b }));
+      });
+      for (const [index, { type, a, b }] of jobs.entries()) {
         stage = { home: '销售日报', sales: 'SKU 销售', catalog: '商品库存', orders: '订单明细' }[type];
+        const progress = `Shopify ${index + 1}/${jobs.length} · ${stage}`;
         try {
           if (type === 'catalog') {
-            if (manual || force || shop.inv?.date !== today) {
-              update('读取 Shopify 商品与库存…', true);
-              const rows = (await pages(api, 'inventory')).map(inventoryRow),
-                fresh = { date: today, rows };
-              await storage([], [['shopInventory', fresh]]);
-              shop.inv = fresh;
-            }
+            update(progress, true);
+            const rows = (await pages(api, 'inventory')).map(inventoryRow),
+              fresh = { date: today, rows };
+            await storage([], [['shopInventory', fresh]]);
+            shop.inv = fresh;
             continue;
           }
-          for (const [a, b] of plan(type, type === 'orders' ? eligible() : start)) {
-            update(`Shopify ${stage} · ${a} 至 ${b}`, true);
-            const rows =
-              type === 'orders' ? await orderRows(api, a, b) : await sales(api, a, b, type === 'sales');
-            const writes = [];
-            for (const date of days(a, b)) {
+          update(`${progress} · ${a} 至 ${b}`, true);
+          const rows =
+            type === 'orders' ? await orderRows(api, a, b) : await sales(api, a, b, type === 'sales');
+          const writes = await Promise.all(
+            days(a, b).map(async (date) => {
               const items = rows.filter((r) => r.date === date);
-              writes.push([
-                keyFor(type, date),
-                { date, rows: items, hash: await digest(JSON.stringify(items)) },
-              ]);
-            }
-            await storage([], writes);
-          }
+              return [keyFor(type, date), { date, rows: items, hash: await digest(JSON.stringify(items)) }];
+            }),
+          );
+          await storage([], writes);
+          for (const [k] of writes) keys.add(k);
         } catch (e) {
-          problems.push(stage + ' · ' + e.message);
+          if (!problems.some((p) => p.startsWith(stage)))
+            problems.push(stage + ' · ' + (a ? a + ' · ' : '') + e.message);
         }
       }
+      coverage(keys);
       if (problems.length) throw Error(problems.join(' / '));
       success = true;
     } catch (e) {

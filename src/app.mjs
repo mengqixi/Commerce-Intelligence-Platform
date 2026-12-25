@@ -95,6 +95,7 @@ const modules = [
       ]
     : []),
   ['多维对比', 'TableProperties', [['pivot', '多维对比']]],
+  ...(local?.tracking ? [['原表格', 'TableProperties', [['tracking', '原表格']]]] : []),
   ['我的视图', 'Bookmark', [['saved', '我的视图']]],
   ['数据来源', 'Database', [['source', '数据来源']]],
 ];
@@ -138,6 +139,12 @@ let state = defaults(),
   store = [];
 try {
   store = JSON.parse(localStorage.getItem(viewKey) || '[]');
+  // 0.5.0 stored both platforms as offsets from the original Google calendar.
+  if (local?.shop)
+    for (const { s } of store) {
+      if (usingShop(s) && !s.shopRange && dates[s.from] && dates[s.to])
+        s.shopRange = { from: dates[s.from], to: dates[s.to] };
+    }
 } catch {}
 const money = ['value', 'cost', 'sales', 'cpc', 'cpa'],
   rates = ['ctr', 'cartRate', 'buyRate', 'cvr'];
@@ -305,16 +312,31 @@ function query() {
     data,
   };
 }
+function calendar(s = state) {
+  if (usingShop(s) && local.shop.meta) return local.shop.calendar(s.shopRange);
+  return { dates, from: s.from, to: s.to };
+}
+function selectedPeriod(s) {
+  const { dates, from, to } = calendar(s);
+  return { from: dates[from], to: dates[to] };
+}
+function dateCaption(s, short = false) {
+  const { from, to } = selectedPeriod(s);
+  if (!from || !to) return '日期不可用';
+  if (!short) return `${from} 至 ${to}`;
+  const end = from.slice(0, 4) === to.slice(0, 4) ? to.slice(5) : to;
+  return `${from.replaceAll('-', '/')} – ${end.replaceAll('-', '/')}`;
+}
 function shell() {
   const s = state,
     p = pages[s.page],
-    extra = ['saved', 'source', 'catalog'].includes(s.page);
+    extra = ['saved', 'source', 'catalog', 'tracking'].includes(s.page);
   const link = ([title, ic, tabs]) =>
     `<button class="nav ${title === p.header ? 'current' : ''}" data-act="nav" data-v="${tabs[0][0]}" aria-label="${title}" ${title === p.header ? 'aria-current="page"' : ''} title="${title}">${I(ic, 18)}<span>${title}</span></button>`;
   $('#side').innerHTML =
     `<div class="logo" title="梦柒兮"><em><svg width="29" height="29" viewBox="0 0 64 64" fill="none" stroke="currentColor" stroke-width="3.5" stroke-linejoin="round" stroke-linecap="round"><path d="M15 24H49L52 51H12Z M23 24V21a9 10 0 0 1 18 0v3 M25 33L32 40L39 33"/></svg></em><div>梦柒兮</div></div><nav aria-label="业务模块">${modules.slice(0, -2).map(link).join('')}</nav><nav class="tools" aria-label="工具">${modules.slice(-2).map(link).join('')}</nav><div class="bottom">${I('Globe2', 16)}<span>美国站 · USD${live ? ' · PT' : ''}</span></div>`;
   $('#top').innerHTML =
-    `${b('toggle', I('PanelLeft', 18), '', 'ghost')}<h1>${p.header}</h1><span class="badge ${live ? 'connected' : ''}"><i></i>${live ? '内部数据 · 美西' : '模拟数据'}</span><div class="grow"></div>${b('help', '指标说明', 'BookOpen', 'ghost')}${extra ? '' : b('dates', `${dates[s.from].replaceAll('-', '/')} <span class="dash">–</span> ${dateShort(dates[s.to])} ${I('ChevronDown', 14)}`, 'CalendarDays') + b('save', '保存视图', 'Bookmark') + b('export', '导出', 'ArrowDownToLine', 'primary')}`;
+    `${b('toggle', I('PanelLeft', 18), '', 'ghost')}<h1>${p.header}</h1><span class="badge ${live ? 'connected' : ''}"><i></i>${live ? '内部数据 · 美西' : '模拟数据'}</span><div class="grow"></div>${b('help', '指标说明', 'BookOpen', 'ghost')}${extra ? '' : b('dates', `${dateCaption(s, true)} ${I('ChevronDown', 14)}`, 'CalendarDays') + b('save', '保存视图', 'Bookmark') + b('export', '导出', 'ArrowDownToLine', 'primary')}`;
   $('#heading').innerHTML =
     p.tabs.length > 1
       ? `<div class="tabs" role="group" aria-label="${p.header}">${p.tabs.map(([id, title]) => `<button class="tab" data-act="nav" data-v="${id}" aria-pressed="${s.page === id}">${title}</button>`).join('')}</div>`
@@ -341,7 +363,7 @@ function shell() {
       label.className = 'shopStatus';
       label.textContent = local.shop.status;
       bar.querySelector('.grow').before(label);
-      bar.querySelector('[data-act=sync]').disabled ||= !!local.shop.busy;
+      bar.querySelector('[data-act=sync]').disabled ||= !!local.shop.busy || !!local.tracking?.busy;
     }
   }
   document.body.dataset.page = s.page;
@@ -729,7 +751,7 @@ function extra() {
                 `<div class="saved"><strong>${n}</strong><small>${desc}</small><div class="grow"></div>${b('preset', '打开示例', 'FolderOpen', '', i)}</div>`,
             )
             .join('')}</section>`
-    }<section class="special"><h2>本机保存的分析视图</h2><p>保存筛选条件、时间范围和指标。只在当前设备及应用中生效。</p>${store.length ? store.map(({ name, s }, i) => `<div class="saved"><strong>${esc(name)}</strong><small>${pages[s.page].title} · ${dates[s.from]} 至 ${dates[s.to]}</small><div class="grow"></div>${b('openView', '打开', 'FolderOpen', '', i)}${b('delete', '删除', 'Trash2', 'ghost', i)}</div>`).join('') : b('nav', '去多维对比创建视图', 'Plus', 'primary', 'pivot')}</section>`;
+    }<section class="special"><h2>本机保存的分析视图</h2><p>保存筛选条件、时间范围和指标。只在当前设备及应用中生效。</p>${store.length ? store.map(({ name, s }, i) => `<div class="saved"><strong>${esc(name)}</strong><small>${usingShop(s) ? 'Shopify · ' : ''}${pages[s.page].title} · ${dateCaption(s)}</small><div class="grow"></div>${b('openView', '打开', 'FolderOpen', '', i)}${b('delete', '删除', 'Trash2', 'ghost', i)}</div>`).join('') : b('nav', '去多维对比创建视图', 'Plus', 'primary', 'pivot')}</section>`;
   return `<section class="special"><h2>模拟数据集 · 美国女包店</h2><p>2026/09/26 – 2026/12/24 · 90 天 · 美西时间 PT · 美元 USD</p>${[
     ['Google Ads', '商品广告和系列明细', db.ads.length.toLocaleString() + ' 条商品广告记录 · 4 个广告系列'],
     [
@@ -748,10 +770,9 @@ function extra() {
     )}<p>演示版在本地生成固定样本。没有登录、联网同步、真实广告账户或出价权限。各设备的模拟样本相同，保存的视图不会自动同步。</p>${b('help', '查看指标口径', 'BookOpen')}</section>`;
 }
 let renderVersion = 0;
-function usingShop() {
+function usingShop(s = state) {
   return (
-    local?.shop &&
-    (state.page === 'orders' || (['home', 'sales', 'catalog'].includes(state.page) && state.shopSource))
+    local?.shop && (s.page === 'orders' || (['home', 'sales', 'catalog'].includes(s.page) && s.shopSource))
   );
 }
 if (local?.shop)
@@ -796,6 +817,7 @@ function draw(retain = false) {
   const navScroll = $('#side').scrollTop;
   shell();
   $('#side').scrollTop = navScroll;
+  if (state.page === 'tracking' && local?.tracking) return local.tracking.view($('#content'), esc);
   const extraPage = ['saved', 'source'].includes(state.page);
   if (extraPage) {
     $('#content').innerHTML = local?.shopOnly && state.page === 'source' ? '' : extra();
@@ -803,6 +825,13 @@ function draw(retain = false) {
       const block = document.createElement('section');
       block.className = 'special';
       block.innerHTML = `<h2>Shopify · 美西时间 PT</h2><p>${esc(local.shop.status)}</p><p>销售数据来自 ShopifyQL。订单按创建时间统计，当前库存按规格列示。</p>${b('connection', '本机设置')}`;
+      if (local.shop.meta) {
+        const { dates } = local.shop.calendar();
+        block.insertAdjacentHTML(
+          'beforeend',
+          `<p>历史范围 ${dates[0]} 至 ${dates.at(-1)} · 美西自然日</p><div class="shopCoverage">${(local.shop.coverage || []).map(({ label, first, saved, total }) => `<div><strong>${label}</strong><span>${saved} / ${total} 天</span><progress value="${saved}" max="${total}"></progress><small>${first ? '首个缺口 ' + first : '已齐全'}</small></div>`).join('')}</div>`,
+        );
+      }
       $('#content').prepend(block);
     }
     return;
@@ -814,7 +843,7 @@ function draw(retain = false) {
       root.innerHTML = `<section class="empty"><h2>连接 Shopify 后查看</h2>${b('connection', '本机设置')}</section>`;
       return;
     }
-    local.shop.view(root, state, dates, { esc, sendCSV, chart, draw, period: local.period });
+    local.shop.view(root, state, calendar(), { esc, sendCSV, chart, draw, period: local.period });
     return;
   }
   if (local?.shopOnly) {
@@ -901,15 +930,20 @@ function detail(i) {
   );
 }
 function datesModal() {
+  const { dates, from, to } = calendar();
+  const shop = usingShop() && local.shop.meta;
+  const options = live
+    ? uniq([7, 14, 28, ...(shop ? [60, 90, 180] : []), dates.length].filter((n) => n <= dates.length))
+    : [7, 14, 28, 60, 90];
   modal(
     '选择分析日期',
-    `<p>${live ? '数据日期' : '样本日期'}为 ${dates[0]} 至 ${dates.at(-1)}，${live ? (isBucket(state.page) ? '按美西区间结束日选择，每日 21:00 截止。' : '按美西自然日统计。') : '按美国西部时间统计。'}</p><div class="picker">${(live ? [7, 14, 28, dates.length] : [7, 14, 28, 60, 90]).map((n) => b('period', n === dates.length ? '全部' : '近 ' + n + ' 天', '', 'sm', n)).join('')}</div><div class="picker"><input type="date" id="from" min="${dates[0]}" max="${dates.at(-1)}" value="${dates[state.from]}"> 至 <input type="date" id="to" min="${dates[0]}" max="${dates.at(-1)}" value="${dates[state.to]}"></div><p>对比上期使用紧邻所选区间之前的等长日期范围。</p>`,
+    `<p>${shop ? 'Shopify 日期' : live ? '数据日期' : '样本日期'}为 ${dates[0]} 至 ${dates.at(-1)}，${live ? (isBucket(state.page) ? '按美西区间结束日选择，每日 21:00 截止。' : '按美西自然日统计。') : '按美国西部时间统计。'}</p><div class="picker">${options.map((n) => b('period', n === dates.length ? (shop ? '开店至今' : '全部') : '近 ' + n + ' 天', '', 'sm', n)).join('')}</div><div class="picker"><input type="date" id="from" min="${dates[0]}" max="${dates.at(-1)}" value="${dates[from]}"> 至 <input type="date" id="to" min="${dates[0]}" max="${dates.at(-1)}" value="${dates[to]}"></div><p>${shop ? 'Shopify 截至美西昨天。Google 与 Shopify 分别保留日期选择。' : '对比上期使用紧邻所选区间之前的等长日期范围。'}</p>`,
     'dateApply',
   );
   if (local)
     $('dialog .mbody').insertAdjacentHTML(
       'beforeend',
-      `<div class="picker">最近 <input type="number" id="periodDays" min="1" max="${dates.length}" value="${state.to - state.from + 1}"> 天 ${b('customPeriod', '选择', '', 'sm')}</div><label><input type="checkbox" id="defaultPeriod">设为启动范围（结束于最新日期时自动滚动）</label>`,
+      `<div class="picker">最近 <input type="number" id="periodDays" min="1" max="${dates.length}" value="${to - from + 1}"> 天 ${b('customPeriod', '选择', '', 'sm')}</div><label><input type="checkbox" id="defaultPeriod">设为启动范围（结束于最新日期时自动滚动）</label>`,
     );
 }
 function download() {
@@ -1006,7 +1040,7 @@ function act(a, v) {
       break;
     case 'customPeriod': {
       const n = Number($('#periodDays').value);
-      if (!Number.isInteger(n) || n < 1 || n > dates.length) return toast('请输入范围内的天数');
+      if (!Number.isInteger(n) || n < 1 || n > calendar().dates.length) return toast('请输入范围内的天数');
       return act('period', n);
     }
     case 'close':
@@ -1069,14 +1103,26 @@ function act(a, v) {
       s.filters = {};
       history = [];
       break;
-    case 'period':
+    case 'period': {
+      const { dates } = calendar();
       $('#from').value = dates[dates.length - Number(v)];
       $('#to').value = dates.at(-1);
       return;
+    }
     case 'dateApply': {
+      const { dates } = calendar();
       const f = dates.indexOf($('#from').value),
         t = dates.indexOf($('#to').value);
       if (f < 0 || t < f) return toast('请选择数据范围内有效的起止日期');
+      if (usingShop()) {
+        s.shopRange = { from: dates[f], to: dates[t] };
+        if ($('#defaultPeriod').checked) {
+          const period =
+            t === dates.length - 1 ? (f === 0 ? { all: true } : { last: t - f + 1 }) : s.shopRange;
+          localStorage.setItem(local.shop.periodKey, JSON.stringify(period));
+        }
+        break;
+      }
       if (local && $('#defaultPeriod').checked) {
         const period = t === dates.length - 1 ? { last: t - f + 1 } : { from: dates[f], to: dates[t] };
         localStorage.setItem(viewKey + '-period', JSON.stringify(period));
@@ -1095,14 +1141,16 @@ function act(a, v) {
     case 'save':
       return modal(
         '保存当前视图',
-        `<p>保存在本机，方便下次直接打开相同分析条件。</p><input id="viewname" maxlength="38" value="${pages[s.page].title} · ${dateShort(dates[s.from])} – ${dateShort(dates[s.to])}">`,
+        `<p>保存在本机，方便下次直接打开相同分析条件。</p><input id="viewname" maxlength="38" value="${pages[s.page].title} · ${dateCaption(s, true)}">`,
         'store',
         '保存',
       );
     case 'store': {
       const name = $('#viewname').value.trim();
       if (!name) return toast('请输入视图名称');
-      if (!save([{ name, s: JSON.parse(JSON.stringify(s)) }, ...store])) return;
+      const saved = JSON.parse(JSON.stringify(s));
+      if (usingShop()) saved.shopRange = selectedPeriod(s);
+      if (!save([{ name, s: saved }, ...store])) return;
       close();
       return toast('已保存，可在「我的视图」中打开');
     }

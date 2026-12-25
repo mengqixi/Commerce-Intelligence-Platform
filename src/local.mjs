@@ -1,3 +1,4 @@
+import { tracking } from './tracking.mjs';
 import { fields } from './fields.mjs';
 import { shopify } from './shopify.mjs';
 import { dims } from './data.mjs';
@@ -92,10 +93,10 @@ function status(t, error = false) {
   memory.statusText = t;
   memory.error = error;
   for (const el of document.querySelectorAll('[data-act=sync],#startSync,#purge,#calibrate'))
-    el.disabled = working;
+    el.disabled = working || !!memory.tracking?.busy;
 }
 function firstScreen() {
-  return `<div id="welcome"><section><div class="mark">${icon('ShoppingBag', 29)}</div><small>梦柒兮　/　美国站</small><h1>连接经营数据</h1><p>在这台电脑上同步销售、广告和自然搜索数据。选取团队授权的 Google 服务账号文件即可开始。</p><div class="providers"><span>Google Ads</span><span>GA4</span><span>Search Console</span><span>GMC</span></div>${fileBox()}<p class="syncStatus" role="status"></p><small>首次从 ${start} 开始读取，截止美西日期前 4 天。以后打开只补缺失日期，已有数据可以离线查看。</small></section></div>`;
+  return `<div id="welcome"><section><div class="mark">${icon('ShoppingBag', 29)}</div><small>梦柒兮　/　美国站</small><h1>连接经营数据</h1><p>在这台电脑上同步销售、广告和自然搜索数据。选取团队授权的 Google 服务账号文件即可开始。</p><div class="providers"><span>Google Ads</span><span>GA4</span><span>Search Console</span><span>GMC</span></div>${fileBox()}<p class="syncStatus" role="status"></p><small>Google 首次从 ${start} 开始读取，截止美西日期前 4 天。以后打开只补缺失日期，已有数据可以离线查看。</small></section></div>`;
 }
 function fileBox() {
   return `<input id="keyInput" type="file" accept=".json,application/json" hidden><button id="startSync" class="primary">${icon('RefreshCcw', 16)} 选择 JSON 并同步</button><label><input id="rememberKey" type="checkbox" checked> 在这台私人电脑记住授权，打开时自动补缺</label><small>密钥文件不上传。任何能使用此电脑账户的人都可能调用授权或查看报表。</small>`;
@@ -106,7 +107,7 @@ function bindFile() {
   input.onchange = async () => {
     const file = input.files[0];
     input.value = '';
-    if (!file || working || memory.shop?.busy) return;
+    if (!file || working || memory.shop?.busy || memory.tracking?.busy) return;
     try {
       const c = await credentials(file);
       if (manifest.email && manifest.email !== c.email)
@@ -123,7 +124,7 @@ function shopStatus() {
   for (const el of document.querySelectorAll(
     '#shopSettings button,#purge,#calibrate,#startSync,[data-act=sync]',
   ))
-    el.disabled = memory.shop.busy || working;
+    el.disabled = memory.shop.busy || working || !!memory.tracking?.busy;
 }
 function settings(onlyShop = false) {
   const dlg = $('#connection');
@@ -159,6 +160,7 @@ function settings(onlyShop = false) {
       await storage([], [], true);
       localStorage.removeItem(keyName);
       localStorage.removeItem(keyName + '-period');
+      if (memory.shop) localStorage.removeItem(memory.shop.periodKey);
       for (const name of Object.keys(localStorage))
         if (name.startsWith('mqx-fields-')) localStorage.removeItem(name);
       location.reload();
@@ -175,7 +177,7 @@ async function coverage() {
   return new Set(Object.keys(manifest.index || {}).filter((d) => set.has(d)));
 }
 async function sync(force = false, c = identity, remember) {
-  if (working || memory.shop?.busy) return;
+  if (working || memory.shop?.busy || memory.tracking?.busy) return;
   working = true;
   shopStatus();
   let changed = false;
@@ -256,6 +258,7 @@ async function sync(force = false, c = identity, remember) {
     status('同步未完成 · ' + e.message + ' 已保存的日期仍可用。', true);
   } finally {
     working = false;
+    if (ready) await memory.tracking?.refresh();
     status(memory.statusText, memory.error);
     shopStatus();
   }
@@ -387,19 +390,37 @@ export async function boot(launch) {
       throw Error('请使用本机文件或桌面应用。');
     db = await openDB();
     [identity, memory.gmc] = await storage(['credential', 'gmc']);
+    let syncingShop = false;
     memory.shop = await shopify(storage, start, () => {
+      const finished = syncingShop && !memory.shop.busy;
+      syncingShop = memory.shop.busy;
       shopStatus();
-      if (ready && !memory.shop.busy) memory.refreshShop?.();
+      if (ready && !memory.shop.busy) {
+        memory.refreshShop?.();
+        if (finished && !working && memory.shop.connected) memory.tracking?.refresh();
+      }
       if (!ready && !memory.shop?.busy && memory.shop?.meta && !working) {
         $('#connection').close();
         show().then(() => status('仅 Shopify · 可在本机设置连接 Google'));
       }
     });
     if (memory.shop) {
+      memory.tracking = tracking({
+        storage,
+        shop: memory.shop,
+        lock: shopStatus,
+        blocked: () => working || memory.shop.busy,
+        google: async () => {
+          if (!identity) throw Error('请在本机设置中连接 Google');
+          const api = await connect(identity);
+          if (api.id !== manifest.id) throw Error('授权资源已更改');
+          return api;
+        },
+      });
       $('#welcome section').insertAdjacentHTML('beforeend', '<button id="shopOpen">连接 Shopify</button>');
       $('#shopOpen').onclick = () => settings(true);
       $('#welcome p').textContent =
-        '用 Google 服务账号文件同步广告与流量，或直接连接 Shopify 查看销售、库存与订单。';
+        '用 Google 服务账号文件同步广告与流量，或连接 Shopify，从开店日同步到美西昨天。';
     }
     await show();
     if (identity || ready) {

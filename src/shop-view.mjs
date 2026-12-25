@@ -59,10 +59,10 @@ function group(rows, dims, metrics) {
   for (const r of map.values()) for (const k of metrics) r[k] /= 100;
   return [...map.values()];
 }
-export async function shopView(root, s, dates, { esc, sendCSV, chart, draw, period }) {
+export async function shopView(root, s, { dates, from, to }, { esc, sendCSV, chart, draw, period }) {
   const page = s.page,
     shop = this,
-    range = dates.slice(s.from, s.to + 1),
+    range = dates.slice(from, to + 1),
     [dims, metrics] = fields[page];
   const panel = document.createElement('div');
   panel.className = 'shopPanel';

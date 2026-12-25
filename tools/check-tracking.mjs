@@ -1,0 +1,153 @@
+import assert from 'node:assert/strict';
+import { days, shift, cutoff } from '../src/google.mjs';
+import { fillTracking } from '../src/tracking.mjs';
+import { attribution, funnel, googleRows, periods, summarize } from '../src/tracking-data.mjs';
+
+const end = shift(cutoff(), 3),
+  start = shift(end, -44),
+  gap = shift(end, -33);
+const store = {
+  day: gap,
+  marketing_channel: 'google_ads',
+  sessions: 20,
+  orders__last_click: 2,
+  total_sales__last_click: '119.50',
+};
+const product = {
+  ...store,
+  product_variant_sku: 'ABCDEF11111X',
+  product_title: 'Blue',
+  quantity_ordered__last_click: '3',
+  net_items_sold__last_click: '2',
+  gross_sales__last_click: 125,
+  net_sales__last_click: 114,
+  discounts__last_click: -11,
+  sales_reversals__last_click: 0,
+  taxes__last_click: 5.5,
+};
+const book = {
+  starts: { 1: start, 2: start, 4: start },
+  base: [
+    { spu: '11111', slug: 'first', title: 'Green' },
+    { spu: '11111', slug: 'second', title: 'Blue' },
+  ],
+  manual: Object.fromEntries([5, 6, 7, 8, 9, 12].map((i) => [i, new Map()])),
+};
+book.manual[5].set(start, [{ B: 'direct', C: 70, D: 3, E: 40 }]);
+const cache = new Map(),
+  calls = [];
+const api = async (action, { q }) => {
+  const [, from, to] = q.match(/SINCE ([\d-]+) UNTIL ([\d-]+)/);
+  assert(q.includes('WITH LAST_CLICK_ATTRIBUTION'));
+  assert(days(from, to).length <= 28);
+  calls.push([action, from, to]);
+  return {
+    shopifyqlQuery: {
+      parseErrors: [],
+      tableData: { rows: from <= gap && gap <= to ? [q.includes('SHOW sessions') ? store : product] : [] },
+    },
+  };
+};
+const google = {
+  search: async (q) => {
+    calls.push(q);
+    const hourly = q.includes('segments.hour');
+    if (!q.includes(start)) return [];
+    return [
+      {
+        segments: { date: hourly ? shift(gap, 1) : gap, hour: 2 },
+        campaign: { name: 'Example' },
+        landingPageView: { unexpandedFinalUrl: 'https://example.com/products/second?color=blue' },
+        metrics: { impressions: '100', clicks: '4', costMicros: '5000000', conversions: '44' },
+      },
+    ];
+  },
+  ga: async (_, q) => {
+    calls.push(q);
+    const event = q.dimensions.length === 4,
+      rows = [];
+    if (q.dateRanges[0].startDate === start)
+      for (const [action, n] of event
+        ? [
+            ['session_start', 10],
+            ['view_item', 5],
+            ['add_to_cart', 3],
+            ['begin_checkout', 2],
+            ['purchase', 1],
+            ['unrelated', 99],
+          ]
+        : [['', 20]]) {
+        const dims = [gap.replaceAll('-', ''), '/products/second', 'Search'];
+        if (event) dims.push(action);
+        rows.push({
+          dimensionValues: dims.map((value) => ({ value })),
+          metricValues: (event ? [n] : [n, 0, 0, 0, 0, 0]).map((x) => ({ value: String(x) })),
+        });
+      }
+    return {
+      rows,
+      rowCount: rows.length,
+      metadata: { timeZone: 'America/Los_Angeles', currencyCode: 'USD' },
+    };
+  },
+};
+const deps = {
+  storage: async (read, writes = []) => {
+    for (const [k, v] of writes) cache.set(k, v);
+    return read.map((k) => cache.get(k));
+  },
+  google: async () => google,
+  shop: { connected: true, trackingApi: async () => api },
+  progress: () => {},
+};
+const out = await fillTracking(book, end, deps);
+assert.deepEqual(out.issues, []);
+assert(out.coverage.every((c) => !c.missing.length));
+assert.equal(summarize(out.data, [start])[0], 70);
+assert.deepEqual(summarize(out.data, [gap]).slice(0, 11), [20, 2, 2, 0.1, 119.5, 100, 4, 0.04, 5, 2, 119.5]);
+assert.deepEqual(
+  summarize(out.data, [gap], 'second').slice(0, 11),
+  [20, 3, 2, 0.1, 125, 100, 4, 0.04, 5, 2, 114],
+);
+assert.equal(summarize(out.data, [gap], 'first')[1], 0);
+assert.deepEqual(funnel(out.data, gap, 'second').slice(0, 7), [10, 5, 3, 2, 1, 0.5, 0.6]);
+assert.equal(funnel(out.data, end, 'second')[5], null);
+assert.deepEqual(
+  periods('2027-01-01').map((x) => x.length),
+  [7, 1],
+);
+assert.deepEqual(
+  periods('2028-02-29').map((x) => x.length),
+  [7, 29],
+);
+calls.length = 0;
+await fillTracking(book, end, deps);
+assert.equal(calls.length, 0);
+cache.get('tracking:1:5:' + gap).rows[0].D = 400;
+await fillTracking(book, end, deps);
+assert.deepEqual(calls, [['sales', gap, gap]]);
+cache.delete('tracking:1:12:' + gap);
+const partial = await fillTracking(book, end, {
+  ...deps,
+  google: async () => {
+    throw Error('offline');
+  },
+});
+assert.deepEqual(partial.coverage.at(-1).missing, [gap]);
+assert.equal(funnel(partial.data, gap, 'second')[0], null);
+await assert.rejects(attribution(async () => ({ shopifyqlQuery: { parseErrors: ['bad'] } }), 5, start, end));
+await assert.rejects(
+  googleRows(
+    {
+      search: async () => {
+        throw Error('network');
+      },
+    },
+    8,
+    start,
+    end,
+  ),
+);
+console.log(
+  'PASS tracking: attribution, exact link, Pacific rollover, grouped funnel, manual days, cache, gaps, failures',
+);

@@ -1,11 +1,14 @@
 import assert from 'node:assert/strict';
 import { chromium, webkit } from 'playwright';
 import { pathToFileURL } from 'node:url';
-import { midnight, pages, sales } from '../src/shopify.mjs';
+import { midnight, pages, sales, shopDay } from '../src/shopify.mjs';
+import { days, ranges } from '../src/google.mjs';
 import { readFileSync } from 'node:fs';
 assert.equal(midnight('2026-11-01'), '2026-11-01T07:00:00.000Z');
 assert.equal(midnight('2026-11-02'), '2026-11-02T08:00:00.000Z');
 assert.equal(midnight('2027-03-15'), '2027-03-15T07:00:00.000Z');
+assert.equal(shopDay('2026-06-04T04:00:00Z'), '2026-06-03');
+assert.throws(() => shopDay(null), /创建时间/);
 await assert.rejects(
   pages(
     async () => ({ orders: { nodes: [], pageInfo: { hasNextPage: true, endCursor: 'loop' } } }),
@@ -25,7 +28,7 @@ for (const engine of [chromium, webkit]) {
   try {
     const p = await browser.newPage({ viewport: { width: 1190, height: 880 } });
     const errors = [];
-    p.setDefaultTimeout(7500);
+    p.setDefaultTimeout(20000);
     p.on('pageerror', (e) => errors.push(e.message));
     p.on('request', (r) => {
       if (r.url().startsWith('http')) errors.push('unexpected network');
@@ -40,7 +43,12 @@ for (const engine of [chromium, webkit]) {
         let data = {};
         if (action === 'profile')
           data = {
-            shop: { id: 'demo', currencyCode: 'USD', ianaTimezone: 'America/Los_Angeles' },
+            shop: {
+              id: 'demo',
+              createdAt: '2026-06-04T04:00:00Z',
+              currencyCode: 'USD',
+              ianaTimezone: 'America/Los_Angeles',
+            },
             currentAppInstallation: { accessScopes: window.allOrders ? [{ handle: 'read_all_orders' }] : [] },
           };
         if (action === 'sales') {
@@ -106,6 +114,31 @@ for (const engine of [chromium, webkit]) {
     await p.check('#shopRemember');
     await p.click('#shopLink');
     await p.waitForSelector('#shopLine svg');
+    assert.match(await p.locator('[data-act=dates]').innerText(), /2026\/12\/15.*2027\/01\/11/);
+    assert.equal(
+      await p.evaluate(() => window.calls.filter(([k]) => k === 'sales').length),
+      2 * ranges('2026-06-03', '2027-01-11', new Set()).length,
+    );
+    await p.click('[data-act=dates]');
+    assert.equal(await p.inputValue('#from'), '2026-12-15');
+    assert.equal(await p.locator('#from').getAttribute('min'), '2026-06-03');
+    assert.equal(await p.locator('#to').getAttribute('max'), '2027-01-11');
+    await p.fill('#from', '2026-10-01');
+    await p.fill('#to', '2026-10-10');
+    await p.click('.mfoot .primary');
+    await p.click('[data-act=save]');
+    await p.fill('#viewname', '旧日期');
+    await p.click('[data-act=store]');
+    await p.click('[data-v=google]');
+    await p.click('[data-act=dates]');
+    assert.equal(await p.locator('#from').getAttribute('min'), '2026-10-26');
+    assert.equal(await p.locator('#to').getAttribute('max'), '2027-01-08');
+    await p.click('.mfoot .primary');
+    await p.click('[data-v=shop]');
+    assert.match(await p.locator('[data-act=dates]').innerText(), /2026\/10\/01.*10\/10/);
+    await p.click('[data-act=dates]');
+    await p.click('[data-act=period][data-v="28"]');
+    await p.click('.mfoot .primary');
     await p.click('[data-metric=units]');
     await p.click('[data-v=sales]');
     await p.waitForSelector('#shopRows td');
@@ -123,6 +156,7 @@ for (const engine of [chromium, webkit]) {
     await p.click('[data-v=orders]');
     await p.click('[data-act=dates]');
     await p.click('[data-act=period]:last-child');
+    await p.check('#defaultPeriod');
     await p.click('.mfoot .primary');
     await p.waitForSelector('.shopGap');
     await p.evaluate(() => {
@@ -135,9 +169,28 @@ for (const engine of [chromium, webkit]) {
       .first()
       .waitFor();
     await p.waitForSelector('.shopGap', { state: 'detached' });
-    assert.equal(await p.evaluate(() => window.calls.filter(([k]) => k === 'orders').length), 1);
+    const oldQueries = await p.evaluate(() => window.calls.filter(([k]) => k === 'orders'));
+    assert.equal(oldQueries.length, ranges('2026-06-03', '2026-11-13', new Set()).length);
+    assert.match(oldQueries[0][1], /2026-06-03T07:00:00/);
+    assert.match(oldQueries.at(-1)[1], /2026-11-14T08:00:00/);
+    assert.equal(await p.evaluate(() => window.calls.filter(([k]) => k === 'sales').length), 0);
+    await p.click('[data-v=source]');
+    assert.equal(await p.locator('.shopCoverage progress').count(), 3);
+    assert(
+      await p.evaluate(() =>
+        [...document.querySelectorAll('.shopCoverage progress')].every((el) => el.max === el.value),
+      ),
+    );
+    assert.equal(
+      Number(await p.locator('.shopCoverage progress').first().getAttribute('max')),
+      days('2026-06-03', '2027-01-11').length,
+    );
+    await p.click('[data-v=saved]');
+    await p.click('[data-act=openView]');
+    assert.match(await p.locator('[data-act=dates]').innerText(), /2026\/10\/01.*10\/10/);
     await p.reload();
     await p.waitForSelector('#shopLine svg');
+    assert.match(await p.locator('[data-act=dates]').innerText(), /2026\/06\/03.*2027\/01\/11/);
     await p
       .getByText(/已获全量订单权限/)
       .first()

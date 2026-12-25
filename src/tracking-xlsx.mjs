@@ -1,0 +1,410 @@
+import { unzipSync, zipSync, strFromU8, strToU8 } from 'fflate';
+import { days } from './google.mjs';
+import { sources, serial, summarize, funnel, periods } from './tracking-data.mjs';
+
+export const tabs = ['每日店铺数据', '每日链接单品数据', '产品流量数据', '漏斗分析'];
+const names = [
+  ...tabs,
+  'shopify店铺层级数据',
+  'shopify商品层级数据',
+  'GoogleAds店铺层级',
+  'GoogleAds链接层级',
+  'GA4',
+  'Base(映射)',
+  null,
+  '消费者行为分析',
+];
+const keys = { 5: 'A', 6: 'G', 7: 'A', 8: 'B', 9: 'A', 12: 'B' };
+const required = {
+  1: { C4: '会话数', Q4: '广告花费/总业绩' },
+  2: { C4: '会话数', Q4: '广告花费/总业绩' },
+  3: { B2: 'Handle', D2: 'SPU', AH2: 'ACOS' },
+  4: { C4: '访问人数', G4: '购买人数' },
+  5: { A1: 'Day', C1: 'Sessions', D1: 'Orders (last click)' },
+  6: { E1: 'Product variant SKU', G1: 'Day', Q1: 'Orders (last click)', R1: 'Quantity Ordered' },
+  7: { A1: '天', M1: '展示次数', P1: '费用' },
+  8: { B1: '天', D1: '着陆页', H1: '费用' },
+  9: { E1: '着陆页', F1: '会话数' },
+  10: { B1: 'Handle', D1: 'SPU' },
+  12: { B1: '日期', C1: '着陆页' },
+};
+const letters = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ'.split('').concat('AA', 'AB', 'AC', 'AD', 'AE', 'AF', 'AG', 'AH');
+const column = (c) => c.getAttribute('r').replace(/\d/g, '');
+const attr = (c, k) => c?.getAttribute(k),
+  tag = (node, key) => node.getElementsByTagName(key)[0];
+const fail = (msg) => {
+  throw Error(msg || '请使用原版 .xlsx 追踪表，工作表或列位置不匹配。');
+};
+const xml = (bytes) => {
+  if (!bytes) fail();
+  const text = strFromU8(bytes);
+  if (/<!DOCTYPE/i.test(text)) fail();
+  const doc = new DOMParser().parseFromString(text, 'application/xml');
+  if (tag(doc, 'parsererror')) fail();
+  return doc;
+};
+function filesOf(bytes) {
+  let total = 0,
+    count = 0;
+  if (bytes.length > 30000000) fail('原表不能超过 30 MB');
+  return unzipSync(bytes, {
+    filter: (f) => {
+      total += f.originalSize;
+      if (++count > 2500 || total > 120000000 || /(^|\/)\.\.(\/|$)|vbaProject\.bin|__proto__/i.test(f.name))
+        fail('文件过大或含不支持的内容');
+      return true;
+    },
+  });
+}
+function archive(bytes) {
+  const files = filesOf(bytes),
+    wb = xml(files['xl/workbook.xml']),
+    rels = xml(files['xl/_rels/workbook.xml.rels']);
+  const sheets = Array.from(wb.getElementsByTagName('sheet')),
+    paths = {},
+    ids = {};
+  for (const [i, name] of names.entries()) {
+    if (!name) continue;
+    const index = sheets.findIndex((s) => attr(s, 'name') === name);
+    if (index < 0) fail('原表缺少「' + name + '」');
+    const path = attr(
+      Array.from(rels.documentElement.children).find((r) => attr(r, 'Id') === attr(sheets[index], 'r:id')),
+      'Target',
+    );
+    if (!/^(?:\/xl\/)?worksheets\/sheet\d+\.xml$/.test(path)) fail();
+    paths[i + 1] = path.startsWith('/') ? path.slice(1) : 'xl/' + path;
+    ids[i + 1] = index;
+  }
+  if (['1', 'true'].includes(attr(tag(wb, 'workbookPr'), 'date1904'))) fail();
+  return { files, wb, paths, ids };
+}
+const excelDate = (n) => new Date((n - 25569) * 86400000).toISOString().slice(0, 10);
+export function parseBook(bytes) {
+  const { files, paths } = archive(bytes),
+    strings = files['xl/sharedStrings.xml']
+      ? Array.from(xml(files['xl/sharedStrings.xml']).documentElement.children, (x) => x.textContent)
+      : [];
+  let anchored = false;
+  const manual = {},
+    starts = {},
+    chosen = {},
+    base = [],
+    products = [];
+  for (const [idx, path] of Object.entries(paths)) {
+    const i = Number(idx),
+      sheet = xml(files[path]),
+      header = {};
+    if (keys[i]) manual[i] = new Map();
+    for (const row of tag(sheet, 'sheetData').children) {
+      const line = Number(attr(row, 'r')),
+        r = {};
+      if ([1, 2, 4].includes(i) && line > 5) break;
+      for (const c of row.children) {
+        if (c.localName !== 'c') continue;
+        const type = attr(c, 't'),
+          v = tag(c, 'v')?.textContent;
+        const value = type === 'inlineStr' ? tag(c, 'is')?.textContent : type === 's' ? strings[v] : v;
+        if (value == null || value === '') continue;
+        r[column(c)] = value;
+        if (line <= 5) header[attr(c, 'r')] = value;
+      }
+      if (line <= 1) continue;
+      if (keys[i] && r[keys[i]]) {
+        const n = Number(r[keys[i]]);
+        if (!Number.isInteger(n) || n < 36526 || n > 73050) fail(names[i - 1] + ' 的日期格式不匹配');
+        const d = excelDate(n);
+        if (!manual[i].has(d)) manual[i].set(d, []);
+        manual[i].get(d).push(r);
+      }
+      if (((i === 3 && line > 2) || i === 10) && r.B && r.D && r.B !== '守门数据行')
+        (i === 3 ? products : base).push({
+          line,
+          slug: r.B,
+          spu: r.D,
+          title: r.C || '',
+          sort: r.F,
+          image: r.E,
+        });
+    }
+    if (i === 3) anchored = header.A1 === '截至美西';
+    for (const [cell, label] of Object.entries(required[i]))
+      if (header[cell]?.trim() !== label) fail(`${names[i - 1]} ${cell} 应为「${label}」，请检查模板`);
+    if ([1, 2, 4].includes(i)) {
+      const [y, m, d] = i === 1 ? [header.A1, header.C1, header.E1] : [header.B1, header.D1, header.F1];
+      const start = new Date(Date.UTC(+y, +m - 1, +d));
+      if (!(
+        start.getUTCFullYear() >= 2000 &&
+        start.getUTCFullYear() <= 2099 &&
+        start.getUTCMonth() === +m - 1 &&
+        start.getUTCDate() === +d
+      ))
+        fail('请检查开始日期');
+      starts[i] = start.toISOString().slice(0, 10);
+      if (i !== 1) chosen[i] = header.A3;
+    }
+  }
+  if (
+    !products.length ||
+    !base.length ||
+    !manual[12].size ||
+    ![...manual[12].values()].flat().some((r) => r.E === 'session_start' && r.F != null)
+  )
+    fail('请检查产品映射及漏斗事件列 E、人数列 F');
+  for (const i of [2, 4]) if (!base.some((p) => p.slug === chosen[i])) chosen[i] = base[0].slug;
+  return { manual, starts, chosen, base, products, anchored };
+}
+const create = (node, name) => node.ownerDocument.createElementNS(node.namespaceURI, name);
+function cell(row, col) {
+  const ref = col + attr(row, 'r'),
+    existing = Array.from(row.children).find((c) => attr(c, 'r') === ref);
+  if (existing) return existing;
+  const c = create(row, 'c');
+  c.setAttribute('r', ref);
+  row.insertBefore(
+    c,
+    Array.from(row.children).find((x) => letters.indexOf(column(x)) > letters.indexOf(col)) || null,
+  );
+  return c;
+}
+function value(c, v) {
+  tag(c, 'v')?.remove();
+  tag(c, 'is')?.remove();
+  c.removeAttribute('t');
+  if (v == null || v === '') {
+    if (tag(c, 'f')) c.setAttribute('t', 'str');
+    return;
+  }
+  let node = create(c, 'v');
+  if (typeof v === 'string') {
+    if (tag(c, 'f')) c.setAttribute('t', 'str');
+    else {
+      c.setAttribute('t', 'inlineStr');
+      const is = create(c, 'is');
+      node = create(c, 't');
+      is.append(node);
+      c.append(is);
+    }
+  } else if (!Number.isFinite(v)) fail('原表含异常数值，已停止导出');
+  node.textContent = String(v).replace(/[\x00-\x08\x0b\x0c\x0e-\x1f]/g, '');
+  if (!node.parentNode) c.append(node);
+}
+function formula(c, text) {
+  const f = tag(c, 'f') || create(c, 'f');
+  f.textContent = text;
+  if (!f.parentNode) c.prepend(f);
+}
+function extend(sheet, wb, index, last) {
+  for (const k of ['dimension', 'autoFilter']) {
+    const el = tag(sheet, k),
+      ref = attr(el, 'ref');
+    if (!ref) continue;
+    el.setAttribute(
+      'ref',
+      ref.replace(/\d+$/, (n) => Math.max(+n, last)),
+    );
+  }
+  for (const el of wb.getElementsByTagName('definedName'))
+    if (attr(el, 'name') === '_xlnm._FilterDatabase' && attr(el, 'localSheetId') === String(index))
+      el.textContent = el.textContent.replace(/\d+$/, (n) => Math.max(+n, last));
+}
+function appendRows(sheet, rows) {
+  const body = tag(sheet, 'sheetData'),
+    styles = {};
+  for (const c of body.children[1]?.children || []) styles[column(c)] = attr(c, 's');
+  let line = Number(attr(body.lastElementChild, 'r'));
+  for (const data of rows) {
+    if (++line > 1048576) fail('来源表已到 Excel 行数上限');
+    const row = create(body, 'row');
+    row.setAttribute('r', line);
+    for (const col of letters) {
+      if (data[col] == null || data[col] === '') continue;
+      const c = create(row, 'c');
+      c.setAttribute('r', col + line);
+      if (styles[col]) c.setAttribute('s', styles[col]);
+      value(c, data[col]);
+      row.append(c);
+    }
+    body.append(row);
+  }
+  return line;
+}
+// A missing day would look like zero in SUMIFS. Protect only direct inputs. The original
+// IFERROR ratios already render blank when a dependency evaluates to the empty string.
+function guard(c, data, dates, page, metric) {
+  const f = tag(c, 'f');
+  if (!f?.textContent || attr(f, 't') === 'shared') return;
+  const source =
+    page === 4
+      ? metric < 5
+        ? 12
+        : null
+      : page === 1
+        ? [5, 6, 5, null, 5, 7, 7, null, 7, 5, 5][metric]
+        : [9, 6, 6, null, 6, 8, 8, null, 8, 6, 6][metric];
+  if (!source || metric < 0) return;
+  const base = f.textContent.replace(
+    /^IF\(AND\((?:COUNTIF\('[^']+'!\$[A-Z]:\$[A-Z],\d+\)>0,?)+\),(.*),""\)$/,
+    '$1',
+  );
+  const missing = dates.filter((d) => !data[source].has(d));
+  const col = keys[source];
+  const tests = missing.map((d) => `COUNTIF('${names[source - 1]}'!$${col}:$${col},${serial(d)})>0`);
+  f.textContent = tests.length ? `IF(AND(${tests.join(',')}),${base},"")` : base;
+}
+function daily(sheet, i, book, data, end) {
+  const body = tag(sheet, 'sheetData'),
+    rows = new Map(Array.from(body.children, (r) => [+attr(r, 'r'), r])),
+    slug = book.chosen[i];
+  if (slug) {
+    const p = book.base.find((x) => x.slug === slug),
+      ref = `'Base(映射)'!`,
+      code = cell(rows.get(2), 'A');
+    if (tag(code, 'f')) fail('原表选品单元格含公式，请核对模板');
+    value(code, /^[1-9]\d{0,12}$/.test(p.spu) ? Number(p.spu) : p.spu);
+    for (const [row, col, src, v] of [
+      [3, 'A', 'B', slug],
+      [1, 'H', 'F', Number(p.sort) || p.sort],
+      [2, 'B', 'E', p.image],
+    ]) {
+      const c = cell(rows.get(row), col),
+        f = tag(c, 'f');
+      if (!f) continue;
+      // Keep the original lookup for later manual changes, but disambiguate a shared SPU by its exact Base row.
+      const original = f.textContent.replace(
+        /^IF\(\$A\$2='Base\(映射\)'!\$D\$\d+,'Base\(映射\)'!\$[BEF]\$\d+,(.*)\)$/,
+        '$1',
+      );
+      formula(c, `IF($A$2=${ref}$D$${p.line},${ref}$${src}$${p.line},${original})`);
+      value(c, v);
+    }
+  }
+  let last = 0;
+  for (const [offset, d] of days(book.starts[i], end).entries()) {
+    const line = offset + 5;
+    last = line;
+    let row = rows.get(line);
+    if (!row) {
+      row = create(body, 'row');
+      row.setAttribute('r', line);
+      body.append(row);
+      rows.set(line, row);
+    }
+    const vals = i === 4 ? funnel(data, d, slug) : summarize(data, [d], slug);
+    const weekday = '星期' + '日一二三四五六'[new Date(d).getUTCDay()];
+    const all = [serial(d), weekday, ...vals];
+    for (const [k, v] of all.entries()) {
+      const col = letters[k],
+        c = cell(row, col),
+        f = tag(c, 'f');
+      if (!f && c.children.length) continue;
+      if (!f) {
+        const sample = cell(rows.get(5), col),
+          base = tag(sample, 'f')?.textContent;
+        if (attr(sample, 's')) c.setAttribute('s', attr(sample, 's'));
+        if (k === 0) formula(c, `A${line - 1}+1`);
+        else if (i === 4 && k >= 7 && k <= 10)
+          formula(c, `IFERROR(${letters[k - 4]}${line}/${letters[k - 5]}${line},"")`);
+        else if (base)
+          formula(
+            c,
+            base
+              .replace(/^IF\(AND\((?:COUNTIF\('[^']+'!\$[A-Z]:\$[A-Z],\d+\)>0,?)+\),(.*),""\)$/, '$1')
+              .replace(/(\$?[A-Z]+)5\b/g, (_, col) => col + line),
+          );
+        else fail('无法扩展原表公式');
+      }
+      guard(c, data, [d], i, k - 2);
+      value(c, v);
+    }
+  }
+  return last;
+}
+function traffic(sheet, book, data, end, dateStyle) {
+  const body = tag(sheet, 'sheetData'),
+    rows = new Map(Array.from(body.children, (r) => [+attr(r, 'r'), r])),
+    [week, month] = periods(end);
+  const first = rows.get(1),
+    heading = cell(first, 'A'),
+    anchor = cell(first, 'C'),
+    merges = tag(sheet, 'mergeCells');
+  if (!merges) fail('请检查产品流量表首行');
+  const existing = Array.from(merges.children, (m) => attr(m, 'ref'));
+  const prior = existing.includes('A1:B1') && existing.includes('C1:F1') && book.anchored;
+  if (!prior) {
+    if (
+      Array.from(first.children).some((c) => letters.indexOf(column(c)) < 6 && c.children.length) ||
+      existing.some((r) => /^[A-F]1:/.test(r))
+    )
+      fail('产品流量表 A1:F1 已有内容，请检查模板');
+    for (const ref of ['A1:B1', 'C1:F1']) {
+      const m = create(merges, 'mergeCell');
+      m.setAttribute('ref', ref);
+      merges.append(m);
+    }
+    merges.setAttribute('count', merges.children.length);
+  }
+  value(heading, '截至美西');
+  value(anchor, serial(end));
+  if (dateStyle) anchor.setAttribute('s', dateStyle);
+  // C1 is the inclusive Pacific cutoff, never the receiving computer’s local TODAY().
+  for (const p of book.products) {
+    const row = rows.get(p.line),
+      vals = [...summarize(data, week, p.slug).slice(0, 14), ...summarize(data, month, p.slug).slice(0, 14)];
+    for (const [j, v] of vals.entries()) {
+      const c = cell(row, letters[j + 6]),
+        f = tag(c, 'f');
+      if (!f) continue;
+      if (f.textContent.includes('TODAY()'))
+        f.textContent = f.textContent
+          .replaceAll('YEAR(TODAY())', 'YEAR($C$1)')
+          .replaceAll('MONTH(TODAY())', 'MONTH($C$1)')
+          .replaceAll('TODAY()', '($C$1+1)');
+      guard(c, data, j < 14 ? week : month, 3, j % 14);
+      value(c, v);
+    }
+  }
+}
+export function exportBook(bytes, book, data, end) {
+  const { files, wb, paths, ids } = archive(bytes);
+  const save = (path, doc) => {
+    files[path] = strToU8(new XMLSerializer().serializeToString(doc));
+  };
+  for (const idx of Object.keys(sources)) {
+    const added = [];
+    for (const d of [...data[idx].keys()].sort())
+      if (d <= end && !book.manual[idx].has(d)) for (const row of data[idx].get(d)) added.push(row);
+    if (!added.length) continue;
+    const sheet = xml(files[paths[idx]]);
+    const last = appendRows(sheet, added);
+    extend(sheet, wb, ids[idx], last);
+    save(paths[idx], sheet);
+  }
+  let dateStyle;
+  for (const i of [1, 2, 3, 4]) {
+    const sheet = xml(files[paths[i]]);
+    if (i === 1)
+      dateStyle = attr(
+        cell(
+          Array.from(tag(sheet, 'sheetData').children).find((r) => attr(r, 'r') === '5'),
+          'A',
+        ),
+        's',
+      );
+    if (i === 3) {
+      traffic(sheet, book, data, end, dateStyle);
+    } else extend(sheet, wb, ids[i], daily(sheet, i, book, data, end));
+    save(paths[i], sheet);
+  }
+  const calc = tag(wb, 'calcPr');
+  if (calc)
+    for (const [k, v] of Object.entries({
+      calcMode: 'autoNoTable',
+      fullCalcOnLoad: 1,
+      iterate: 1,
+      iterateCount: 100,
+      iterateDelta: 0.001,
+    }))
+      calc.setAttribute(k, v);
+  save('xl/workbook.xml', wb);
+  return zipSync(files, { level: 5 });
+}

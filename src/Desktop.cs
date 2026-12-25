@@ -57,6 +57,18 @@ class Dashboard:Form{
 #endif
           var data=new JavaScriptSerializer{ MaxJsonLength=64000000 }.Deserialize<Dictionary<string,string>>(r.TryGetWebMessageAsString());
 #if LOCAL_SYNC
+          if(data.ContainsKey("xlsx")){
+            var bytes=Convert.FromBase64String(data["xlsx"]);
+            if(bytes.Length<4 || bytes[0]!=80 || bytes[1]!=75)throw new InvalidDataException("Excel 文件无效。");
+            using(var dlg=new SaveFileDialog{Filter="Excel 工作簿 (*.xlsx)|*.xlsx",FileName=Path.GetFileNameWithoutExtension(data["name"])+".xlsx",DefaultExt="xlsx",AddExtension=true,OverwritePrompt=true}){
+              if(dlg.ShowDialog(this)==DialogResult.OK){
+                if(!String.Equals(Path.GetExtension(dlg.FileName),".xlsx",StringComparison.OrdinalIgnoreCase))throw new InvalidDataException("请保存为 .xlsx 文件");
+                if(File.Exists(dlg.FileName))throw new IOException("为保护原表，请另选一个新文件名。");
+                using(var stream=new FileStream(dlg.FileName,FileMode.CreateNew,FileAccess.Write))stream.Write(bytes,0,bytes.Length);
+              }
+            }
+            return;
+          }
           if(data.ContainsKey("shop")){
             var reply=await shop.Reply(data);
             if(!IsDisposed && core.Source==Origin)core.PostWebMessageAsJson(reply);

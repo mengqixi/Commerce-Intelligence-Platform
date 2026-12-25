@@ -13,6 +13,7 @@ const js = (
   })
 ).outputFiles[0].text;
 const notices = [
+  'fflate/LICENSE',
   'lucide/LICENSE',
   'echarts/LICENSE',
   'echarts/NOTICE',
