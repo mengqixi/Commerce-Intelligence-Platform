@@ -12,9 +12,10 @@ const zone = 'America/Los_Angeles',
     hourCycle: 'h23',
   });
 export function midnight(date) {
-  const noon = Date.parse(date + 'T12:00Z'),
-    hour = Number(pt.format(noon).slice(11, 13));
-  return new Date(noon - hour * 3600000).toISOString();
+  // 08:00 UTC is always 00:00 or 01:00 PT, before the DST switch.
+  const anchor = Date.parse(date + 'T08:00Z'),
+    hour = Number(pt.format(anchor).slice(11, 13));
+  return new Date(anchor - hour * 3600000).toISOString();
 }
 const number = (v) => {
   if (v === null || v === '' || !Number.isFinite(Number(v))) throw Error('数值缺失，已暂停写入');

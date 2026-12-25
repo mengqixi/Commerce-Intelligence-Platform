@@ -336,6 +336,7 @@ function shell() {
     bar.innerHTML = `${b('sync', '同步数据', 'RefreshCcw', 'sm')}<span class="syncStatus" role="status"></span><div class="grow"></div><code title="Google 历史数据校验码">${local.code}</code>${b('connection', '本机设置', 'SlidersHorizontal', 'ghost')}`;
     local.status(local.statusText || '正在检查日期…', local.error);
     if (local.shop) {
+      if (usingShop()) bar.querySelector('code').hidden = true;
       const label = document.createElement('span');
       label.className = 'shopStatus';
       label.textContent = local.shop.status;

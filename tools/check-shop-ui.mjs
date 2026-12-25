@@ -1,0 +1,181 @@
+import assert from 'node:assert/strict';
+import { chromium, webkit } from 'playwright';
+import { pathToFileURL } from 'node:url';
+import { midnight, pages, sales } from '../src/shopify.mjs';
+import { readFileSync } from 'node:fs';
+assert.equal(midnight('2026-11-01'), '2026-11-01T07:00:00.000Z');
+assert.equal(midnight('2026-11-02'), '2026-11-02T08:00:00.000Z');
+assert.equal(midnight('2027-03-15'), '2027-03-15T07:00:00.000Z');
+await assert.rejects(
+  pages(
+    async () => ({ orders: { nodes: [], pageInfo: { hasNextPage: true, endCursor: 'loop' } } }),
+    'orders',
+  ),
+  /分页/,
+);
+await assert.rejects(
+  sales(async () => ({ shopifyqlQuery: { parseErrors: ['bad query'] } }), '2026-12-01', '2026-12-01', true),
+  /销售/,
+);
+const file = pathToFileURL('dist/本机版/梦柒兮工作台.html').href;
+const query = readFileSync('src/shopify-queries.json', 'utf8');
+assert(!/mutation|customer\s*\{|shippingAddress|billingAddress|email|phone/i.test(query));
+for (const engine of [chromium, webkit]) {
+  const browser = await engine.launch(engine === chromium ? { channel: 'chrome' } : {});
+  try {
+    const p = await browser.newPage({ viewport: { width: 1190, height: 880 } });
+    const errors = [];
+    p.setDefaultTimeout(7500);
+    p.on('pageerror', (e) => errors.push(e.message));
+    p.on('request', (r) => {
+      if (r.url().startsWith('http')) errors.push('unexpected network');
+    });
+    await p.clock.setFixedTime(new Date('2027-01-12T20:00:00Z'));
+    await p.addInitScript(() => {
+      window.calls = [];
+      window.allOrders = false;
+      const mock = ({ shop: id, action, variables }) => {
+        const { q, after } = JSON.parse(variables);
+        window.calls.push([action, q]);
+        let data = {};
+        if (action === 'profile')
+          data = {
+            shop: { id: 'demo', currencyCode: 'USD', ianaTimezone: 'America/Los_Angeles' },
+            currentAppInstallation: { accessScopes: window.allOrders ? [{ handle: 'read_all_orders' }] : [] },
+          };
+        if (action === 'sales') {
+          const day = q.match(/UNTIL ([\d-]+)/)[1];
+          const row = {
+            day,
+            orders: '2',
+            total_sales: '32.10',
+            net_sales: '30.20',
+            net_items_sold: '3',
+            product_title: 'Test <bag>',
+            product_variant_sku: '=BAG',
+            product_variant_title: 'Brown',
+            gross_sales: '31.20',
+            discounts: '-1',
+            returns: '0',
+          };
+          data.shopifyqlQuery = { parseErrors: [], tableData: { rows: [row] } };
+        }
+        if (action === 'inventory')
+          data.productVariants = {
+            pageInfo: { hasNextPage: !after, endCursor: 'page2' },
+            nodes: [
+              {
+                id: 'v/2',
+                title: 'Brown',
+                product: { id: 'p/1', title: 'Test', vendor: 'Demo', status: 'ACTIVE' },
+                inventoryItem: { tracked: true },
+                sku: after ? 'ABC' : 'XYZ',
+                price: '20',
+                inventoryQuantity: 5,
+              },
+            ],
+          };
+        if (action === 'orders')
+          data.orders = {
+            pageInfo: { hasNextPage: false },
+            nodes: [
+              {
+                createdAt: q.match(/'([^']+)'/)[1],
+                currentTotalPriceSet: { shopMoney: { amount: '20', currencyCode: 'USD' } },
+                currentSubtotalLineItemsQuantity: 1,
+                name: '#demo',
+              },
+            ],
+          };
+        queueMicrotask(() => window.mqxShopReply({ id, body: JSON.stringify({ data }) }));
+      };
+      Object.defineProperty(window, 'webkit', {
+        value: {
+          messageHandlers: {
+            shopify: { postMessage: mock },
+            saveCSV: { postMessage: ({ csv }) => (window.csv = csv) },
+          },
+        },
+      });
+    });
+    await p.goto(file);
+    await p.click('#shopOpen');
+    await p.fill('#shopDomain', 'test-shop.myshopify.com');
+    await p.fill('#shopClient', 'client');
+    await p.fill('#shopSecret', 'test-only');
+    await p.check('#shopRemember');
+    await p.click('#shopLink');
+    await p.waitForSelector('#shopLine svg');
+    await p.click('[data-metric=units]');
+    await p.click('[data-v=sales]');
+    await p.waitForSelector('#shopRows td');
+    await p.click('#shopPick');
+    await p.check('#shopFields input[value=variant]');
+    await p.waitForSelector('[data-order=variant]');
+    await p.fill('#shopFind', 'brown');
+    await p.click('[data-act=export]');
+    assert.match(await p.evaluate(() => window.csv), /\'=BAG/);
+    assert.equal(await p.locator('bag').count(), 0);
+    await p.click('[data-v=catalog]');
+    await p.waitForSelector('#shopRows td');
+    assert.equal(await p.locator('#shopRows tbody tr').count(), 2);
+    assert(await p.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+    await p.click('[data-v=orders]');
+    await p.click('[data-act=dates]');
+    await p.click('[data-act=period]:last-child');
+    await p.click('.mfoot .primary');
+    await p.waitForSelector('.shopGap');
+    await p.evaluate(() => {
+      window.allOrders = true;
+      window.calls = [];
+    });
+    await p.click('[data-act=sync]');
+    await p
+      .getByText(/已获全量订单权限/)
+      .first()
+      .waitFor();
+    await p.waitForSelector('.shopGap', { state: 'detached' });
+    assert.equal(await p.evaluate(() => window.calls.filter(([k]) => k === 'orders').length), 1);
+    await p.reload();
+    await p.waitForSelector('#shopLine svg');
+    await p
+      .getByText(/已获全量订单权限/)
+      .first()
+      .waitFor();
+    assert.equal(await p.evaluate(() => window.calls.length), 0);
+    await p.evaluate(
+      () =>
+        new Promise((ok, fail) => {
+          const r = indexedDB.open('mqx-local-v1');
+          r.onsuccess = () => {
+            const tx = r.result.transaction('cache', 'readwrite');
+            tx.objectStore('cache').delete('shop:sales:2026-11-01');
+            tx.oncomplete = () => ok();
+            tx.onabort = fail;
+          };
+        }),
+    );
+    await p.reload();
+    await p.waitForSelector('#shopLine svg');
+    await p
+      .getByText(/已同步至/)
+      .first()
+      .waitFor();
+    const qs = await p.evaluate(() => window.calls.filter(([k]) => k === 'sales'));
+    assert.equal(qs.length, 1);
+    assert.match(qs[0][1], /SINCE 2026-11-01 UNTIL 2026-11-01/);
+    await p.click('[data-act=connection]');
+    await p.click('#shopForget');
+    await p.click('#dismiss');
+    await p.reload();
+    await p.waitForSelector('#shopLine svg');
+    assert.equal(await p.evaluate(() => window.calls.length), 0);
+    assert.deepEqual(errors, []);
+    console.log(
+      engine.name(),
+      'PASS: Shopify sync, cached restart, permission upgrade, day gap, SKU filters, CSV, paging, forget',
+    );
+  } finally {
+    await browser.close();
+  }
+}

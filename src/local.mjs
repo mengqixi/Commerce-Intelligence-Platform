@@ -398,6 +398,8 @@ export async function boot(launch) {
     if (memory.shop) {
       $('#welcome section').insertAdjacentHTML('beforeend', '<button id="shopOpen">连接 Shopify</button>');
       $('#shopOpen').onclick = () => settings(true);
+      $('#welcome p').textContent =
+        '用 Google 服务账号文件同步广告与流量，或直接连接 Shopify 查看销售、库存与订单。';
     }
     await show();
     if (identity || ready) {

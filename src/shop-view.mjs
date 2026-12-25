@@ -1,3 +1,4 @@
+import { digest } from './google.mjs';
 const labels = {
   date: '日期',
   week: '周（周一）',
@@ -74,6 +75,19 @@ export async function shopView(root, s, dates, { esc, sendCSV, chart, draw, peri
     panel.textContent = '读取失败，请重新同步';
     return;
   }
+  const code = (
+    await digest(
+      JSON.stringify([
+        shop.meta.id,
+        page,
+        page === 'catalog' ? shop.inv?.date : range,
+        result.missing,
+        result.rows.map((r) => JSON.stringify(r)).sort(),
+      ]),
+    )
+  )
+    .slice(0, 12)
+    .toUpperCase();
   if (!panel.isConnected) return;
   const { rows, missing } = result,
     stat = metrics.length > 0;
@@ -96,8 +110,9 @@ export async function shopView(root, s, dates, { esc, sendCSV, chart, draw, peri
     catalog: `${shop.inv?.date || '未同步'} PT · 当前各地点库存合计，不随报表日期变化。`,
     orders: '按下单时间列示，排除测试订单，保留取消标记。金额和状态为读取时快照，不等于销售日报。',
   };
-  panel.innerHTML = `<div class="shopTools"><strong>Shopify · ${names[page]}</strong><span>${page === 'catalog' ? '' : range[0] + ' 至 ' + range.at(-1) + ' PT'}</span><input type="search" id="shopFind" placeholder="搜索当前报表" aria-label="搜索当前报表" value="${esc(options.search || '')}"><button id="shopPick">${stat ? '组合维度与指标' : '选择字段'}</button><button id="shopCSV">导出 CSV</button></div><div id="shopFields" hidden>${[...dims, ...metrics].map((k) => `<label><input type="checkbox" value="${k}" ${keys.includes(k) ? 'checked' : ''}>${labels[k]}</label>`).join('')}</div><small>${info[page]}</small>${missing.length ? `<p class="shopGap">${missing.length} 天未同步（首个缺口 ${missing[0]}），仅展示已读取的日期。${page === 'orders' && !shop.meta.all ? '店铺尚未授予全部历史订单权限。' : ''}</p>` : ''}<div id="shopRows"></div>`;
+  panel.innerHTML = `<div class="shopTools"><strong>Shopify · ${names[page]}</strong><span>${page === 'catalog' ? '' : range[0] + ' 至 ' + range.at(-1) + ' PT'}</span><input type="search" id="shopFind" placeholder="搜索当前报表" aria-label="搜索当前报表" value="${esc(options.search || '')}"><button id="shopPick">${stat ? '组合维度与指标' : '选择字段'}</button><button id="shopCSV">导出 CSV</button></div><div id="shopFields" hidden>${[...dims, ...metrics].map((k) => `<label><input type="checkbox" value="${k}" ${keys.includes(k) ? 'checked' : ''}>${labels[k]}</label>`).join('')}</div><small>${info[page]}　校验码 <code>${code}</code></small>${missing.length ? `<p class="shopGap">${missing.length} 天未同步（首个缺口 ${missing[0]}），仅展示已读取的日期。${page === 'orders' && !shop.meta.all ? '店铺尚未授予全部历史订单权限。' : ''}</p>` : ''}<div id="shopRows"></div>`;
   const $ = (q) => panel.querySelector(q);
+  if (page !== 'catalog') $('#shopCSV').hidden = true;
   $('#shopPick').onclick = () => {
     options.open = $('#shopFields').hidden;
     $('#shopFields').hidden = !options.open;
