@@ -63,6 +63,7 @@ const modules = [
       ['site', '转化漏斗'],
       ['product', '商品广告'],
       ...(local ? [['catalog', '商品目录']] : []),
+      ...(local?.shop ? [['orders', '订单明细']] : []),
     ],
   ],
   [
@@ -103,6 +104,7 @@ const pages = Object.fromEntries(
 const overviewColumns = ['sales', 'buys', 'cost', 'value', 'roas'];
 const overviewRows = [...db.site, ...(live ? db.reports.hour : db.ads)]; // independent measures, no per-order allocation or join
 const defaults = () => ({
+  shopSource: !!local?.shop?.meta,
   page: 'home',
   from: local?.from ?? dates.length - 28,
   to: local?.to ?? dates.length - 1,
@@ -318,6 +320,12 @@ function shell() {
       ? `<div class="tabs" role="group" aria-label="${p.header}">${p.tabs.map(([id, title]) => `<button class="tab" data-act="nav" data-v="${id}" aria-pressed="${s.page === id}">${title}</button>`).join('')}</div>`
       : '';
   if (local) {
+    if (local.shop && ['home', 'sales', 'catalog'].includes(s.page)) {
+      $('#heading').insertAdjacentHTML(
+        'beforeend',
+        `<div class="shopSource"><button data-act="sourceChoice" data-v="google" aria-pressed="${!usingShop()}">${s.page === 'home' ? 'GA4 与广告' : s.page === 'catalog' ? 'Merchant Center' : 'GA4'}</button><button data-act="sourceChoice" data-v="shop" aria-pressed="${usingShop()}">Shopify</button></div>`,
+      );
+    }
     let bar = $('#syncBar');
     if (!bar) {
       bar = document.createElement('div');
@@ -325,8 +333,15 @@ function shell() {
       bar.className = 'syncBar';
       $('#heading').before(bar);
     }
-    bar.innerHTML = `${b('sync', '同步数据', 'RefreshCcw', 'sm')}<span class="syncStatus" role="status"></span><div class="grow"></div><code title="历史数据校验码">${local.code}</code>${b('connection', '本机设置', 'SlidersHorizontal', 'ghost')}`;
+    bar.innerHTML = `${b('sync', '同步数据', 'RefreshCcw', 'sm')}<span class="syncStatus" role="status"></span><div class="grow"></div><code title="Google 历史数据校验码">${local.code}</code>${b('connection', '本机设置', 'SlidersHorizontal', 'ghost')}`;
     local.status(local.statusText || '正在检查日期…', local.error);
+    if (local.shop) {
+      const label = document.createElement('span');
+      label.className = 'shopStatus';
+      label.textContent = local.shop.status;
+      bar.querySelector('.grow').before(label);
+      bar.querySelector('[data-act=sync]').disabled ||= !!local.shop.busy;
+    }
   }
   document.body.dataset.page = s.page;
 }
@@ -424,6 +439,7 @@ function chart(id, opts) {
     textStyle: { fontFamily: 'Segoe UI,Microsoft YaHei,sans-serif' },
     ...opts,
   });
+  charts = charts.filter((x) => !x.isDisposed());
   charts.push(c);
   return c;
 }
@@ -731,9 +747,19 @@ function extra() {
     )}<p>演示版在本地生成固定样本。没有登录、联网同步、真实广告账户或出价权限。各设备的模拟样本相同，保存的视图不会自动同步。</p>${b('help', '查看指标口径', 'BookOpen')}</section>`;
 }
 let renderVersion = 0;
+function usingShop() {
+  return (
+    local?.shop &&
+    (state.page === 'orders' || (['home', 'sales', 'catalog'].includes(state.page) && state.shopSource))
+  );
+}
+if (local?.shop)
+  local.refreshShop = () => {
+    if (usingShop() || state.page === 'source') draw();
+  };
 function draw(retain = false) {
   const revision = ++renderVersion;
-  if (local) {
+  if (local && !usingShop()) {
     const from =
       state.compare && state.from >= state.to - state.from + 1
         ? state.from - (state.to - state.from + 1)
@@ -763,7 +789,7 @@ function draw(retain = false) {
       return;
     }
   }
-  for (const c of charts) c.dispose();
+  for (const c of charts) if (!c.isDisposed()) c.dispose();
   charts = [];
   if (!retain) pageNo = 0;
   const navScroll = $('#side').scrollTop;
@@ -771,7 +797,28 @@ function draw(retain = false) {
   $('#side').scrollTop = navScroll;
   const extraPage = ['saved', 'source'].includes(state.page);
   if (extraPage) {
-    $('#content').innerHTML = extra();
+    $('#content').innerHTML = local?.shopOnly && state.page === 'source' ? '' : extra();
+    if (local?.shop && state.page === 'source') {
+      const block = document.createElement('section');
+      block.className = 'special';
+      block.innerHTML = `<h2>Shopify · 美西时间 PT</h2><p>${esc(local.shop.status)}</p><p>销售数据来自 ShopifyQL。订单按创建时间统计，当前库存按规格列示。</p>${b('connection', '本机设置')}`;
+      $('#content').prepend(block);
+    }
+    return;
+  }
+  if (usingShop()) {
+    const root = $('#content');
+    root.innerHTML = '';
+    if (!local.shop.meta) {
+      root.innerHTML = `<section class="empty"><h2>连接 Shopify 后查看</h2>${b('connection', '本机设置')}</section>`;
+      return;
+    }
+    local.shop.view(root, state, dates, { esc, sendCSV, chart, draw, period: local.period });
+    return;
+  }
+  if (local?.shopOnly) {
+    $('#content').innerHTML =
+      `<section class="empty"><h2>连接 Google 后查看</h2>${b('connection', '本机设置')}</section>`;
     return;
   }
   if (local && state.page === 'catalog') {
@@ -949,6 +996,10 @@ function act(a, v) {
       return local.sync();
     case 'connection':
       return local.settings();
+    case 'sourceChoice':
+      s.shopSource = v === 'shop';
+      s.apiFields = false;
+      break;
     case 'apiFields':
       s.apiFields = !s.apiFields;
       break;
@@ -981,6 +1032,8 @@ function act(a, v) {
     case 'dates':
       return datesModal();
     case 'export':
+      if (usingShop()) return $('#shopCSV')?.click();
+      if (local?.shopOnly) return toast('请先连接 Google');
       if (local && s.apiFields) return $('#fieldExport')?.click();
       return download();
     case 'dims':
@@ -989,6 +1042,11 @@ function act(a, v) {
     case 'detail':
       return detail(+v);
     case 'help':
+      if (usingShop())
+        return modal(
+          'Shopify 销售口径',
+          '<p>按美西自然日和美元统计。净销售额为毛销售额经折扣、退货调整后的金额。总销售额还包括税费、运费等。销售以 ShopifyQL 为准，不与 GA4 或广告转化价值相加。订单按创建时间展示，库存为当前快照。</p>',
+        );
       if (live)
         return modal(
           '指标与时间口径',
@@ -1219,7 +1277,11 @@ document.addEventListener('change', (e) => {
   draw();
 });
 function resize() {
-  requestAnimationFrame(() => charts.forEach((c) => c.resize()));
+  requestAnimationFrame(() =>
+    charts.forEach((c) => {
+      if (!c.isDisposed()) c.resize();
+    }),
+  );
 }
 window.addEventListener('resize', resize);
 draw();

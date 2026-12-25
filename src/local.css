@@ -184,3 +184,130 @@
     margin: 0;
   }
 }
+#shopSettings {
+  display: grid;
+  gap: 10px;
+  padding-bottom: 16px;
+  border-bottom: 1px solid #dfebe5;
+}
+#shopSettings > input,
+.shopTools input {
+  padding: 9px 12px;
+  border: 1px solid #d4e0dc;
+  border-radius: 8px;
+  min-width: 0;
+  width: 100%;
+}
+.shopStatus {
+  color: #116c59;
+  max-width: 100%;
+  overflow-wrap: anywhere;
+}
+.shopSource,
+.shopTools,
+#shopFields:not([hidden]),
+.shopPanel .boxhead {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 9px;
+}
+.shopSource {
+  margin: 8px 0 14px;
+}
+.shopSource button[aria-pressed='true'],
+.shopCards button[aria-pressed='true'] {
+  background: #eaf7f2;
+  color: #0b6f57;
+  border-color: #68b298;
+}
+.shopTools,
+.shopPanel small,
+#shopFields {
+  color: #526e65;
+  font-size: 12px;
+}
+.shopTools strong {
+  font-size: 15px;
+  color: #163b32;
+  margin-right: 6px;
+}
+.shopTools input {
+  width: 180px;
+  margin-left: auto;
+}
+.shopTools,
+#shopFields {
+  margin-bottom: 10px;
+}
+#shopFields {
+  background: #fff;
+  border: 1px solid #deebe5;
+  padding: 14px;
+  border-radius: 10px;
+  gap: 16px;
+}
+#shopFields label {
+  cursor: pointer;
+}
+.shopPanel,
+.shopPanel .list,
+.shopPanel .special {
+  min-width: 0;
+  max-width: 100%;
+}
+.shopPanel .list,
+.shopPanel .special,
+.shopCards {
+  margin-top: 15px;
+}
+.shopCards {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(145px, 1fr));
+  gap: 12px;
+}
+.shopCards button {
+  display: grid;
+  justify-content: start;
+  text-align: left;
+  gap: 6px;
+  padding: 16px;
+  border-radius: 13px;
+  color: #50675e;
+}
+.shopCards strong {
+  font-size: clamp(18px, 1.6vw, 27px);
+  letter-spacing: -0.5px;
+  color: #183b32;
+}
+#shopLine {
+  height: 235px;
+}
+.shopPanel td {
+  max-width: 300px;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.shopPanel .shopGap {
+  color: #9d501d;
+  background: #fff6e6;
+  border-radius: 9px;
+  padding: 12px;
+  font-size: 13px;
+}
+
+.internal #heading:has(.shopSource) {
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 6px;
+}
+.internal #heading:has(.shopSource) .tabs {
+  width: auto;
+  flex-wrap: wrap;
+}
+.internal #heading:has(.shopSource) .shopSource {
+  margin: 0;
+}
+#shopSettings .picker {
+  flex-wrap: wrap;
+}

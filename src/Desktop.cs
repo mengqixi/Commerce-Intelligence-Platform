@@ -49,8 +49,20 @@ class Dashboard:Form{
       core.AddWebResourceRequestedFilter(Origin+"*",CoreWebView2WebResourceContext.All);
       core.WebResourceRequested+=(o,r)=>{r.Response=r.Request.Uri==Origin?env.CreateWebResourceResponse(new MemoryStream(Launcher.Bytes("index.html")),200,"OK","Content-Type: text/html; charset=UTF-8\r\nCache-Control: no-store"):env.CreateWebResourceResponse(null,404,"Missing","");};
       await core.AddScriptToExecuteOnDocumentCreatedAsync("window.__desktop=true");
+#if LOCAL_SYNC
+      var shop=new Shopify();
+      core.WebMessageReceived+=async(o,r)=>{if(r.Source!=Origin)return;try{
+#else
       core.WebMessageReceived+=(o,r)=>{if(r.Source!=Origin)return;try{
+#endif
           var data=new JavaScriptSerializer{ MaxJsonLength=64000000 }.Deserialize<Dictionary<string,string>>(r.TryGetWebMessageAsString());
+#if LOCAL_SYNC
+          if(data.ContainsKey("shop")){
+            var reply=await shop.Reply(data);
+            if(!IsDisposed && core.Source==Origin)core.PostWebMessageAsJson(reply);
+            return;
+          }
+#endif
           if(test){if(data["csv"].Contains("广告花费") && data["csv"].Contains("手机")){File.WriteAllText("desktop-check.txt","PASS: chart, filter, CSV bridge");Result=0;BeginInvoke(new Action(Close));}return;}
           using(var dlg=new SaveFileDialog{Filter="CSV 文件 (*.csv)|*.csv",FileName=Path.GetFileName(data["name"]),DefaultExt="csv",AddExtension=true,OverwritePrompt=true}){
             if(dlg.ShowDialog(this)==DialogResult.OK)File.WriteAllText(dlg.FileName,data["csv"],new UTF8Encoding(false));}
@@ -58,7 +70,7 @@ class Dashboard:Form{
       if(test)core.NavigationCompleted+=async(o,n)=>{try{
 #if LOCAL_SYNC
         for(int i=0;i<100;i++){
-          var ready=await core.ExecuteScriptAsync("!!(crypto.subtle && indexedDB && document.querySelector('#keyInput') && !document.querySelector('.problem') && document.querySelector('.syncStatus').textContent.includes('请选择'))");
+          var ready=await core.ExecuteScriptAsync("!!(crypto.subtle && indexedDB && document.querySelector('#shopOpen') && document.querySelector('#keyInput') && !document.querySelector('.problem') && document.querySelector('.syncStatus').textContent.includes('请选择'))");
           if(ready=="true"){File.WriteAllText("desktop-check.txt","PASS: local WebView2, crypto, cache, file import");Result=0;BeginInvoke(new Action(Close));return;}
           await System.Threading.Tasks.Task.Delay(150);
         }
