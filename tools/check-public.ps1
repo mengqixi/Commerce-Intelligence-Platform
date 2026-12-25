@@ -3,7 +3,7 @@
 $ErrorActionPreference = 'Stop'
 Push-Location (Join-Path $PSScriptRoot '..')
 try {
-    $exe = 'dist/公开版/梦柒兮工作台.exe'
+    $exe = 'dist/公开版/梦柒兮.exe'
     $tracked = @(git -c core.quotepath=false ls-files)
     if ($LASTEXITCODE -or ($tracked.Where({$_ -like 'dist/*'}) -join '') -cne $exe) {
         throw 'Only the public Windows EXE may be staged under dist.'

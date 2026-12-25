@@ -26,7 +26,7 @@ $shopArgs = if ($Local) { @('/reference:System.Net.Http.dll', '/resource:src\sho
 $output=Join-Path $folder '梦柒兮工作台.exe'
 if($Local -and !$Team){
   New-Item -ItemType Directory -Force -Path 'dist/公开版' | Out-Null
-  $output=Join-Path $PWD 'dist/公开版/梦柒兮工作台.exe'
+  $output=Join-Path $PWD 'dist/公开版/梦柒兮.exe'
 }
 if($Team){
   $teamDir=Join-Path $PWD 'dist/独立站运营'
