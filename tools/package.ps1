@@ -25,11 +25,11 @@ $mode = if ($Local) { '/define:LOCAL_SYNC' } else { '/define:SNAPSHOT' }
 $shopArgs = if ($Local) { @('/reference:System.Net.Http.dll', '/resource:src\shopify-queries.json,shopify.json', 'src\Shopify.cs') } else { @() }
 $output=Join-Path $folder '梦柒兮工作台.exe'
 if($Local -and !$Team){
-  New-Item -ItemType Directory -Force -Path 'dist/本机版' | Out-Null
-  $output=Join-Path $PWD 'dist/本机版/梦柒兮工作台.exe'
+  New-Item -ItemType Directory -Force -Path 'dist/公开版' | Out-Null
+  $output=Join-Path $PWD 'dist/公开版/梦柒兮工作台.exe'
 }
 if($Team){
-  $teamDir=Join-Path $PWD 'dist/梦柒兮工作台（团队版）'
+  $teamDir=Join-Path $PWD 'dist/独立站运营'
   New-Item -ItemType Directory -Force -Path "$teamDir/历史记录",'build/private' | Out-Null
   $output=Join-Path $teamDir '梦柒兮.exe'
   $mode='/define:LOCAL_SYNC,TEAM_SYNC'
@@ -46,5 +46,21 @@ if($Team){[IO.File]::Move($target,$output,$true)}
 } finally {
   if($Team -and (Test-Path -LiteralPath $resource)){Remove-Item -LiteralPath $resource}
   if($Team -and (Test-Path -LiteralPath $target)){Remove-Item -LiteralPath $target}
+}
+# Ask Explorer to refresh only the rebuilt executable, leaving unrelated icons alone.
+if ($Local) {
+  try {
+    if (!('MqxExplorerNotify' -as [type])) {
+      Add-Type @'
+using System;
+using System.Runtime.InteropServices;
+public static class MqxExplorerNotify {
+  [DllImport("shell32.dll", CharSet=CharSet.Unicode, ExactSpelling=true)]
+  public static extern void SHChangeNotify(int evt, uint flags, string path, IntPtr other);
+}
+'@
+    }
+    [MqxExplorerNotify]::SHChangeNotify(0x2000,0x1005,$output,[IntPtr]::Zero)
+  } catch { Write-Warning 'Explorer could not refresh the EXE icon.' }
 }
 Get-Item -LiteralPath $output | Select-Object Name,Length

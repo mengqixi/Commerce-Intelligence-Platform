@@ -2,7 +2,7 @@
 
 美国独立站运营工作台。使用 Windows 在本机同步 Shopify、Google Ads、GA4、Search Console 和 Merchant Center 数据，按美西日期分析商品、订单、流量和广告表现。
 
-**[下载 Windows x64 联网公开版 0.5.2](dist/本机版/梦柒兮工作台.exe)**
+**[下载 Windows x64 联网公开版 0.5.2](dist/公开版/梦柒兮工作台.exe)**
 
 GitHub 只发布自行授权的 Windows 程序。公开版不含团队密钥、店铺数据和原表。依赖 Edge WebView2，程序未签名。Apple 芯片和 Intel Mac 版本计划后续开发。
 

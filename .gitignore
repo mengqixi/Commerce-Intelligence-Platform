@@ -15,6 +15,7 @@ docs/local/
 **/历史记录/
 **/_internal/
 **/*团队版*/
+**/独立站运营/
 *.owner
 *.device
 *.xlsx
@@ -27,6 +28,6 @@ client_secret*.json
 .DS_Store
 Thumbs.db
 /dist/*
-!/dist/本机版/
-/dist/本机版/*
-!/dist/本机版/梦柒兮工作台.exe
+!/dist/公开版/
+/dist/公开版/*
+!/dist/公开版/梦柒兮工作台.exe

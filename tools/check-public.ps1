@@ -3,12 +3,12 @@
 $ErrorActionPreference = 'Stop'
 Push-Location (Join-Path $PSScriptRoot '..')
 try {
-    $exe = 'dist/本机版/梦柒兮工作台.exe'
+    $exe = 'dist/公开版/梦柒兮工作台.exe'
     $tracked = @(git -c core.quotepath=false ls-files)
     if ($LASTEXITCODE -or ($tracked.Where({$_ -like 'dist/*'}) -join '') -cne $exe) {
         throw 'Only the public Windows EXE may be staged under dist.'
     }
-    if ($tracked -match '(^|/)(历史记录|private|build|.*团队版.*)/|\.(xlsx|csv|pem|key|device|owner|bin|dmg|zip)$') {
+    if ($tracked -match '(^|/)(历史记录|独立站运营|private|build|.*团队版.*)/|\.(xlsx|csv|pem|key|device|owner|bin|dmg|zip)$') {
         throw 'Unexpected private file in Git index.'
     }
     $staged = git rev-parse ":$exe"
