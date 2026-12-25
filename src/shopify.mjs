@@ -175,8 +175,7 @@ export async function shopify(storage, legacyStart, notify, teamAuth) {
   window.mqxShopReply = reply;
   if (window.__desktop) window.chrome.webview.addEventListener('message', (e) => reply(e.data));
   let [meta, saved, inv] = await storage(['shop', 'shopAuth', 'shopInventory']),
-    auth = teamAuth;
-  if (teamAuth) saved = undefined;
+    auth = saved === undefined ? teamAuth : undefined;
   const shop = {
     meta,
     inv,
@@ -227,6 +226,7 @@ export async function shopify(storage, legacyStart, notify, teamAuth) {
       return {
         label: ['销售日报', 'SKU 销售', '订单明细'][i],
         first: missing[0],
+        last: dates.findLast((d) => keys.has(keyFor(type, d))),
         through: missing.length ? dates[dates.indexOf(missing[0]) - 1] : dates.at(-1),
         saved: dates.length - missing.length,
         total: dates.length,
@@ -262,40 +262,52 @@ export async function shopify(storage, legacyStart, notify, teamAuth) {
     return { rows, missing };
   }
   async function forget() {
-    if (shop.busy) return;
-    await storage([], [['shopAuth', undefined]]);
+    if (shop.busy || !confirm('忘记 Shopify 授权？已保存的报表会保留。')) return;
+    await storage([], [['shopAuth', null]]);
     saved = auth = null;
     shop.connected = false;
+    shop.failed = false;
     await native('logout');
     update('已忘记 Shopify 授权，保留本机报表');
   }
-  function settings() {
+  function settings(mode) {
     const el = document.querySelector('#shopSettings');
-    if (teamAuth) {
-      el.innerHTML = `<h3>Shopify · 团队授权</h3><small class="shopStatus"></small><div class="picker"><button id="shopRefresh">刷新 Shopify</button><button id="shopCalibrate">校准 Shopify</button></div>`;
-    } else {
-      el.innerHTML = `<h3>Shopify · 美国站</h3><small class="shopStatus"></small><input id="shopDomain" aria-label="原始店铺域名" placeholder="原始域名，如 store.myshopify.com" autocomplete="off"><input id="shopClient" type="password" placeholder="Client ID" autocomplete="new-password"><input id="shopSecret" type="password" placeholder="Client secret" autocomplete="new-password"><label><input type="checkbox" id="shopRemember"> 在私人电脑上记住 Shopify 授权，打开自动补缺</label><small>授权加密保存在本机。同一电脑账户可使用授权和查看报表。切换店铺前请清除本机数据。</small><div class="picker"><button class="primary" id="shopLink">连接并同步</button><button id="shopRefresh">刷新 Shopify</button><button id="shopCalibrate">校准 Shopify</button><button id="shopForget">忘记 Shopify 授权</button></div>`;
-      const $ = (s) => el.querySelector(s);
-      $('#shopDomain').value = shop.meta?.domain || '';
-      $('#shopLink').onclick = () => {
-        const data = {
-          domain: $('#shopDomain').value.trim().toLowerCase(),
-          client: $('#shopClient').value.trim(),
-          secret: $('#shopSecret').value.trim(),
+    if (!el) return;
+    const $ = (s) => el.querySelector(s);
+    if (mode === 'sync') {
+      el.innerHTML = `<div class="providerLine"><h3>Shopify</h3>${shop.connected ? '<button id="shopCalibrate">校准 Shopify</button>' : '<small>未配置</small>'}</div><small class="shopStatus"></small>`;
+      if (shop.connected)
+        $('#shopCalibrate').onclick = () => {
+          if (confirm('重新查询 Shopify 全部可访问日期，更新金额和订单状态？'))
+            sync({ manual: true, force: true });
         };
-        if (!/^[a-z0-9][a-z0-9-]{0,62}\.myshopify\.com$/.test(data.domain) || !data.client || !data.secret)
-          return update('请填写原始店铺域名、Client ID 和 Client secret');
-        $('#shopSecret').value = $('#shopClient').value = '';
-        sync({ data, remember: $('#shopRemember').checked, manual: true });
-      };
-      $('#shopForget').onclick = forget;
+      return;
     }
-    el.querySelector('#shopRefresh').onclick = () => sync({ manual: true });
-    el.querySelector('#shopCalibrate').onclick = () => {
-      if (confirm('重新查询 Shopify 全部可访问日期，更新金额和订单状态？'))
-        sync({ manual: true, force: true });
+    const form = `<div class="keyForm"><small class="shopStatus"></small><input id="shopDomain" aria-label="原始店铺域名" placeholder="原始域名，如 store.myshopify.com" autocomplete="off"><input id="shopClient" type="password" placeholder="Client ID" autocomplete="new-password"><input id="shopSecret" type="password" placeholder="Client secret" autocomplete="new-password"><label><input type="checkbox" id="shopRemember" checked> 在本机记住 Shopify 授权</label><div class="picker"><button class="primary" id="shopLink">${shop.connected ? '更换 Shopify 密钥' : '连接并同步'}</button>${shop.connected ? '<button id="shopForget">忘记 Shopify 授权</button>' : ''}</div></div>`;
+    el.innerHTML =
+      mode === 'shop'
+        ? form
+        : `<details class="keyGroup" id="shopKeys" ${shop.connected ? '' : 'open'}><summary>Shopify <span>${shop.connected ? '已配置' : '未配置'}</span></summary>${form}</details>`;
+    $('#shopDomain').value = shop.meta?.domain || '';
+    $('#shopLink').onclick = async () => {
+      const data = {
+        domain: $('#shopDomain').value.trim().toLowerCase(),
+        client: $('#shopClient').value.trim(),
+        secret: $('#shopSecret').value.trim(),
+      };
+      if (!/^[a-z0-9][a-z0-9-]{0,62}\.myshopify\.com$/.test(data.domain) || !data.client || !data.secret)
+        return update('请填写原始店铺域名、Client ID 和 Client secret');
+      $('#shopSecret').value = $('#shopClient').value = '';
+      const remember = $('#shopRemember').checked;
+      await sync({ data, remember, manual: true });
+      if (el.isConnected && shop.connected && !shop.failed) settings(mode);
     };
-    notify();
+    if ($('#shopForget'))
+      $('#shopForget').onclick = async () => {
+        await forget();
+        if (el.isConnected) settings(mode);
+      };
+    $('.shopStatus').textContent = shop.status;
   }
   async function sync({ data, remember, manual = false, force = false } = {}) {
     if (shop.busy) return;
@@ -332,7 +344,7 @@ export async function shopify(storage, legacyStart, notify, teamAuth) {
         return;
       }
       const c = data || auth || (await unseal(saved));
-      if (shop.meta && shop.meta.domain !== c.domain) throw Error('店铺不同，请先清除本机数据');
+      if (shop.meta && shop.meta.domain !== c.domain) throw Error('店铺不同，请先切换店铺');
       await native('login', {}, c);
       const { shop: store, currentAppInstallation } = await api('profile');
       if (store.currencyCode !== 'USD' || store.ianaTimezone !== zone)
@@ -348,14 +360,10 @@ export async function shopify(storage, legacyStart, notify, teamAuth) {
         syncedAt: shop.meta?.syncedAt,
         all: currentAppInstallation.accessScopes.some((s) => s.handle === 'read_all_orders'),
       };
-      const credential = data ? (remember ? await seal(data) : undefined) : saved;
-      await storage(
-        [],
-        [
-          ['shop', next],
-          ['shopAuth', credential],
-        ],
-      );
+      const credential = data ? (remember ? await seal(data) : null) : saved;
+      const writes = [['shop', next]];
+      if (data) writes.push(['shopAuth', credential]);
+      await storage([], writes);
       shop.meta = next;
       saved = credential;
       auth = c;

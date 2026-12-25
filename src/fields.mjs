@@ -185,9 +185,10 @@ export async function fields(root, s, dates, sendCSV, login, storage) {
           : s.page === 'placement'
             ? ['metrics.impressions']
             : ['metrics.cost_micros', 'metrics.clicks']);
-  root.innerHTML = `<section class="special fields"><div class="boxhead"><h2>${catalog ? 'Merchant Center · 商品目录' : '选择 API 字段'}</h2>${s.page === 'home' ? `<select id="chooseSource">${['GA4', 'Google Ads'].map((k) => `<option ${platform === k ? 'selected' : ''}>${k}</option>`).join('')}</select>` : platform}<div class="grow"></div>${catalog ? '' : '<button data-act="apiFields">返回常规报表</button>'}<button id="fieldExport" disabled>导出 CSV</button></div><p>${catalog ? `当前目录 · ${window.__local.gmc?.date || '尚未同步'} · 状态针对美国，不代表历史库存` : `${from} 至 ${to} · 自选字段按需查询，与自动补缺的基础表分开保存。`}</p><div class="picker"><input type="search" id="findField" placeholder="搜索字段或 API 名称"><button id="selectFields">展开字段</button><button id="getFields" class="primary">${catalog ? '应用列' : '查询所选字段'}</button></div><div id="pickedFields"></div><div id="fieldList" hidden></div><p id="fieldInfo" role="status"></p><div id="fieldResults"></div></section>`;
+  root.innerHTML = `<section class="special fields"><div class="boxhead"><h2>${catalog ? 'Merchant Center · 商品目录' : '选择 API 字段'}</h2>${s.page === 'home' ? `<select id="chooseSource">${['GA4', 'Google Ads'].map((k) => `<option ${platform === k ? 'selected' : ''}>${k}</option>`).join('')}</select>` : platform}<div class="grow"></div>${catalog ? '' : '<button data-act="apiFields">返回常规报表</button>'}<button id="fieldExport" disabled>导出 CSV</button></div><p>${catalog ? '美国商品目录 · 当前状态' : `${from} 至 ${to} · 自选字段按需查询，与自动补缺的基础表分开保存。`}</p><div class="picker"><input type="search" id="findField" placeholder="搜索字段或 API 名称"><button id="selectFields">展开字段</button><button id="getFields" class="primary">${catalog ? '应用列' : '查询所选字段'}</button></div><div id="pickedFields"></div><div id="fieldList" hidden></div><p id="fieldInfo" role="status"></p><div id="fieldResults"></div></section>`;
   const panel = root.firstElementChild,
     $ = (k) => panel.querySelector('#' + k);
+  window.__local.fresh();
   let meta = {},
     api,
     raw = [],
@@ -242,6 +243,10 @@ export async function fields(root, s, dates, sendCSV, login, storage) {
       );
   }
   function display(result, where) {
+    if (!catalog && panel.isConnected) {
+      panel.dataset.cutoff = platform === 'Google Ads' && !d.includes('segments.hour') ? 'ads' : 'day';
+      window.__local.fresh();
+    }
     raw = result.rows;
     idx = 0;
     chartKey = 0;
@@ -292,6 +297,8 @@ export async function fields(root, s, dates, sendCSV, login, storage) {
     else list.splice(list.indexOf(k), 1);
     $('fieldExport').disabled = true;
     $('fieldResults').innerHTML = '';
+    delete panel.dataset.cutoff;
+    window.__local.fresh();
     info('已调整字段，请应用选择。');
     show();
   };
@@ -320,7 +327,7 @@ export async function fields(root, s, dates, sendCSV, login, storage) {
       const k = await key();
       if (!explicit) {
         const [saved] = await storage([k]);
-        if (saved) display(saved, '本机缓存 · ' + saved.stamp);
+        if (saved) display(saved, '本机缓存');
         else info('勾选字段后点击查询。只有主动查询才会读取这些额外字段。');
         return;
       }
@@ -329,9 +336,8 @@ export async function fields(root, s, dates, sendCSV, login, storage) {
       $('fieldList').inert = true;
       api ??= await login();
       const result = await run(api, platform, resource, from, to, args.d, args.m);
-      result.stamp = new Date().toLocaleString('zh-CN', { timeZone: 'America/Los_Angeles' }) + ' PT';
       await storage([], [[k, result]]);
-      display(result, '已更新 · ' + result.stamp);
+      display(result, '已更新');
     } catch (e) {
       info(e.message);
     } finally {

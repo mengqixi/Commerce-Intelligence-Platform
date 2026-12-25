@@ -187,10 +187,37 @@
 #shopSettings {
   display: grid;
   gap: 10px;
-  padding-bottom: 16px;
-  border-bottom: 1px solid #dfebe5;
 }
-#shopSettings > input,
+#connection .picker {
+  margin: 0;
+}
+#connection .providerLine {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+#connection .keyGroup {
+  padding: 12px 14px;
+  border: 1px solid #dfebe5;
+  border-radius: 10px;
+}
+#connection .keyGroup summary {
+  cursor: pointer;
+  font-weight: 600;
+}
+#connection .keyGroup summary span {
+  float: right;
+  font-size: 12px;
+  color: var(--g);
+}
+#connection .keyGroup[open] summary {
+  margin-bottom: 12px;
+}
+#connection .keyForm {
+  display: grid;
+  gap: 10px;
+}
+#connection .keyForm > input,
 .shopTools input {
   padding: 9px 12px;
   border: 1px solid #d4e0dc;

@@ -28,6 +28,6 @@ client_secret*.json
 .DS_Store
 Thumbs.db
 /dist/*
-!/dist/公开版/
-/dist/公开版/*
-!/dist/公开版/梦柒兮.exe
+!/dist/独立站运营（公开版）/
+/dist/独立站运营（公开版）/*
+!/dist/独立站运营（公开版）/梦柒兮.exe

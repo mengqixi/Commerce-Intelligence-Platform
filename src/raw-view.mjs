@@ -1,7 +1,8 @@
+import { dailyAds } from './live.mjs';
 const stamp = (v) =>
   v ? new Date(v).toLocaleString('sv-SE', { timeZone: 'America/Los_Angeles' }).slice(0, 16) : '暂无时间';
 const shift = (d, n) => new Date(Date.parse(d) + 86400000 * n).toISOString().slice(0, 10);
-export function freshness(el, db, local) {
+export function freshness(el, db, local, state, usingShop, selectedEnd) {
   el.replaceChildren();
   function label(text, warning = false) {
     const part = document.createElement('span');
@@ -17,42 +18,60 @@ export function freshness(el, db, local) {
   const target = local.cutoff(),
     today = shift(target, 4),
     yesterday = shift(target, 3);
-  const shop = local.shop;
+  const shop = local.shop,
+    { page } = state;
   const details = document.querySelector('#syncDetails');
-  if (!local.shopOnly) {
+  if (details) details.textContent = local.code ? 'Google 校验码 ' + local.code : '';
+  const combined = ['source', 'saved'].includes(page);
+  const end = (date, ads = false) => date + (ads ? ' 20:59:59' : ' 23:59:59');
+  const through = (date) => (!combined && selectedEnd && selectedEnd < date ? selectedEnd : date);
+  if (page === 'tracking') {
+    const info = local.tracking?.cutoffInfo;
+    if (info?.date) {
+      label('原表格截至 ' + end(info.date) + (info.gaps ? ' · 有缺口' : ''), info.gaps);
+      if (info.link) label('链接广告截至 ' + end(info.date, true));
+      return;
+    }
+    if (info) return label('原表格数据不完整', true);
+  }
+  if (page === 'catalog') {
+    const date = usingShop ? shop?.inv?.date : local.gmc?.date;
+    return label(
+      (usingShop ? 'Shopify 库存' : 'GMC 目录') + (date ? '快照 ' + date : '未同步'),
+      date !== today,
+    );
+  }
+  if (state.apiFields && !usingShop && !combined && page !== 'tracking') {
+    const mode = document.querySelector('.fields')?.dataset.cutoff;
+    return label(mode ? '查询截至 ' + end(selectedEnd, mode === 'ads') : '自选字段 · 暂无查询结果');
+  }
+  const all = combined || page === 'tracking' || page === 'home';
+  if (!local.shopOnly && (all || !usingShop)) {
     const last = local.dates.at(-1),
       missing = local.missing.length;
+    const date = (all && usingShop) || page === 'tracking' ? last : through(last);
     label(
-      `Google 日报至 ${last}` +
-        (last === target && !missing
-          ? ' · 已齐'
-          : ' · 目标 ' + target + (missing ? ` · 缺 ${missing} 天` : '')),
+      `Google 日报至 ${end(date, dailyAds(page))}` +
+        (missing ? ` · 缺 ${missing} 天` : last !== target ? ' · 目标 ' + target : ''),
       last !== target || !!missing,
     );
-  } else label('Google 日报未同步', true);
-  if (shop?.meta) {
-    const sets = shop.coverage || [],
-      missing = sets.reduce((s, c) => s + c.total - c.saved, 0);
-    const thru = sets.every((c) => c.through) ? sets.map((c) => c.through).sort()[0] : null;
+  } else if (!usingShop && !combined) label('Google 日报未同步', true);
+  if (shop?.coverage?.length && (all || usingShop)) {
+    const index = ['home', 'sales', 'orders'].indexOf(page);
+    const sets = !combined && usingShop && index >= 0 ? shop.coverage.slice(index, index + 1) : shop.coverage;
+    const missing = sets.reduce((s, c) => s + c.total - c.saved, 0);
+    const thru = sets.every((c) => c.last) ? sets.map((c) => c.last).sort()[0] : null;
+    const date = thru && usingShop ? through(thru) : thru;
     label(
-      `Shopify ${thru ? '至 ' + thru : '历史不连续'}` +
-        (missing ? ` · 缺 ${missing} 份日报` : thru === yesterday ? ' · 已齐' : '') +
-        (thru !== yesterday ? ' · 目标 ' + yesterday : '') +
+      `Shopify ${date ? '至 ' + end(date) : '未同步'}` +
+        (missing ? ` · 缺 ${missing} 份日报` : thru !== yesterday ? ' · 目标 ' + yesterday : '') +
         (shop.failed ? ' · 同步失败' : ''),
       !!missing || thru !== yesterday || shop.failed,
     );
-  } else if (shop?.connected) label(shop.busy ? 'Shopify 同步中' : 'Shopify 未同步', true);
-  if (!local.shopOnly || local.gmc)
-    label(
-      'GMC ' + (local.gmc?.date || '未读取') + (local.gmc && local.gmc.date !== today ? ' · 待更新' : ''),
-      local.gmc?.date !== today || !!local.merchantError,
-    );
-  const times = [];
-  if (!local.shopOnly) times.push('Google 日报 ' + stamp(local.generated));
-  if (shop?.meta) times.push('Shopify ' + stamp(shop.meta.syncedAt));
-  if (details)
-    details.textContent =
-      '上次拉取（美西） · ' + times.join(' / ') + (local.code ? '　Google 校验码 ' + local.code : '');
+  } else if (usingShop || (all && shop?.connected))
+    label(shop?.busy ? 'Shopify 同步中' : 'Shopify 未同步', true);
+  if (combined && (!local.shopOnly || local.gmc))
+    label('GMC ' + (local.gmc?.date || '未读取'), local.gmc?.date !== today || !!local.merchantError);
 }
 const googleTables = [
   ['hour', 'Google Ads · 投放小时'],
@@ -239,7 +258,7 @@ export function rawView(root, db, local, esc, sendCSV) {
         result = local
           ? await local.raw(type, from, to)
           : (db[type] || db.reports[type] || []).filter((r) => r.date >= from && r.date <= to);
-        if (['ads', 'region', 'placement', 'term', 'age', 'gender'].includes(type)) note = '按美西结束日统计';
+        if (['ads', 'region', 'placement', 'term', 'age', 'gender'].includes(type)) note = `广告账户日截至美西 ${to} 20:59:59`;
       }
       if (ticket !== revision) return;
       rows = result;

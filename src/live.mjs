@@ -96,7 +96,7 @@ export function sourcePanel(db, esc) {
   });
   const counts = ['双方', 'GA4', 'Ads'].map((source) => db.catalog.filter((p) => p.source === source).length);
   return `<section class="special"><h2>Google</h2>
-    <p>${db.dates[0]} 至 ${db.dates.at(-1)} · ${db.dates.length} 天 · 美元 USD · ${window.__local ? '最近拉取 Google 日报' : '生成于'} ${stamp} PT</p>
+    <p>${db.dates[0]} 至 ${db.dates.at(-1)} · ${db.dates.length} 天 · 美元 USD${window.__local ? '' : ` · 生成于 ${stamp} PT`}</p>
     ${window.__local ? '<p>下列条数为图表当前载入量。</p>' : ''}
     ${lists.map(([name, info], i) => `<div class="saved"><strong>${name}</strong><small>${info}</small><div class="grow"></div><span class="badge ${i === 3 && !window.__local?.gmc ? '' : 'connected'}">${i === 3 && !window.__local?.gmc ? '未读取' : '已读取'}</span></div>`).join('')}
     <details class="explain"><summary>统计口径与更新方式</summary><h3>商品编号匹配</h3><p>两端相同 ${counts[0]} 个 · 仅 GA4 ${counts[1]} 个 · 仅 Ads ${counts[2]} 个（含未识别项）。Shopify 商品及规格 ID 按原始数字匹配，仅规范平台与国家前缀大小写。款式使用商品 ID，SKU 使用来源商品编号。</p>

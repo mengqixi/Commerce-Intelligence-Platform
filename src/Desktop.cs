@@ -9,8 +9,8 @@ using System.Web.Script.Serialization;
 using System.Collections.Generic;
 using Microsoft.Web.WebView2.WinForms;
 using Microsoft.Web.WebView2.Core;
-[assembly: AssemblyVersion("0.5.2.0")]
-[assembly: AssemblyFileVersion("0.5.2.0")]
+[assembly: AssemblyVersion("0.5.3.0")]
+[assembly: AssemblyFileVersion("0.5.3.0")]
 
 static class Launcher {
   [DllImport("user32.dll")] static extern bool SetProcessDpiAwarenessContext(IntPtr value);
@@ -42,8 +42,8 @@ class Dashboard:Form{
 #endif
     watchdog.Tick+=(s,e)=>Fail(new TimeoutException());watchdog.Start();}
     Shown+=async(s,e)=>{try{
-#if TEAM_SYNC
-      Text="梦柒兮 · 团队版 0.5.2";
+#if LOCAL_SYNC
+      Text="梦柒兮 · 独立站运营 " + Assembly.GetExecutingAssembly().GetName().Version.ToString(3);
 #endif
       string folder=Path.Combine(root,"runtime-1.0.4443.33");
       Directory.CreateDirectory(folder);
@@ -114,8 +114,11 @@ class Dashboard:Form{
           string ready=await core.ExecuteScriptAsync("!!(window.__local?.team && !__local.auto && __local.shop.meta && !__local.shop.busy && __local.gmc && !__local.shopOnly && !__local.error && !__local.missing.length && __local.shop.coverage?.every(c=>c.saved===c.total) && !document.querySelector('#keyInput') && document.querySelector('#freshness') && !document.querySelector('#freshness .stale') && document.querySelector('[data-v=tracking]') && document.querySelector('#shopLine svg') && document.querySelector('[data-act=sync]:enabled'))");
           if(ready=="true"){
             string summary=await core.ExecuteScriptAsync("document.querySelector('#freshness').innerText");
+            if(!summary.Contains("23:59:59"))throw new Exception("Missing reporting cutoff");
             if(await core.ExecuteScriptAsync("document.querySelector('[data-act=connection]').click();!!(document.querySelector('#connection[open]')&&!document.querySelector('#keyInput,#shopSecret')&&!!document.querySelector('#reveal')===__local.team.owner)")!="true")throw new Exception("Team settings");
             await core.ExecuteScriptAsync("document.querySelector('#dismiss').click();document.querySelector('[data-v=source]').click();let picker=document.querySelector('#rawTable');picker.value='hour';picker.dispatchEvent(new Event('change'));");
+            if(await core.ExecuteScriptAsync("document.querySelector('[data-act=keys]').click();!!(document.querySelector('#freshness').innerText.includes('GMC') && document.querySelector('#connection[open]') && document.querySelector('#keyInput') && document.querySelector('#shopSecret').value==='' && document.querySelector('#restoreTeam'))")!="true")throw new Exception("Key management");
+            await core.ExecuteScriptAsync("document.querySelector('#dismiss').click()");
             for(int j=0;j<60;j++){
               if(await core.ExecuteScriptAsync("!!document.querySelector('#rawGrid tbody tr') && !!document.querySelector('#rawCSV:enabled') && document.querySelector('#rawTable').value==='hour'")=="true"){
                 File.WriteAllText("desktop-check.txt","PASS: team startup, settings, Google, GMC, Shopify, coverage, raw and tracking "+summary);

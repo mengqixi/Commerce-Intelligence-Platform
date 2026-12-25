@@ -385,12 +385,20 @@ export async function collect(api, start, end, progress) {
   }
   return [...chunks.values()];
 }
-export async function merchant(c) {
+async function merchantAccount(c) {
   const get = await session(c, 'content', 'Merchant Center'),
     base = 'https://merchantapi.googleapis.com/';
   const a = await get(base + 'accounts/v1/accounts?pageSize=10');
   const account = single(a.accounts, 'GMC', a.nextPageToken).name;
   if (!/^accounts\/\d+$/.test(account)) throw Error('GMC 账号异常');
+  return { get, base, account };
+}
+export async function verifyMerchant(c, expected) {
+  const { account } = await merchantAccount(c);
+  if ((await digest(account)) !== expected) throw Error('GMC 账号不同，请先切换店铺。');
+}
+export async function merchant(c) {
+  const { get, base, account } = await merchantAccount(c);
   const products = [],
     seen = new Set();
   let token = '';

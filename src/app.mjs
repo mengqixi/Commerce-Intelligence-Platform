@@ -337,7 +337,7 @@ function shell() {
   $('#side').innerHTML =
     `<div class="logo" title="梦柒兮"><em><svg width="29" height="29" viewBox="0 0 64 64" fill="none" stroke="currentColor" stroke-width="3.5" stroke-linejoin="round" stroke-linecap="round"><path d="M15 24H49L52 51H12Z M23 24V21a9 10 0 0 1 18 0v3 M25 33L32 40L39 33"/></svg></em><div>梦柒兮</div></div><nav aria-label="业务模块">${modules.slice(0, -2).map(link).join('')}</nav><nav class="tools" aria-label="工具">${modules.slice(-2).map(link).join('')}</nav><div class="bottom">${I('Globe2', 16)}<span>美国站 · USD${live ? ' · PT' : ''}</span></div>`;
   $('#top').innerHTML =
-    `${b('toggle', I('PanelLeft', 18), '', 'ghost')}<h1>${p.header}</h1><span class="badge ${live ? 'connected' : ''}"><i></i>${local ? (local.team ? '团队版 · 美西' : '本机 · 美西') : live ? '离线 · 美西' : '模拟数据'}</span><div class="grow"></div>${b('help', '指标说明', 'BookOpen', 'ghost')}${extra ? '' : b('dates', `${dateCaption(s, true)} ${I('ChevronDown', 14)}`, 'CalendarDays') + b('save', '保存视图', 'Bookmark') + b('export', '导出 CSV', 'ArrowDownToLine', 'sm')}`;
+    `${b('toggle', I('PanelLeft', 18), '', 'ghost')}<h1>${p.header}</h1><span class="badge ${live ? 'connected' : ''}"><i></i>${local ? '联网 · 美西' : live ? '离线 · 美西' : '模拟数据'}</span><div class="grow"></div>${b('help', '指标说明', 'BookOpen', 'ghost')}${extra ? '' : b('dates', `${dateCaption(s, true)} ${I('ChevronDown', 14)}`, 'CalendarDays') + b('save', '保存视图', 'Bookmark') + (local && s.apiFields && !usingShop() ? '' : b('export', '导出 CSV', 'ArrowDownToLine', 'sm'))}`;
   $('#heading').innerHTML =
     p.tabs.length > 1
       ? `<div class="tabs" role="group" aria-label="${p.header}">${p.tabs.map(([id, title]) => `<button class="tab" data-act="nav" data-v="${id}" aria-pressed="${s.page === id}">${title}</button>`).join('')}</div>`
@@ -356,13 +356,13 @@ function shell() {
       bar.className = 'syncBar';
       $('#heading').before(bar);
     }
-    bar.innerHTML = `<div id="freshness" role="status"></div><div class="grow"></div>${b('sync', '立即更新', 'RefreshCcw', 'primary')}${b('connection', '本机设置', 'SlidersHorizontal', 'ghost')}<span class="syncStatus" role="status"></span><span class="shopStatus"></span>`;
+    bar.innerHTML = `<div id="freshness" role="status"></div><div class="grow"></div>${s.page === 'source' ? b('keys', '管理密钥') : ''}${b('sync', '立即更新', 'RefreshCcw', 'primary')}${b('connection', '本机设置', 'SlidersHorizontal', 'ghost')}<span class="syncStatus" role="status"></span><span class="shopStatus"></span>`;
     local.status(local.statusText || '正在检查日期…', local.error);
     if (local.shop) local.updateShopStatus();
   }
   if (live) {
     if (!$('#freshness')) $('#heading').insertAdjacentHTML('beforebegin', '<div id="freshness"></div>');
-    const update = () => freshness($('#freshness'), db, local);
+    const update = () => freshness($('#freshness'), db, local, s, usingShop(), selectedPeriod(s).to);
     if (local) local.fresh = update;
     update();
   }
@@ -841,7 +841,7 @@ function draw(retain = false) {
     const root = $('#content');
     root.innerHTML = '';
     if (!local.shop.meta) {
-      root.innerHTML = `<section class="empty"><h2>连接 Shopify 后查看</h2>${b('connection', '本机设置')}</section>`;
+      root.innerHTML = `<section class="empty"><h2>连接 Shopify 后查看</h2>请在「数据来源」配置授权</section>`;
       return;
     }
     local.shop.view(root, state, calendar(), { esc, sendCSV, chart, draw, period: local.period });
@@ -849,7 +849,7 @@ function draw(retain = false) {
   }
   if (local?.shopOnly) {
     $('#content').innerHTML =
-      `<section class="empty"><h2>连接 Google 后查看</h2>${b('connection', '本机设置')}</section>`;
+      `<section class="empty"><h2>连接 Google 后查看</h2>请在「数据来源」配置授权</section>`;
     return;
   }
   if (local && state.page === 'catalog') {
@@ -1035,6 +1035,8 @@ function act(a, v) {
       });
     case 'connection':
       return local.settings();
+    case 'keys':
+      return local.settings('keys');
     case 'sourceChoice':
       s.shopSource = v === 'shop';
       s.apiFields = false;
@@ -1073,7 +1075,6 @@ function act(a, v) {
     case 'export':
       if (usingShop()) return $('#shopCSV')?.click();
       if (local?.shopOnly) return toast('请先连接 Google');
-      if (local && s.apiFields) return $('#fieldExport')?.click();
       return download();
     case 'dims':
     case 'cols':

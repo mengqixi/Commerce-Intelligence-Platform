@@ -207,7 +207,7 @@ export function tracking(deps) {
       }
       report = await fillTracking(book, end, { ...deps, progress }, force);
       const gaps = report.coverage.reduce((s, c) => s + c.missing.length, 0);
-      message = gaps ? `还缺 ${gaps} 份日报，已保留可用数据` : `六项来源已覆盖至 ${end}（美西）`;
+      message = gaps ? `还缺 ${gaps} 份日报，已保留可用数据` : '六项来源已齐全';
       error = report.issues.join('　');
     } catch (e) {
       message = '';
@@ -220,8 +220,9 @@ export function tracking(deps) {
   }
   function render() {
     if (!active()) return;
+    window.__local?.fresh?.();
     const disabled = busy || deps.blocked() ? 'disabled' : '';
-    root.innerHTML = `<section class="trackHead"><div><h2>${esc(template?.name || '导入独立站追踪表')}</h2><small role="status" id="trackStatus">${esc(message || '仅保存在这台电脑，原文件不会被改写。')}</small></div><div class="grow"></div><input type="file" id="trackFile" accept=".xlsx" hidden><button id="trackImport" ${disabled} class="${template ? '' : 'primary'}">${template ? '更换原表' : '选择原表'}</button>${template ? `<button id="trackRefresh" ${disabled}>补齐缺口</button><button class="primary" id="trackExport" ${disabled || (!report ? 'disabled' : '')}>导出 Excel 副本</button>` : ''}</section>${error ? `<div class="trackError">${esc(error)}</div>` : ''}`;
+    root.innerHTML = `<section class="trackHead"><div><h2>${esc(template?.name || '导入独立站追踪表')}</h2><small role="status" id="trackStatus">${esc(message || '仅保存在这台电脑，原文件不会被改写。')}</small></div><div class="grow"></div><input type="file" id="trackFile" accept=".xlsx" hidden><button id="trackImport" ${disabled} class="${template ? '' : 'primary'}">${template ? '更换原表' : '选择原表'}</button>${template ? `<button class="primary" id="trackExport" ${disabled || (!report ? 'disabled' : '')}>导出 Excel 副本</button>` : ''}</section>${error ? `<div class="trackError">${esc(error)}</div>` : ''}`;
     $('#trackImport').onclick = () => $('#trackFile').click();
     $('#trackFile').onchange = (e) => {
       const f = e.target.files[0];
@@ -241,7 +242,6 @@ export function tracking(deps) {
       );
       return;
     }
-    $('#trackRefresh').onclick = () => refresh();
     $('#trackExport').onclick = async () => {
       const partial = report.coverage.some((c) => c.missing.length);
       if (partial && !confirm('部分日期尚未补齐。缺失的来源和依赖它的结果会留空，是否导出部分数据？')) return;
@@ -334,6 +334,22 @@ export function tracking(deps) {
     );
   }
   return {
+    get cutoffInfo() {
+      if (!report) return null;
+      const scope = tab === 1 ? [5, 6, 7] : tab === 4 ? [12] : [6, 8, 9];
+      const date = tab !== 3 && until && until >= book.starts[tab] && until <= end ? until : end;
+      const available = (type) =>
+        [...report.data[type].keys()]
+          .filter((d) => d <= date)
+          .sort()
+          .at(-1);
+      const dates = scope.map(available);
+      return {
+        date: dates.every(Boolean) ? dates.sort()[0] : null,
+        link: scope.includes(8),
+        gaps: scope.some((type) => report.coverage[types.indexOf(type)].missing.some((d) => d <= date)),
+      };
+    },
     get rawTables() {
       if (!report) return [];
       return types.map((type) => ({

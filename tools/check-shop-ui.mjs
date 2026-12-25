@@ -1,3 +1,4 @@
+import { checkMatchingEditions } from './check-authorization.mjs';
 import assert from 'node:assert/strict';
 import { chromium, webkit } from 'playwright';
 import { pathToFileURL } from 'node:url';
@@ -36,7 +37,7 @@ for (const engine of [chromium, webkit]) {
     await p.clock.setFixedTime(new Date('2027-01-12T20:00:00Z'));
     await p.addInitScript(() => {
       window.calls = [];
-      window.allOrders = false;
+      window.allOrders = !!sessionStorage.getItem('fullAccess');
       const mock = ({ shop: id, action, variables }) => {
         const { q, after } = JSON.parse(variables);
         window.calls.push([action, q]);
@@ -111,7 +112,7 @@ for (const engine of [chromium, webkit]) {
     await p.fill('#shopDomain', 'test-shop.myshopify.com');
     await p.fill('#shopClient', 'client');
     await p.fill('#shopSecret', 'test-only');
-    await p.check('#shopRemember');
+    assert(await p.isChecked('#shopRemember'));
     await p.click('#shopLink');
     await p.waitForSelector('#shopLine svg');
     assert.equal(await p.locator('#shopCSV').isVisible(), false);
@@ -235,12 +236,44 @@ for (const engine of [chromium, webkit]) {
         .filter(([k]) => k === 'sales')
         .every(([, q]) => q.includes('SINCE 2027-01-12 UNTIL 2027-01-12')),
     );
+    await p.click('[data-v=source]');
+    await p.click('[data-act=keys]');
+    assert(await p.locator('#shopSecret').isHidden());
+    await p.click('#shopKeys summary');
+    assert.equal(await p.inputValue('#shopSecret'), '');
+    assert.equal(await p.inputValue('#shopClient'), '');
+    await p.fill('#shopDomain', 'different-shop.myshopify.com');
+    await p.fill('#shopClient', 'other');
+    await p.fill('#shopSecret', 'invalid');
+    await p.click('#shopLink');
+    await p.locator('#connection .shopStatus').filter({ hasText: '店铺不同' }).waitFor();
+    assert(await p.evaluate(() => window.__local.shop.connected));
+    await p.click('#dismiss');
     await p.click('[data-act=connection]');
+    assert.equal(await p.locator('#shopSecret,#keyInput').count(), 0);
+    p.once('dialog', (d) => d.accept());
+    await Promise.all([p.waitForEvent('load'), p.click('#purge')]);
+    await p.waitForSelector('#shopLine svg');
+    await p.waitForFunction(() => !window.__local.auto);
+    assert(await p.evaluate(() => window.calls.some(([k]) => k === 'sales')));
+    assert.equal(await p.locator('#keyInput').count(), 0);
+    await p.click('[data-v=source]');
+    await p.click('[data-act=keys]');
+    await p.click('#shopKeys summary');
+    p.once('dialog', (d) => d.accept());
     await p.click('#shopForget');
+    await p.waitForFunction(() => !window.__local.shop.connected);
     await p.click('#dismiss');
     await p.reload();
     await p.waitForSelector('#shopLine svg');
     assert.equal(await p.evaluate(() => window.calls.length), 0);
+    await p.click('[data-v=source]');
+    await p.click('[data-act=keys]');
+    p.once('dialog', (d) => d.accept());
+    await Promise.all([p.waitForEvent('load'), p.click('#switchStore')]);
+    await p.waitForSelector('#shopOpen');
+    assert.equal(await p.evaluate(() => window.calls.length), 0);
+    if (engine === chromium) await checkMatchingEditions(p);
     assert.deepEqual(errors, []);
     console.log(
       engine.name(),

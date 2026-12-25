@@ -4,6 +4,7 @@ import { shopify } from './shopify.mjs';
 import { dims } from './data.mjs';
 import {
   merchant,
+  verifyMerchant,
   collect,
   connect,
   credentials,
@@ -61,7 +62,16 @@ function storage(read = [], writes = [], clear = false) {
       s = tx.objectStore('cache');
     tx.onabort = () => fail(Error('本地存储失败，请检查可用空间和浏览器权限。'));
     try {
-      if (clear) s.clear();
+      if (clear === 'reports') {
+        const keep = new Set(['credential', 'shopAuth', 'manualOnly']);
+        const cursor = s.openKeyCursor();
+        cursor.onsuccess = () => {
+          const row = cursor.result;
+          if (!row) return;
+          if (!keep.has(row.key)) s.delete(row.key);
+          row.continue();
+        };
+      } else if (clear === 'all') s.clear();
       for (const [k, v] of writes) {
         if (v === undefined) s.delete(k);
         else s.put(v, k);
@@ -94,9 +104,8 @@ function status(t, error = false) {
   memory.statusText = t;
   memory.error = error;
   memory.fresh?.();
-  if ($('#retryTeam')) $('#retryTeam').hidden = !error || working;
-  for (const el of document.querySelectorAll('[data-act=sync],#startSync,#purge,#calibrate'))
-    el.disabled = working || !!memory.tracking?.busy;
+  for (const el of document.querySelectorAll('#retryTeam,#startupKeys')) el.hidden = !error || working;
+  updateButtons();
 }
 async function teamCredentials() {
   const bridge = window.chrome.webview;
@@ -127,13 +136,19 @@ async function teamCredentials() {
     new Uint8Array(buffer).fill(0);
   }
 }
-function firstScreen() {
-  if (window.__team)
-    return `<div id="welcome"><section><div class="mark">${icon('ShoppingBag', 29)}</div><small>梦柒兮　/　美国站 · 团队版</small><h1>正在同步本机数据</h1><p class="shopStatus"></p><p class="syncStatus" role="status"></p><small>首次同步较久，下次只补缺失日期。</small><button id="retryTeam" hidden>重新连接</button></section></div>`;
-  return `<div id="welcome"><section><div class="mark">${icon('ShoppingBag', 29)}</div><small>梦柒兮　/　美国站</small><h1>连接经营数据</h1><p>选择 Google 服务账号文件。</p><div class="providers"><span>Google Ads</span><span>GA4</span><span>Search Console</span><span>GMC</span></div>${fileBox()}<p class="syncStatus" role="status"></p><small>Google 日报从 ${start} 起，更新至美西当天前 4 天。</small></section></div>`;
+function welcome() {
+  return `<div id="welcome"><section><div class="mark">${icon('ShoppingBag', 29)}</div><small>梦柒兮　/　美国站</small><h1>正在同步本机数据</h1><p class="shopStatus"></p><p class="syncStatus" role="status"></p><button id="retryTeam" hidden>重新连接</button><button id="startupKeys" hidden>管理密钥</button></section></div>`;
+}
+function firstSetup() {
+  $('#welcome section').innerHTML =
+    `<div class="mark">${icon('ShoppingBag', 29)}</div><small>梦柒兮　/　美国站</small><h1>连接经营数据</h1><div class="providers"><span>Google Ads</span><span>GA4</span><span>Search Console</span><span>GMC</span></div>${fileBox()}${memory.shop ? '<button id="shopOpen">连接 Shopify</button>' : ''}<p class="syncStatus" role="status"></p>${memory.team ? '<button id="restoreTeam">恢复内置授权</button>' : ''}`;
+  bindFile();
+  if ($('#shopOpen')) $('#shopOpen').onclick = () => settings('shop');
+  if ($('#restoreTeam')) $('#restoreTeam').onclick = () => reset('restore');
+  status('请选择本机 JSON 文件。');
 }
 function fileBox() {
-  return `<input id="keyInput" type="file" accept=".json,application/json" hidden><button id="startSync" class="primary">${icon('RefreshCcw', 16)} 选择 JSON 并同步</button><label><input id="rememberKey" type="checkbox" checked> 在这台私人电脑记住授权，打开时自动补缺</label><small>密钥文件不上传。任何能使用此电脑账户的人都可能调用授权或查看报表。</small>`;
+  return `<input id="keyInput" type="file" accept=".json,application/json" hidden><button id="startSync" class="primary">${icon('RefreshCcw', 16)} ${identity ? '更换 Google JSON' : '选择 JSON 并同步'}</button><label><input id="rememberKey" type="checkbox" checked> 在本机记住 Google 授权</label><small>仅在可信电脑上保存。使用此账号的人可调用授权和查看报表。</small>`;
 }
 function bindFile() {
   const input = $('#keyInput');
@@ -142,86 +157,97 @@ function bindFile() {
   input.onchange = async () => {
     const file = input.files[0];
     input.value = '';
-    if (!file || working || memory.shop?.busy || memory.tracking?.busy) return;
+    if (!file || busy()) return;
+    const remember = $('#rememberKey').checked;
     try {
       const c = await credentials(file);
-      if (manifest.email && manifest.email !== c.email)
-        throw Error('服务账号不同。请先清除本机缓存再切换店铺。');
-      await sync(false, c, $('#rememberKey').checked);
+      await sync(false, c, remember);
     } catch (e) {
       status(e.message, true);
     }
   };
 }
-function shopStatus() {
-  if (!memory.shop) return;
-  memory.fresh?.();
-  for (const el of document.querySelectorAll('.shopStatus')) {
-    el.textContent = memory.shop.status;
-    if (el.closest('#syncBar')) el.hidden = !memory.shop.busy && !memory.shop.failed;
-  }
-  for (const el of document.querySelectorAll(
-    '#shopSettings button,#purge,#calibrate,#startSync,[data-act=sync]',
-  ))
-    el.disabled = memory.shop.busy || working || !!memory.tracking?.busy;
+function busy() {
+  return working || !!memory.shop?.busy || !!memory.tracking?.busy;
 }
-function settings(onlyShop = false) {
-  const dlg = $('#connection');
-  dlg.innerHTML = `<div class="mtitle"><h2>本机同步</h2><button id="dismiss">关闭</button></div><div class="mbody"><p>起点 ${start} · 截止 ${cutoff()} · 美西时间</p><p class="syncStatus" role="status"></p>${fileBox()}<div class="picker"><button id="forget">忘记 Google 授权</button><button id="calibrate">校准 Google</button><button id="purge">清除本机数据</button></div><small>忘记授权后仍可查看历史。校准会重新查询全部日期，仅在核对历史修订时使用。</small></div>`;
-  if (memory.team) {
-    dlg.querySelector('.mbody').innerHTML =
-      `<h3>Google · 团队授权</h3><p class="syncStatus"></p><div class="picker"><button id="calibrate">校准 Google</button><button id="purge">清除本机数据</button>${memory.team.owner ? '<button id="reveal">查看团队激活码</button>' : ''}</div><small>历史数据保存在程序旁的「历史记录」中。清除会删除本机报表、视图和导入的原表副本，保留团队激活状态。</small>`;
-    if ($('#reveal'))
-      $('#reveal').onclick = () => window.chrome.webview.postMessage(JSON.stringify({ team: 'reveal' }));
-  } else if (onlyShop) dlg.querySelector('.mbody').innerHTML = '';
-  else if (memory.shop)
-    dlg.querySelector('.mbody').insertAdjacentHTML('afterbegin', '<h3>Google · 广告与分析</h3>');
-  if (memory.shop) {
-    dlg.querySelector('.mbody').insertAdjacentHTML('afterbegin', '<div id="shopSettings"></div>');
-    memory.shop.settings();
+function shopStatus() {
+  memory.fresh?.();
+  if (memory.shop)
+    for (const el of document.querySelectorAll('.shopStatus')) {
+      el.textContent = memory.shop.status;
+      if (el.closest('#syncBar')) el.hidden = !memory.shop.busy && !memory.shop.failed;
+    }
+  updateButtons();
+}
+function updateButtons() {
+  for (const el of document.querySelectorAll(
+    '#connection .mbody button,#startSync,#shopOpen,#restoreTeam,[data-act=sync]',
+  ))
+    el.disabled = busy();
+}
+async function reset(mode) {
+  const prompts = {
+    purge: '清除本机报表、导入的原表副本和视图？保留已保存的授权并重新同步。',
+    switch: '切换店铺会移除本机导入的授权、报表、原表副本和视图。请先导出需要保留的数据，确认继续？',
+    restore: '恢复团队内置授权并重新同步？本机导入的授权、报表、原表副本和视图将被移除。',
+  };
+  if (busy() || !confirm(prompts[mode])) return;
+  working = true;
+  shopStatus();
+  try {
+    const writes = mode === 'switch' && memory.team ? [['manualOnly', true]] : [];
+    await storage([], writes, mode === 'purge' ? 'reports' : 'all');
+    for (const name of Object.keys(localStorage))
+      if (
+        [keyName, keyName + '-period', memory.shop?.periodKey].includes(name) ||
+        name.startsWith('mqx-fields-')
+      )
+        localStorage.removeItem(name);
+    location.reload();
+  } catch (e) {
+    working = false;
+    status(e.message, true);
+    shopStatus();
   }
+}
+function settings(mode = 'sync') {
+  const dlg = $('#connection'),
+    keys = mode === 'keys',
+    onlyShop = mode === 'shop';
+  const title = onlyShop ? '连接 Shopify' : keys ? '管理密钥' : '本机同步';
+  dlg.innerHTML = `<div class="mtitle"><h2>${title}</h2><button id="dismiss">关闭</button></div><div class="mbody">${memory.shop ? '<div id="shopSettings"></div>' : ''}</div>`;
   $('#dismiss').onclick = () => dlg.close();
   dlg.onclose = () => {
-    dlg.innerHTML = '';
+    if (!dlg.open) dlg.innerHTML = '';
   };
-  if (onlyShop) {
-    dlg.showModal();
-    return;
+  if (!onlyShop) {
+    const controls = keys
+      ? `<details class="keyGroup" id="googleKeys" ${identity ? '' : 'open'}><summary>Google <span>${identity ? '已配置' : '未配置'}</span></summary><div class="keyForm"><p class="syncStatus" role="status"></p>${fileBox()}${identity ? '<button id="forget">忘记 Google 授权</button>' : ''}</div></details><div class="picker"><button id="switchStore">切换店铺</button>${memory.team ? '<button id="restoreTeam">恢复内置授权</button>' : ''}</div>`
+      : `<div class="providerLine"><h3>Google</h3>${identity ? '<button id="calibrate">校准 Google</button>' : '<small>未配置</small>'}</div><p class="syncStatus" role="status"></p><div class="picker"><button id="purge">清除本机数据</button>${memory.team?.owner ? '<button id="reveal">查看团队激活码</button>' : ''}</div>`;
+    dlg.querySelector('.mbody').insertAdjacentHTML('beforeend', controls);
+    bindFile();
+    if ($('#reveal'))
+      $('#reveal').onclick = () => window.chrome.webview.postMessage(JSON.stringify({ team: 'reveal' }));
+    if ($('#forget'))
+      $('#forget').onclick = async () => {
+        if (busy() || !confirm('忘记 Google 授权？已保存的报表会保留。')) return;
+        await storage([], [['credential', null]]);
+        identity = null;
+        status('已忘记 Google 授权，保留本机报表。');
+        settings('keys');
+      };
+    if ($('#calibrate'))
+      $('#calibrate').onclick = () => {
+        if (confirm('重新读取全部历史日期？这会增加 API 请求量。')) sync(true);
+      };
+    if ($('#purge')) $('#purge').onclick = () => reset('purge');
+    if ($('#switchStore')) $('#switchStore').onclick = () => reset('switch');
+    if ($('#restoreTeam')) $('#restoreTeam').onclick = () => reset('restore');
   }
-  bindFile();
-  if ($('#forget'))
-    $('#forget').onclick = async () => {
-      if (working) return;
-      await storage([], [['credential', undefined]]);
-      identity = null;
-      status('已忘记 Google 授权。下次补缺需要重新选择 JSON。');
-    };
-  $('#calibrate').onclick = () => {
-    if (!identity) return status('请先选择 JSON。', true);
-    if (confirm('重新读取全部历史日期？这会增加 API 请求量。')) sync(true);
-  };
-  $('#purge').onclick = async () => {
-    if (
-      !working &&
-      !memory.shop?.busy &&
-      confirm(
-        memory.team
-          ? '清除本机报表、原表副本和视图，保留团队激活并重新同步？'
-          : '清除本机所有报表、授权和本地视图？',
-      )
-    ) {
-      await storage([], [], true);
-      localStorage.removeItem(keyName);
-      localStorage.removeItem(keyName + '-period');
-      if (memory.shop) localStorage.removeItem(memory.shop.periodKey);
-      for (const name of Object.keys(localStorage))
-        if (name.startsWith('mqx-fields-')) localStorage.removeItem(name);
-      location.reload();
-    }
-  };
-  status(memory.statusText, memory.error);
+  memory.shop?.settings(mode);
+  status(memory.statusText || '', memory.error);
   shopStatus();
-  dlg.showModal();
+  if (!dlg.open) dlg.showModal();
 }
 async function coverage() {
   const [m, keys] = await storage(['manifest', '*']);
@@ -239,22 +265,23 @@ async function sync(force = false, c = identity, remember) {
   try {
     if (!force && remember === undefined && memory.shop?.connected)
       await memory.shop.sync({ force, manual: ready && !memory.auto });
-    if (memory.shopOnly && !c) return status('仅 Shopify · 可在本机设置连接 Google');
+    if (!c) {
+      if (!ready && memory.shop?.meta) await show();
+      if (!ready) return status(memory.shop?.status || '请连接数据来源。', true);
+      return status('Google 未连接 · 可在数据来源管理密钥');
+    }
     const have = await coverage(),
       end = cutoff(),
       plan = ranges(start, end, force ? new Set() : have);
-    if (!c && plan.length) {
-      if (ready && !$('#connection').open) settings();
-      return status('有缺失日期，请选择服务账号文件补齐。', true);
-    }
     let api;
     if (plan.length || remember !== undefined) {
       status('正在连接 Google…');
       api = await connect(c);
       if (manifest.id && manifest.id !== api.id) throw Error('授权资源发生变化，已停止同步以免混用数据。');
       if (remember !== undefined) {
+        if (memory.gmc) await verifyMerchant(c, memory.gmc.account);
+        await storage([], [['credential', remember ? c : null]]);
         identity = c;
-        await storage([], [['credential', remember ? c : undefined]]);
         if (remember) navigator.storage?.persist?.().catch(() => {});
       }
     }
@@ -306,6 +333,7 @@ async function sync(force = false, c = identity, remember) {
       location.reload();
       return;
     }
+    $('#connection').close();
     await show();
     if (merchantError) return status(merchantError, true);
     status(`Google 日报已齐全 · 截至 ${end} PT`);
@@ -428,7 +456,7 @@ async function show() {
       fields(
         ...args,
         async () => {
-          if (!identity) throw Error('请在本机设置中选择服务账号文件。');
+          if (!identity) throw Error('请在「数据来源 → 管理密钥」选择服务账号文件。');
           const api = await connect(identity);
           if (api.id !== manifest.id) throw Error('授权资源已更改');
           return api;
@@ -470,9 +498,9 @@ function watchDates() {
 }
 export async function boot(launch) {
   memory.launch = launch;
-  document.body.insertAdjacentHTML('beforeend', firstScreen() + '<dialog id="connection"></dialog>');
-  bindFile();
-  if ($('#retryTeam')) $('#retryTeam').onclick = () => location.reload();
+  document.body.insertAdjacentHTML('beforeend', welcome() + '<dialog id="connection"></dialog>');
+  $('#retryTeam').onclick = () => location.reload();
+  $('#startupKeys').disabled = true;
   status('正在检查本机缓存…');
   try {
     if (
@@ -483,14 +511,18 @@ export async function boot(launch) {
       throw Error('请使用本机文件或桌面应用。');
     db = await openDB();
     let teamShop;
+    const [userKey, gmc, manualOnly] = await storage(['credential', 'gmc', 'manualOnly']);
+    memory.gmc = gmc;
     if (window.__team) {
-      [memory.gmc] = await storage(['gmc']);
       try {
         teamShop = await teamCredentials();
       } catch {
         return status('团队授权无法解锁，请核对程序和激活信息。', true);
       }
-    } else [identity, memory.gmc] = await storage(['credential', 'gmc']);
+    }
+    // Absent records inherit bundled credentials. Explicit null means the user opted out.
+    if (manualOnly) teamShop = identity = undefined;
+    if (userKey !== undefined) identity = userKey;
     let syncingShop = false;
     memory.shop = await shopify(
       storage,
@@ -505,7 +537,7 @@ export async function boot(launch) {
         }
         if (!ready && !memory.shop?.busy && memory.shop?.meta && !working) {
           $('#connection').close();
-          show().then(() => status('仅 Shopify · 可在本机设置连接 Google'));
+          show().then(() => status('仅 Shopify · 可在「管理密钥」连接 Google'));
         }
       },
       teamShop,
@@ -517,26 +549,22 @@ export async function boot(launch) {
         lock: shopStatus,
         blocked: () => working || memory.shop.busy,
         google: async () => {
-          if (!identity) throw Error('请在本机设置中连接 Google');
+          if (!identity) throw Error('请在「数据来源 → 管理密钥」连接 Google');
           const api = await connect(identity);
           if (api.id !== manifest.id) throw Error('授权资源已更改');
           return api;
         },
       });
-      if (!memory.team) {
-        $('#welcome section').insertAdjacentHTML('beforeend', '<button id="shopOpen">连接 Shopify</button>');
-        $('#shopOpen').onclick = () => settings(true);
-        $('#welcome p').textContent =
-          '选择 Google 授权文件，或连接 Shopify。';
-      }
     }
+    $('#startupKeys').disabled = false;
+    $('#startupKeys').onclick = () => settings('keys');
     watchDates();
     await show();
-    if (identity || ready) {
+    if (identity || memory.shop?.connected || ready) {
       memory.auto = true;
       await sync();
       memory.auto = false;
-    } else status('请选择本机 JSON 文件。');
+    } else firstSetup();
   } catch (e) {
     status('无法读取本机缓存，请使用非隐私窗口重试。' + e.message, true);
     if (db && identity && e.message.includes('缓存缺失或损坏')) await sync();

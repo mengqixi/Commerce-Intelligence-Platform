@@ -11,12 +11,13 @@
     "prettier": "^3.10.3"
   },
   "name": "commerce-intelligence-platform",
-  "version": "0.5.2",
+  "version": "0.5.3",
   "private": true,
   "scripts": {
     "build": "node tools/build.mjs --local",
     "build:local": "node tools/build.mjs --local",
     "test:local": "node tools/build.mjs --local && node tools/check-local.mjs",
+    "test:desktop": "npm run test:local && node tools/check-shop-ui.mjs && node tools/check-tracking.mjs && npm test",
     "test": "node tools/build.mjs && node tools/check.mjs"
   }
 }
