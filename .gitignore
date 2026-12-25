@@ -9,6 +9,10 @@ docs/local/
 *.zip
 *.pem
 *.key
+*-????????????.json
+**/private/
+/dist/内部版/
+__pycache__/
 credentials*.json
 client_secret*.json
 .DS_Store

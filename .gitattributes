@@ -1,3 +1,4 @@
 * text=auto eol=lf
 *.exe binary
+*.cmd text eol=crlf
 /dist/*.html -text -diff

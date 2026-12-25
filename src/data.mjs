@@ -76,12 +76,14 @@ export function total(rows) {
       'checkout',
       'buys',
       'sales',
+      'weightedPosition',
     ])
       if (r[k] != null) a[k] = (a[k] || 0) + r[k];
   const ratio = (x, y) => (a[y] && a[x] != null ? a[x] / a[y] : null);
   return {
     ...a,
     roas: ratio('value', 'cost'),
+    position: ratio('weightedPosition', 'imps'),
     ctr: ratio('clicks', 'imps'),
     cpc: ratio('cost', 'clicks'),
     cpa: ratio('cost', 'orders'),

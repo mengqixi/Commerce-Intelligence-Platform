@@ -1586,3 +1586,79 @@ dialog #toast {
   color: var(--g) !important;
   font-weight: 600;
 }
+.badge.connected {
+  color: #08674f;
+  background: #e1f5ec;
+}
+.badge.connected i {
+  background: #15846c;
+}
+.internal .item b,
+.longtext {
+  display: block;
+  max-width: min(380px, 31vw);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.internal .item small {
+  font-size: 11px;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  max-width: 310px;
+}
+.internal .filters select,
+.internal .filters .pick {
+  max-width: min(315px, 40vw);
+  text-overflow: ellipsis;
+  overflow: hidden;
+}
+.internal .legend {
+  max-height: 186px;
+  overflow: auto;
+  gap: 10px;
+  align-content: center;
+}
+.internal .notice {
+  line-height: 1.5;
+}
+.internal .notice svg {
+  flex: none;
+}
+.internal .prow label,
+.internal .saved {
+  overflow-wrap: anywhere;
+}
+.internal .prow > div label {
+  flex-wrap: wrap;
+}
+.internal .item {
+  min-width: 180px;
+}
+.internal .compact .kpi strong {
+  font-size: clamp(16px, 1.42vw, 21px);
+}
+.internal .matrix th,
+.internal .matrix td:first-child {
+  max-width: 225px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.internal .boxhead input[type='search'] {
+  min-width: 0;
+  max-width: 180px;
+  width: 16vw;
+  height: 32px;
+  font-size: 13px;
+}
+.internal .boxhead {
+  flex-wrap: wrap;
+}
+.internal .date-action {
+  margin-right: 8px;
+}
+.internal #rowSearch {
+  max-width: 210px;
+  height: 34px;
+  font-size: 13px;
+}

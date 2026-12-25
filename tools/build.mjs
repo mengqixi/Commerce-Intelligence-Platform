@@ -1,5 +1,6 @@
 import { build } from 'esbuild';
 import fs from 'node:fs';
+import { gzipSync } from 'node:zlib';
 const read = (p) => fs.readFileSync(p, 'utf8');
 const js = (
   await build({
@@ -22,5 +23,35 @@ const notices = [
   .map((p) => p + '\n' + read('node_modules/' + p))
   .join('\n\n');
 const page = `<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data: blob:; font-src data:; connect-src 'none';base-uri 'none'"><title>梦柒兮 · 女包经营工作台</title><style>${read('src/styles.css')}</style></head><body><aside id="side"></aside><main><header id="top"></header><div id="main"><div id="heading"></div><div id="content">正在加载本地模拟数据…</div></div></main><dialog></dialog><div role="status" id="toast"></div><script>${js.replace(/<\/script/gi, '<\\/script')}</script><!-- ${notices.replaceAll('--', '—')} --></body></html>`;
-fs.mkdirSync('dist', { recursive: true });
-fs.writeFileSync('dist/梦柒兮工作台.html', page);
+const internal = process.argv.includes('--internal');
+const folder = internal ? 'dist/内部版' : 'dist';
+let output = page;
+if (internal) {
+  const raw = read('build/private/snapshot.json');
+  const source = JSON.parse(raw);
+  if (
+    source.version !== 2 ||
+    source.dates?.length !== 56 ||
+    !source.reports?.hour?.length ||
+    !source.site?.length ||
+    !source.reports.organic?.length ||
+    /private_key|access_token|BEGIN PRIVATE KEY/i.test(raw)
+  )
+    throw new Error('快照未通过检查，停止生成内部版');
+  const encoded = gzipSync(raw).toString('base64');
+  const loader = `async function openReport(){
+    const packed = Uint8Array.from(atob('${encoded}'),c=>c.charCodeAt(0));
+    const stream = new Blob([packed]).stream().pipeThrough(new DecompressionStream('gzip'));
+    window.__report = await new Response(stream).json();
+  }
+  openReport().then(()=>{`;
+  output = page
+    .replace('正在加载本地模拟数据', '正在读取内部报表')
+    .replace('<script>', () => `<script>${loader}`)
+    .replace(
+      '</script>',
+      `}).catch(()=>{document.getElementById('content').textContent='报表加载失败，请使用新版 Chrome、Edge 或 Safari 重新打开。'});</script>`,
+    );
+}
+fs.mkdirSync(folder, { recursive: true });
+fs.writeFileSync(`${folder}/梦柒兮工作台.html`, output);

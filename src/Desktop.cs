@@ -46,16 +46,20 @@ class Dashboard:Form{
       core.WebResourceRequested+=(o,r)=>{r.Response=r.Request.Uri==Origin?env.CreateWebResourceResponse(new MemoryStream(Launcher.Bytes("index.html")),200,"OK","Content-Type: text/html; charset=UTF-8\r\nCache-Control: no-store"):env.CreateWebResourceResponse(null,404,"Missing","");};
       await core.AddScriptToExecuteOnDocumentCreatedAsync("window.__desktop=true");
       core.WebMessageReceived+=(o,r)=>{if(r.Source!=Origin)return;try{
-          var data=new JavaScriptSerializer().Deserialize<Dictionary<string,string>>(r.TryGetWebMessageAsString());
-          if(test){if(data["csv"].Contains("广告花费") && data["csv"].Contains("B001")){File.WriteAllText("desktop-check.txt","PASS: chart, filter, CSV bridge");Result=0;BeginInvoke(new Action(Close));}return;}
+          var data=new JavaScriptSerializer{ MaxJsonLength=64000000 }.Deserialize<Dictionary<string,string>>(r.TryGetWebMessageAsString());
+          if(test){if(data["csv"].Contains("广告花费") && data["csv"].Contains("手机")){File.WriteAllText("desktop-check.txt","PASS: chart, filter, CSV bridge");Result=0;BeginInvoke(new Action(Close));}return;}
           using(var dlg=new SaveFileDialog{Filter="CSV 文件 (*.csv)|*.csv",FileName=Path.GetFileName(data["name"]),DefaultExt="csv",AddExtension=true,OverwritePrompt=true}){
             if(dlg.ShowDialog(this)==DialogResult.OK)File.WriteAllText(dlg.FileName,data["csv"],new UTF8Encoding(false));}
         }catch(Exception ex){if(test)Fail(ex);else MessageBox.Show(this,ex.Message,"导出失败");}};
       if(test)core.NavigationCompleted+=async(o,n)=>{try{
-        string check=await core.ExecuteScriptAsync("document.querySelectorAll('.kpi').length===4 && !!document.querySelector('#line svg') && !!window.__desktop");
+        string check="";
+        for(int i=0;i<80 && check!="true";i++){
+          check=await core.ExecuteScriptAsync("document.querySelectorAll('.kpi').length===4 && !!document.querySelector('#line svg') && !!window.__desktop");
+          if(check!="true")await System.Threading.Tasks.Task.Delay(150);
+        }
         if(check!="true")throw new Exception("Failed to render: "+check);
         using(var f=File.Create("desktop.png"))await core.CapturePreviewAsync(CoreWebView2CapturePreviewImageFormat.Png,f);
-        await core.ExecuteScriptAsync("let dev=document.querySelector('#device');dev.value='手机';dev.dispatchEvent(new Event('change'));document.querySelector('[data-act=export]').click()");
+        await core.ExecuteScriptAsync("let dev=document.querySelector('#device');dev.value='手机';dev.dispatchEvent(new Event('change',{bubbles:true}));document.querySelector('[data-act=export]').click()");
       }catch(Exception ex){Fail(ex);}};
       Result=test?1:0;core.Navigate(Origin);
     }catch(Exception ex){Fail(ex);}};

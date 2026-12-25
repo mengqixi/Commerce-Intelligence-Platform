@@ -1,0 +1,85 @@
+// Daily Ads views do not support segments.hour. A bucket is identified by
+// its Pacific closing date, never merged into a Pacific calendar-day total.
+export const dailyAds = (page) => ['product', 'pivot', 'region', 'placement', 'term', 'age'].includes(page);
+export const organic = (page) => ['organic', 'query', 'page'].includes(page);
+export const span = (db, s) =>
+  dailyAds(s.page)
+    ? [db.boundaries[s.from], db.boundaries[s.to + 1]]
+    : [
+        db.dates[s.from] + ' 00:00',
+        new Date(Date.parse(db.dates[s.to]) + 86400000).toISOString().slice(0, 10) + ' 00:00',
+      ];
+
+export function prepare(db) {
+  const index = new Map(db.catalog.map((p) => [p.sku, p]));
+  for (const r of [...db.ads, ...db.site]) {
+    const p = index.get(r.sku);
+    if (!p) throw new Error('Missing catalog entry');
+    r.spu = p.spu;
+    r.color = p.color;
+  }
+  db.reports.camp = db.reports.hour;
+  return db;
+}
+
+export function liveDefaults(s) {
+  const p = s.page;
+  if (p === 'home') {
+    s.dimensions = ['date'];
+    s.sort = 'date';
+  }
+  if (organic(p)) {
+    s.dimensions = [p === 'organic' ? 'date' : p];
+    s.cols = ['clicks', 'imps', 'ctr', 'position'];
+    s.trend = s.sort = 'clicks';
+    s.chartsOpen = true;
+  }
+  if (p === 'hour') s.trend = 'cost';
+}
+
+export function sourceNote(db, s) {
+  const p = s.page;
+  const hints = {
+    home: 'GA4 商品收入与 Google Ads 全账户花费分列统计，广告转化价值不重复计入收入。',
+    sales: 'GA4 商品收入与购买件数。商品规格来自 GA4，未用商品名称推断。',
+    site: 'GA4 商品件数漏斗，同一用户可多次操作，比例可能超过 100%。',
+    camp: 'Google Ads 全账户广告系列，按美西日期和设备汇总。',
+    hour: '广告系列按实际小时换算。点击方格查看对应星期与小时的系列明细。',
+    product: '仅含商品广告，可归到商品的花费与全账户花费有差异。',
+    pivot: '仅对比商品广告，未标注的规格保留原始商品 ID。',
+    region: '按用户实际所在地区汇总，仅限可报告的流量。',
+    placement: 'PMax 展示位置仅提供曝光量。没有记录时可扩大日期范围。',
+    term: 'Google Ads 披露的付费搜索字词，不含未披露流量。',
+    age: '广告受众报告，仅覆盖可用的广告系列。',
+    organic: 'Search Console 网站整体表现。点击搜索词或落地页查看各自明细。',
+    query: 'Search Console 可披露的自然搜索词，合计可能低于网站整体。',
+    page: 'Search Console 按落地页统计，同次搜索可展示多个页面。',
+  };
+  const range = dailyAds(p) ? `美西 ${span(db, s).join(' 至 ')}（按结束日筛选，非自然日）` : '美西自然日 PT';
+  return `${range} · ${hints[p] || ''}`;
+}
+
+export function sourcePanel(db, esc) {
+  const count = (n) => n.toLocaleString('en-US');
+  const lists = [
+    ['Google Ads', `${count(db.reports.hour.length)} 条小时记录 · ${count(db.ads.length)} 条商品广告记录`],
+    ['Google Analytics 4', `${count(db.site.length)} 条商品与设备记录`],
+    [
+      'Search Console',
+      `${count(db.reports.query.length)} 条搜索词记录 · ${count(db.reports.page.length)} 条页面记录`,
+    ],
+    ['Merchant Center', '尚未完成 Merchant API 项目注册，不含库存和审核状态'],
+  ];
+  const stamp = new Date(db.generated).toLocaleString('zh-CN', {
+    timeZone: 'America/Los_Angeles',
+    hour12: false,
+  });
+  const counts = ['双方', 'GA4', 'Ads'].map((source) => db.catalog.filter((p) => p.source === source).length);
+  return `<section class="special"><h2>内部报表 · 美西时间 PT</h2>
+    <p>${db.dates[0]} 至 ${db.dates.at(-1)} · ${db.dates.length} 天 · 美元 USD · 生成于 ${stamp} PT</p>
+    ${lists.map(([name, info], i) => `<div class="saved"><strong>${name}</strong><small>${info}</small><div class="grow"></div><span class="badge ${i === 3 ? '' : 'connected'}">${i === 3 ? '待注册' : '已读取'}</span></div>`).join('')}
+    <h3>商品编号匹配</h3><p>两端相同 ${counts[0]} 个 · 仅 GA4 ${counts[1]} 个 · 仅 Ads ${counts[2]} 个（含未识别项）。Shopify 商品及规格 ID 按原始数字匹配，仅规范平台与国家前缀大小写。款式使用商品 ID，SKU 使用来源商品编号。</p>
+    <h3>统计时间</h3><p>总览、广告系列与热力图按美西自然日统计。GA4 和自然搜索使用美西原始日期。商品广告、地区、位置、广告搜索词与受众只有日汇总，按美西结束日展示，每日区间通常为前晚 21:00 至当晚 21:00，不参加自然日合计。</p>
+    ${db.notes.map((note) => `<p>${esc(note)}</p>`).join('')}
+    <h3>更新方式</h3><p>此文件为离线快照，不会自动联网。由采集电脑运行 tools/refresh.ps1 后重新分发。文件含内部经营数据，请仅在团队内使用。</p></section>`;
+}

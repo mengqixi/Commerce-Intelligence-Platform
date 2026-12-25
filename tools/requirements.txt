@@ -1,0 +1,2 @@
+google-auth[requests]==2.63.7
+tzdata>=2025.2
