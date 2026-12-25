@@ -10,10 +10,12 @@
     "playwright": "1.67.0-alpha-2026-12-17"
   },
   "name": "commerce-intelligence-platform",
-  "version": "0.3.0",
+  "version": "0.4.0",
   "private": true,
   "scripts": {
     "build": "node tools/build.mjs",
+    "build:local": "node tools/build.mjs --local",
+    "test:local": "node tools/check-local.mjs",
     "test": "node tools/check.mjs"
   }
 }

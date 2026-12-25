@@ -20,3 +20,9 @@ Thumbs.db
 /dist/*
 !/dist/梦柒兮工作台.exe
 !/dist/梦柒兮工作台.html
+!/dist/本机版/
+/dist/本机版/*
+!/dist/本机版/梦柒兮工作台.exe
+!/dist/本机版/梦柒兮工作台.html
+!/dist/本机版/MQX-arm64.dmg
+!/dist/本机版/MQX-x86_64.dmg

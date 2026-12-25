@@ -2,3 +2,5 @@
 *.exe binary
 *.cmd text eol=crlf
 /dist/*.html -text -diff
+*.dmg binary
+/dist/本机版/*.html -text -diff
