@@ -11,6 +11,21 @@ export const span = (db, s) =>
       ];
 
 export function prepare(db) {
+  if (window.__local) {
+    const local = window.__local,
+      meta = new Map();
+    for (const p of local.gmc?.products || []) meta.set(p.sku, meta.has(p.sku) ? null : p);
+    const cache = new Map(db.dates.map((d) => [d, local.period(d)]));
+    for (const list of [db.ads, db.site, ...Object.values(db.reports)])
+      for (const r of list) {
+        Object.assign(r, cache.get(r.date));
+        if (r.sku) {
+          const p = meta.get(r.sku);
+          for (const key of ['brand', 'gcolor', 'availability', 'shopping', 'category'])
+            r[key] = p?.[key] || '未唯一匹配';
+        }
+      }
+  }
   const index = new Map(db.catalog.map((p) => [p.sku, p]));
   for (const r of [...db.ads, ...db.site]) {
     const p = index.get(r.sku);
@@ -68,7 +83,12 @@ export function sourcePanel(db, esc) {
       'Search Console',
       `${count(db.reports.query.length)} 条搜索词记录 · ${count(db.reports.page.length)} 条页面记录`,
     ],
-    ['Merchant Center', '尚未完成 Merchant API 项目注册，不含库存和审核状态'],
+    [
+      'Merchant Center',
+      window.__local?.gmc
+        ? `${window.__local.gmc.products.length} 条商品 · ${window.__local.gmc.date} PT · 目录校验码 ${window.__local.gmc.hash.slice(0, 12)}`
+        : '此快照不含商品目录',
+    ],
   ];
   const stamp = new Date(db.generated).toLocaleString('zh-CN', {
     timeZone: 'America/Los_Angeles',
@@ -77,9 +97,9 @@ export function sourcePanel(db, esc) {
   const counts = ['双方', 'GA4', 'Ads'].map((source) => db.catalog.filter((p) => p.source === source).length);
   return `<section class="special"><h2>内部报表 · 美西时间 PT</h2>
     <p>${db.dates[0]} 至 ${db.dates.at(-1)} · ${db.dates.length} 天 · 美元 USD · 生成于 ${stamp} PT</p>
-    ${lists.map(([name, info], i) => `<div class="saved"><strong>${name}</strong><small>${info}</small><div class="grow"></div><span class="badge ${i === 3 ? '' : 'connected'}">${i === 3 ? '待注册' : '已读取'}</span></div>`).join('')}
+    ${lists.map(([name, info], i) => `<div class="saved"><strong>${name}</strong><small>${info}</small><div class="grow"></div><span class="badge ${i === 3 && !window.__local?.gmc ? '' : 'connected'}">${i === 3 && !window.__local?.gmc ? '未读取' : '已读取'}</span></div>`).join('')}
     <h3>商品编号匹配</h3><p>两端相同 ${counts[0]} 个 · 仅 GA4 ${counts[1]} 个 · 仅 Ads ${counts[2]} 个（含未识别项）。Shopify 商品及规格 ID 按原始数字匹配，仅规范平台与国家前缀大小写。款式使用商品 ID，SKU 使用来源商品编号。</p>
     <h3>统计时间</h3><p>总览、广告系列与热力图按美西自然日统计。GA4 和自然搜索使用美西原始日期。商品广告、地区、位置、广告搜索词与受众只有日汇总，按美西结束日展示，每日区间通常为前晚 21:00 至当晚 21:00，不参加自然日合计。</p>
     ${db.notes.map((note) => `<p>${esc(note)}</p>`).join('')}
-    <h3>更新方式</h3><p>此文件为离线快照，不会自动联网。由采集电脑运行 tools/refresh.ps1 后重新分发。文件含内部经营数据，请仅在团队内使用。</p></section>`;
+    <h3>更新方式</h3><p>${window.__local ? '打开时按美西日期补缺，商品目录每日读取一次。GMC 维度是当前资料，不代表历史库存。' : '此文件为离线快照，由采集电脑运行 tools/refresh.ps1 后重新分发。'}文件含内部经营数据，请仅在团队内使用。</p></section>`;
 }

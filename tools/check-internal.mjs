@@ -110,7 +110,7 @@ for (const engine of [chromium, webkit]) {
     await act('openView');
     assert.equal(await q('#mrow').inputValue(), 'color');
     await nav('source');
-    assert((await q('#content').innerText()).includes('待注册'));
+    assert((await q('#content').innerText()).includes('未读取'));
     await screenshot('sources');
     await nav('home');
     for (const w of [1024, 1280, 1512]) {

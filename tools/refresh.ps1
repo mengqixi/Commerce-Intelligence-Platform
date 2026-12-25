@@ -1,4 +1,4 @@
-﻿#Requires -Version 7.0
+﻿#Requires -Version 5.1
 param([string]$CredentialFile, [switch]$FromCache, [switch]$HtmlOnly)
 $ErrorActionPreference = 'Stop'
 Push-Location (Join-Path $PSScriptRoot '..')
@@ -6,6 +6,7 @@ $oldPath = $env:PYTHONPATH
 $oldUtf8 = $env:PYTHONUTF8
 $oldKey = $env:GOOGLE_APPLICATION_CREDENTIALS
 try {
+  Write-Host "PowerShell $($PSVersionTable.PSVersion)"
   $env:PYTHONUTF8 = '1'
   if (Test-Path -LiteralPath 'build/google-test-libs') {
     $env:PYTHONPATH = (Resolve-Path -LiteralPath 'build/google-test-libs').Path

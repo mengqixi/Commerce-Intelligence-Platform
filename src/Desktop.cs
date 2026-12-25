@@ -25,7 +25,11 @@ static class Launcher {
   static int Run(bool test){using(var window=new Dashboard(test)){Application.Run(window);return window.Result;}}
 }
 class Dashboard:Form{
+#if LOCAL_SYNC
+  const string Origin="https://mqx-sync.localhost/";
+#else
   const string Origin="https://harbor.localhost/";
+#endif
   readonly bool test; public int Result=1;
   readonly WebView2 view=new WebView2();readonly Timer watchdog=new Timer();
   readonly string root=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"HarborCommerce");
@@ -52,6 +56,14 @@ class Dashboard:Form{
             if(dlg.ShowDialog(this)==DialogResult.OK)File.WriteAllText(dlg.FileName,data["csv"],new UTF8Encoding(false));}
         }catch(Exception ex){if(test)Fail(ex);else MessageBox.Show(this,ex.Message,"导出失败");}};
       if(test)core.NavigationCompleted+=async(o,n)=>{try{
+#if LOCAL_SYNC
+        for(int i=0;i<100;i++){
+          var ready=await core.ExecuteScriptAsync("!!(crypto.subtle && indexedDB && document.querySelector('#keyInput') && !document.querySelector('.problem') && document.querySelector('.syncStatus').textContent.includes('请选择'))");
+          if(ready=="true"){File.WriteAllText("desktop-check.txt","PASS: local WebView2, crypto, cache, file import");Result=0;BeginInvoke(new Action(Close));return;}
+          await System.Threading.Tasks.Task.Delay(150);
+        }
+        throw new Exception("Local initialization failed");
+#else
         string check="";
         for(int i=0;i<80 && check!="true";i++){
           check=await core.ExecuteScriptAsync("document.querySelectorAll('.kpi').length===4 && !!document.querySelector('#line svg') && !!window.__desktop");
@@ -60,6 +72,7 @@ class Dashboard:Form{
         if(check!="true")throw new Exception("Failed to render: "+check);
         using(var f=File.Create("desktop.png"))await core.CapturePreviewAsync(CoreWebView2CapturePreviewImageFormat.Png,f);
         await core.ExecuteScriptAsync("let dev=document.querySelector('#device');dev.value='手机';dev.dispatchEvent(new Event('change',{bubbles:true}));document.querySelector('[data-act=export]').click()");
+#endif
       }catch(Exception ex){Fail(ex);}};
       Result=test?1:0;core.Navigate(Origin);
     }catch(Exception ex){Fail(ex);}};

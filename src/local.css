@@ -1,0 +1,185 @@
+#welcome {
+  position: fixed;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  background: radial-gradient(ellipse at 20% 10%, #dceee7, #f5f8f7 64%);
+  z-index: 40;
+  overflow: auto;
+  padding: 28px 14px;
+}
+#welcome section {
+  max-width: 490px;
+  background: #fff;
+  box-shadow: 0 24px 80px #17463512;
+  border: 1px solid #dfe9e5;
+  border-radius: 22px;
+  padding: 36px;
+  display: grid;
+  gap: 16px;
+}
+#welcome .mark {
+  display: grid;
+  place-items: center;
+  border-radius: 14px;
+  background: var(--g);
+  color: white;
+  width: 52px;
+  height: 52px;
+}
+#welcome h1 {
+  font-size: 28px;
+  letter-spacing: 1px;
+  line-height: 1.2;
+}
+#welcome p,
+#connection p {
+  line-height: 1.75;
+  color: #4c6460;
+}
+#welcome small,
+#connection small {
+  font-size: 12px;
+  line-height: 1.75;
+  color: #607571;
+}
+#welcome label,
+#connection label {
+  font-size: 13px;
+  cursor: pointer;
+  margin-top: 5px;
+}
+#startSync {
+  min-height: 44px;
+  width: 100%;
+  font-size: 15px;
+}
+#connection .mbody {
+  display: grid;
+  gap: 14px;
+}
+.providers,
+.syncBar {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  flex-wrap: wrap;
+}
+.providers span {
+  background: #edf7f3;
+  color: #107962;
+  padding: 5px 10px;
+  font-size: 12px;
+  border-radius: 6px;
+}
+.syncBar {
+  font-size: 12px;
+  color: #5d7470;
+  margin: 0 0 12px;
+  min-height: 26px;
+}
+.syncBar button {
+  min-height: 28px;
+}
+.syncBar code {
+  letter-spacing: 1px;
+}
+.syncStatus {
+  color: var(--g) !important;
+}
+.syncStatus.problem {
+  color: #af3a27 !important;
+}
+#periodDays {
+  max-width: 88px;
+  padding: 7px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+}
+.internal .choices {
+  max-height: 40vh;
+  overflow: auto;
+}
+#localOptions {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin: 8px 0;
+}
+#localOptions button {
+  min-height: 30px;
+}
+.fields #fieldList {
+  max-height: 330px;
+  overflow: auto;
+  background: #f5f9f8;
+  border-radius: 10px;
+  padding: 14px;
+}
+.fields .choices {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(205px, 1fr));
+  max-height: none;
+}
+.fields .choices label {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.fields .choices small {
+  display: block;
+  color: var(--sub);
+  font-size: 11px;
+}
+.fields #pickedFields {
+  color: var(--g);
+  font-weight: 600;
+  margin: 10px 0;
+}
+.fields td {
+  max-width: 360px;
+  overflow-wrap: anywhere;
+  white-space: normal;
+}
+.fields .boxhead {
+  flex-wrap: wrap;
+}
+.fields h3 {
+  margin-bottom: 8px;
+}
+.internal #content:has(#localOptions) {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  column-gap: 8px;
+}
+.internal #content:has(#localOptions) > * {
+  grid-column: 1/-1;
+  min-width: 0;
+}
+.internal #content #localOptions {
+  grid-row: 1;
+  grid-column: 2;
+  align-self: center;
+  justify-content: end;
+}
+.internal #content:has(#localOptions) > .filters {
+  grid-column: 1;
+  grid-row: 1;
+}
+.internal .pie h2 {
+  display: flex;
+  align-items: center;
+  white-space: nowrap;
+  gap: 6px;
+}
+.internal .pie h2 select {
+  max-width: 125px;
+}
+@media (max-width: 1240px) {
+  .internal #content:has(#localOptions) {
+    display: flex;
+  }
+  .internal #content #localOptions {
+    align-self: flex-start;
+    margin: 0;
+  }
+}

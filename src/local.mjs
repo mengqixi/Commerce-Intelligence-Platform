@@ -1,0 +1,364 @@
+import { fields } from './fields.mjs';
+import { dims } from './data.mjs';
+import {
+  merchant,
+  collect,
+  connect,
+  credentials,
+  cutoff,
+  days,
+  digest,
+  pacific,
+  ranges,
+  shift,
+  tables,
+} from './google.mjs';
+import { icon } from './art.mjs';
+Object.assign(dims, {
+  week: '周（周一）',
+  month: '月份',
+  quarter: '季度',
+  year: '年份',
+  brand: '品牌',
+  gcolor: 'GMC 颜色',
+  availability: '当前供货',
+  shopping: '购物广告审核',
+  category: '商品类目',
+});
+function periodForDay(date) {
+  const d = new Date(date).getUTCDay(),
+    year = date.slice(0, 4);
+  return {
+    week: shift(date, -((d + 6) % 7)),
+    month: date.slice(0, 7),
+    year,
+    quarter: year + ' Q' + Math.ceil(Number(date.slice(5, 7)) / 3),
+    weekday: '周' + '日一二三四五六'[d],
+  };
+}
+const start = '2026-10-26',
+  $ = (s) => document.querySelector(s);
+const keyName = 'mqx-local-v1',
+  memory = {};
+let db,
+  identity,
+  manifest = {},
+  working = false,
+  ready = false;
+function openDB() {
+  return new Promise((ok, fail) => {
+    const r = indexedDB.open(keyName, 1);
+    r.onupgradeneeded = () => r.result.createObjectStore('cache');
+    r.onsuccess = () => ok(r.result);
+    r.onerror = () => fail(r.error);
+  });
+}
+function storage(read = [], writes = [], clear = false) {
+  return new Promise((ok, fail) => {
+    const tx = db.transaction('cache', writes.length || clear ? 'readwrite' : 'readonly'),
+      s = tx.objectStore('cache');
+    tx.onabort = () => fail(Error('本地存储失败，请检查可用空间和浏览器权限。'));
+    try {
+      if (clear) s.clear();
+      for (const [k, v] of writes) {
+        if (v === undefined) s.delete(k);
+        else s.put(v, k);
+      }
+      const got = read.map((k) => (k === '*' ? s.getAllKeys() : s.get(k)));
+      tx.oncomplete = () => ok(got.map((r) => r.result));
+    } catch (e) {
+      tx.abort();
+      fail(e);
+    }
+  });
+}
+async function packed(day) {
+  if (!window.CompressionStream) return day;
+  return new Response(
+    new Blob([JSON.stringify(day)]).stream().pipeThrough(new CompressionStream('gzip')),
+  ).arrayBuffer();
+}
+async function unpack(v) {
+  return v instanceof ArrayBuffer
+    ? new Response(new Blob([v]).stream().pipeThrough(new DecompressionStream('gzip'))).json()
+    : v;
+}
+function status(t, error = false) {
+  for (const el of document.querySelectorAll('.syncStatus')) {
+    el.textContent = t;
+    el.classList.toggle('problem', error);
+  }
+  memory.statusText = t;
+  memory.error = error;
+  for (const el of document.querySelectorAll('[data-act=sync],#startSync,#purge,#calibrate'))
+    el.disabled = working;
+}
+function firstScreen() {
+  return `<div id="welcome"><section><div class="mark">${icon('ShoppingBag', 29)}</div><small>梦柒兮　/　美国站</small><h1>连接经营数据</h1><p>在这台电脑上同步销售、广告和自然搜索数据。选取团队授权的 Google 服务账号文件即可开始。</p><div class="providers"><span>Google Ads</span><span>GA4</span><span>Search Console</span><span>GMC</span></div>${fileBox()}<p class="syncStatus" role="status"></p><small>首次从 ${start} 开始读取，截止美西日期前 4 天。以后打开只补缺失日期，已有数据可以离线查看。</small></section></div>`;
+}
+function fileBox() {
+  return `<input id="keyInput" type="file" accept=".json,application/json" hidden><button id="startSync" class="primary">${icon('RefreshCcw', 16)} 选择 JSON 并同步</button><label><input id="rememberKey" type="checkbox" checked> 在这台私人电脑记住授权，打开时自动补缺</label><small>密钥文件不上传。任何能使用此电脑账户的人都可能调用授权或查看报表。</small>`;
+}
+function bindFile() {
+  const input = $('#keyInput');
+  $('#startSync').onclick = () => input.click();
+  input.onchange = async () => {
+    const file = input.files[0];
+    input.value = '';
+    if (!file || working) return;
+    try {
+      const c = await credentials(file);
+      if (manifest.email && manifest.email !== c.email)
+        throw Error('服务账号不同。请先清除本机缓存再切换店铺。');
+      await sync(false, c, $('#rememberKey').checked);
+    } catch (e) {
+      status(e.message, true);
+    }
+  };
+}
+function settings() {
+  const dlg = $('#connection');
+  dlg.innerHTML = `<div class="mtitle"><h2>本机同步</h2><button id="dismiss">关闭</button></div><div class="mbody"><p>起点 ${start} · 截止 ${cutoff()} · 美西时间</p><p class="syncStatus" role="status"></p>${fileBox()}<div class="picker"><button id="forget">忘记授权</button><button id="calibrate">全量校准</button><button id="purge">清除本机数据</button></div><small>忘记授权后仍可查看历史。全量校准会重新查询全部日期，仅在核对历史修订时使用。</small></div>`;
+  $('#dismiss').onclick = () => dlg.close();
+  bindFile();
+  $('#forget').onclick = async () => {
+    if (working) return;
+    await storage([], [['credential', undefined]]);
+    identity = null;
+    status('已忘记授权。下次补缺需要重新选择 JSON。');
+  };
+  $('#calibrate').onclick = () => {
+    if (!identity) return status('请先选择 JSON。', true);
+    if (confirm('重新读取全部历史日期？这会增加 API 请求量。')) sync(true);
+  };
+  $('#purge').onclick = async () => {
+    if (!working && confirm('清除本机所有报表、授权和本地视图？')) {
+      await storage([], [], true);
+      localStorage.removeItem(keyName);
+      localStorage.removeItem(keyName + '-period');
+      for (const name of Object.keys(localStorage))
+        if (name.startsWith('mqx-fields-')) localStorage.removeItem(name);
+      location.reload();
+    }
+  };
+  status(memory.statusText, memory.error);
+  dlg.showModal();
+}
+async function coverage() {
+  const [m, keys] = await storage(['manifest', '*']);
+  manifest = m || {};
+  const set = new Set(keys);
+  return new Set(Object.keys(manifest.index || {}).filter((d) => set.has(d)));
+}
+async function sync(force = false, c = identity, remember) {
+  if (working) return;
+  working = true;
+  let changed = false;
+  try {
+    const have = await coverage(),
+      end = cutoff(),
+      plan = ranges(start, end, force ? new Set() : have);
+    if (!c && plan.length) {
+      if (ready && !$('#connection').open) settings();
+      return status('有缺失日期，请选择服务账号文件补齐。', true);
+    }
+    let api;
+    if (plan.length || remember !== undefined) {
+      status('正在连接 Google…');
+      api = await connect(c);
+      if (manifest.id && manifest.id !== api.id) throw Error('授权资源发生变化，已停止同步以免混用数据。');
+      if (remember !== undefined) {
+        identity = c;
+        await storage([], [['credential', remember ? c : undefined]]);
+        if (remember) navigator.storage?.persist?.().catch(() => {});
+      }
+    }
+    let merchantError = '';
+    if (c && (force || memory.gmc?.date !== shift(end, 4))) {
+      try {
+        status('正在读取 Merchant Center 商品目录…');
+        const latest = await merchant(c);
+        if (memory.gmc && memory.gmc.account !== latest.account)
+          throw Error('GMC 账号已更改，请先确认店铺。');
+        await storage([], [['gmc', latest]]);
+        memory.gmc = latest;
+        if (ready && !plan.length) {
+          location.reload();
+          return;
+        }
+      } catch (e) {
+        merchantError = e.message;
+        memory.merchantError = merchantError;
+      }
+    }
+    if (!plan.length) {
+      if (merchantError) return status('历史已齐全 · ' + merchantError, true);
+      if (remember !== undefined && ready) $('#connection').close();
+      return status(`已齐全 · 截至 ${end} PT`);
+    }
+    for (const [from, to] of plan) {
+      let n = 0;
+      const report = () =>
+        status(`同步 ${from}${from !== to ? ' 至 ' + to : ''} · ${n}/${tables.length} 张表`);
+      report();
+      const chunks = await collect(api, from, to, () => {
+        n++;
+        report();
+      });
+      const m = { ...manifest, id: api.id, email: c.email, index: { ...manifest.index } };
+      const writes = [];
+      for (const day of chunks) {
+        const { date, hash, generated, warning } = day;
+        m.index[date] = { hash, generated, warning };
+        writes.push([date, await packed(day)]);
+      }
+      await storage([], [...writes, ['manifest', m]]);
+      manifest = m;
+      changed = true;
+    }
+    if (ready) {
+      location.reload();
+      return;
+    }
+    await show();
+    if (merchantError) return status(merchantError, true);
+    status(`已齐全 · 截至 ${end} PT`);
+  } catch (e) {
+    if (changed && !ready) await show();
+    status('同步未完成 · ' + e.message + ' 已保存的日期仍可用。', true);
+  } finally {
+    working = false;
+    status(memory.statusText, memory.error);
+  }
+}
+async function report(from, to) {
+  const dates = memory.dates,
+    slice = dates.slice(from, to + 1),
+    data = Object.fromEntries(tables.map((k) => [k, []])),
+    names = new Map(),
+    items = new Map();
+  for (let i = 0; i < slice.length; i += 10) {
+    const list = slice.slice(i, i + 10),
+      entries = await storage(list);
+    for (const [idx, v] of entries.entries()) {
+      const date = list[idx];
+      let day;
+      try {
+        day = await unpack(v);
+        if (
+          !day ||
+          day.date !== date ||
+          tables.some((k) => !Array.isArray(day.rows[k])) ||
+          (await digest(JSON.stringify(day.rows))) !== manifest.index[date].hash
+        )
+          throw Error();
+      } catch {
+        await storage([], [[date, undefined]]);
+        throw Error(date + ' 缓存缺失或损坏，请重新打开补齐。');
+      }
+      for (const k of tables)
+        for (const r of day.rows[k]) {
+          data[k].push(r);
+          if (k === 'site') items.set(r.sku, r);
+          if (k === 'ads') names.set(r.sku, r.title);
+        }
+    }
+  }
+  const catalog = [...new Set([...items.keys(), ...names.keys()])]
+    .sort()
+    .map((sku) => ({
+      sku,
+      spu: sku.match(/^shopify_[A-Z]{2}_(\d+)_\d+$/)?.[1] || sku,
+      name: items.get(sku)?.title || names.get(sku) || sku,
+      color: items.get(sku)?.color || '未标注',
+      source: items.has(sku) ? (names.has(sku) ? '双方' : 'GA4') : 'Ads',
+    }));
+  const { site, ads, ...reports } = data;
+  const notes = [`当前载入 ${slice[0]} 至 ${slice.at(-1)} 的明细。历史按日期保存在本机。`];
+  if (slice.some((d) => manifest.index[d].warning))
+    notes.push('GA4 提示阈值、采样或高基数合并，明细可能不完整。');
+  return {
+    dates,
+    boundaries: [...dates, shift(dates.at(-1), 1)].map((d) => pacific(d, 0)),
+    catalog,
+    site,
+    ads,
+    reports,
+    generated: memory.generated,
+    notes,
+    from,
+    to,
+  };
+}
+async function show() {
+  const have = await coverage(),
+    dates = [];
+  for (const d of days(start, cutoff())) {
+    if (!have.has(d)) break;
+    dates.push(d);
+  }
+  if (!dates.length) return;
+  memory.dates = dates;
+  memory.generated = dates
+    .map((d) => manifest.index[d].generated)
+    .sort()
+    .at(-1);
+  memory.code = (await digest(manifest.id + dates.map((d) => d + manifest.index[d].hash).join('')))
+    .slice(0, 12)
+    .toUpperCase();
+  const period = JSON.parse(localStorage.getItem(keyName + '-period') || 'null');
+  const n = Math.min(dates.length, period?.last || 28);
+  const f = dates.indexOf(period?.from),
+    t = dates.indexOf(period?.to);
+  const from = f >= 0 && t >= f ? f : dates.length - n,
+    to = f >= 0 && t >= f ? t : dates.length - 1;
+  window.__report = await report(Math.max(0, from - (to - from + 1)), to);
+  Object.assign(memory, {
+    from,
+    to,
+    report,
+    settings,
+    keyName,
+    names: dims,
+    period: periodForDay,
+    fields: (...args) =>
+      fields(
+        ...args,
+        async () => {
+          if (!identity) throw Error('请在本机设置中选择服务账号文件。');
+          const api = await connect(identity);
+          if (api.id !== manifest.id) throw Error('授权资源已更改');
+          return api;
+        },
+        storage,
+      ),
+    sync: () => sync(),
+    status,
+  });
+  window.__local = memory;
+  $('#welcome')?.remove();
+  ready = true;
+  memory.launch();
+}
+export async function boot(launch) {
+  memory.launch = launch;
+  document.body.insertAdjacentHTML('beforeend', firstScreen() + '<dialog id="connection"></dialog>');
+  bindFile();
+  status('正在检查本机缓存…');
+  try {
+    if (
+      !window.isSecureContext ||
+      !crypto.subtle ||
+      !(location.protocol === 'file:' || location.origin === 'https://mqx-sync.localhost')
+    )
+      throw Error('请使用本机文件或桌面应用。');
+    db = await openDB();
+    [identity, memory.gmc] = await storage(['credential', 'gmc']);
+    await show();
+    if (identity || ready) await sync();
+    else status('请选择本机 JSON 文件。');
+  } catch (e) {
+    status('无法读取本机缓存，请使用非隐私窗口重试。' + e.message, true);
+    if (db && identity && e.message.includes('缓存缺失或损坏')) await sync();
+  }
+}

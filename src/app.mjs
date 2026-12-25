@@ -18,6 +18,8 @@ import { LineChart, PieChart } from 'echarts/charts';
 import { TooltipComponent, GridComponent } from 'echarts/components';
 use([LineChart, PieChart, SVGRenderer, TooltipComponent, GridComponent]);
 import { prepare, liveDefaults, sourceNote, sourcePanel, dailyAds, organic, span } from './live.mjs';
+const local = window.__local;
+if (local) Object.assign(D, local.names);
 const live = Boolean(window.__report);
 const db = live ? prepare(window.__report) : createDemoSource(),
   dates = live ? db.dates : demoDates,
@@ -34,7 +36,7 @@ const db = live ? prepare(window.__report) : createDemoSource(),
       /[&<>"']/g,
       (x) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[x],
     );
-const viewKey = live ? 'mqx-internal-pt-v1' : 'harbor-views-v1';
+const viewKey = local?.keyName || (live ? 'mqx-internal-pt-v1' : 'harbor-views-v1');
 if (live) {
   Object.assign(M, {
     orders: '广告转化次数',
@@ -60,6 +62,7 @@ const modules = [
       ['sales', '商品销售'],
       ['site', '转化漏斗'],
       ['product', '商品广告'],
+      ...(local ? [['catalog', '商品目录']] : []),
     ],
   ],
   [
@@ -101,8 +104,8 @@ const overviewColumns = ['sales', 'buys', 'cost', 'value', 'roas'];
 const overviewRows = [...db.site, ...(live ? db.reports.hour : db.ads)]; // independent measures, no per-order allocation or join
 const defaults = () => ({
   page: 'home',
-  from: dates.length - 28,
-  to: dates.length - 1,
+  from: local?.from ?? dates.length - 28,
+  to: local?.to ?? dates.length - 1,
   skus: [],
   device: '',
   camp: '',
@@ -166,7 +169,8 @@ const metricSelect = (id, keys, v) =>
     '切换指标',
   );
 const label = (k, v) => (['spu', 'sku'].includes(k) ? cat.find((x) => x[k] === v).name + ' ' + v : v);
-const dateShort = (s) => s.slice(5).replace('-', '/');
+const dateShort = (s) =>
+  (local && dates[state.from].slice(0, 4) !== dates[state.to].slice(0, 4) ? s : s.slice(5)).replace('-', '/');
 function toast(msg) {
   const t = $('#toast');
   ($('dialog').open ? $('dialog') : document.body).append(t);
@@ -185,6 +189,8 @@ function go(page) {
   const s = state;
   history = [];
   s.page = page;
+  s.apiFields = false;
+  s.pieDim = '';
   s.search = '';
   s.matrix = page === 'pivot';
   s.filters = {};
@@ -249,6 +255,12 @@ function query() {
                 'date',
               ]
             : ['spu', 'sku', 'color', 'device', 'camp', 'date', 'network', ...(live ? [] : ['group'])];
+  if (local) {
+    dimensions.push('week', 'month', 'quarter', 'year');
+    if (!dimensions.includes('weekday')) dimensions.push('weekday');
+    if (site || (!series && !home))
+      dimensions.push('brand', 'gcolor', 'availability', 'shopping', 'category');
+  }
   const data = home ? overviewRows : site ? db.site : series ? db.reports[key] : db.ads;
   const avail = uniq(data.map((r) => r.camp).filter(Boolean));
   const hasProduct = !series && !isAccount(p);
@@ -294,7 +306,7 @@ function query() {
 function shell() {
   const s = state,
     p = pages[s.page],
-    extra = ['saved', 'source'].includes(s.page);
+    extra = ['saved', 'source', 'catalog'].includes(s.page);
   const link = ([title, ic, tabs]) =>
     `<button class="nav ${title === p.header ? 'current' : ''}" data-act="nav" data-v="${tabs[0][0]}" aria-label="${title}" ${title === p.header ? 'aria-current="page"' : ''} title="${title}">${I(ic, 18)}<span>${title}</span></button>`;
   $('#side').innerHTML =
@@ -305,6 +317,17 @@ function shell() {
     p.tabs.length > 1
       ? `<div class="tabs" role="group" aria-label="${p.header}">${p.tabs.map(([id, title]) => `<button class="tab" data-act="nav" data-v="${id}" aria-pressed="${s.page === id}">${title}</button>`).join('')}</div>`
       : '';
+  if (local) {
+    let bar = $('#syncBar');
+    if (!bar) {
+      bar = document.createElement('div');
+      bar.id = 'syncBar';
+      bar.className = 'syncBar';
+      $('#heading').before(bar);
+    }
+    bar.innerHTML = `${b('sync', '同步数据', 'RefreshCcw', 'sm')}<span class="syncStatus" role="status"></span><div class="grow"></div><code title="历史数据校验码">${local.code}</code>${b('connection', '本机设置', 'SlidersHorizontal', 'ghost')}`;
+    local.status(local.statusText || '正在检查日期…', local.error);
+  }
   document.body.dataset.page = s.page;
 }
 const searchable = (p) => live && ['query', 'term', 'page', 'placement', 'region'].includes(p);
@@ -416,8 +439,20 @@ function lineChart() {
     s = state,
     k = s.trend,
     x = dates.slice(s.from, s.to + 1);
-  const lines = [daily(active, k, s.from, len)];
-  if (prev.length) lines.push(daily(prev, k, prevStart, len));
+  const unit = local ? s.unit || 'date' : 'date';
+  const bucket = (a, from) => {
+    if (unit === 'date') return daily(a, k, from, len);
+    const groups = new Map(groupBy(a, [unit]).map((g) => [g.labels[0], g.a[k]]));
+    return uniq(dates.slice(from, from + len).map((d) => local.period(d)[unit])).map(
+      (d) => groups.get(d) ?? null,
+    );
+  };
+  const labels = (from) =>
+    unit === 'date'
+      ? dates.slice(from, from + len)
+      : uniq(dates.slice(from, from + len).map((d) => local.period(d)[unit]));
+  const lines = [bucket(active, s.from)];
+  if (prev.length) lines.push(bucket(prev, prevStart));
   chart('line', {
     grid: { left: 8, right: 16, bottom: 8, top: 14, containLabel: true },
     tooltip: {
@@ -426,13 +461,13 @@ function lineChart() {
         a
           .map(
             (t) =>
-              `${t.marker} ${t.seriesName} · ${dates[(t.seriesIndex ? prevStart : s.from) + t.dataIndex]}　<b>${fmt(k, t.value)}</b>`,
+              `${t.marker} ${t.seriesName} · ${labels(t.seriesIndex ? prevStart : s.from)[t.dataIndex]}　<b>${fmt(k, t.value)}</b>`,
           )
           .join('<br>'),
     },
     xAxis: {
       type: 'category',
-      data: x.map(dateShort),
+      data: unit === 'date' ? x.map(dateShort) : labels(s.from),
       boundaryGap: len === 1,
       axisTick: { show: false },
       axisLine: { show: false },
@@ -441,7 +476,7 @@ function lineChart() {
         fontSize: 11,
         margin: 14,
         hideOverlap: true,
-        interval: Math.max(0, Math.ceil(len / 8) - 1),
+        interval: Math.max(0, Math.ceil(lines[0].length / 8) - 1),
       },
     },
     yAxis: {
@@ -489,13 +524,44 @@ function lineChart() {
 function chartArea() {
   const s = state,
     x = ctx;
-  const dim = x.seo ? 'date' : x.site || !x.series ? 'device' : 'camp',
+  const dim =
+      local && s.pieDim && x.dimensions.includes(s.pieDim)
+        ? s.pieDim
+        : x.seo
+          ? 'date'
+          : x.site || !x.series
+            ? 'device'
+            : 'camp',
     list = groupBy(x.active, [dim]).sort((a, b) => b.a[s.share] - a.a[s.share]);
   const metric = x.only ? 'imps' : s.share;
-  const data = list.map((g) => ({ name: g.labels[0], value: g.a[metric] }));
+  const data = list
+    .slice(0, local ? 10 : list.length)
+    .map((g) => ({ name: g.labels[0], value: g.a[metric] }));
+  if (local && list.length > 10)
+    data.push({ name: '其他', value: list.slice(10).reduce((a, g) => a + (g.a[metric] || 0), 0) });
   const sum = x.a[metric];
-  const second = `<section class="pie"><div class="boxhead"><h2>${dim === 'device' ? '设备' : '系列'}占比</h2>${metricSelect('share', x.home ? ['sales', 'buys', 'cost', 'value', 'clicks', 'imps', 'orders'] : x.site ? ['views', 'buys', 'sales'] : x.only ? ['imps'] : ['cost', 'value', 'clicks', 'imps', 'orders'], metric)}</div><div class="donut"><div class="ring"><div id="pie"></div><div class="center"><small>${M[metric]}</small><b>${fmt(metric, sum)}</b></div></div><div class="legend">${data.map((t, i) => `<div><i style="background:${palette[i % palette.length]}"></i><span title="${esc(t.name)}">${esc(t.name)}</span><b>${sum ? ((t.value / sum) * 100).toFixed(1) + '%' : '—'}</b></div>`).join('')}</div></div></section>`;
-  const line = `<section><div class="boxhead"><h2>表现趋势</h2><div class="linekey"><i></i>本期 ${x.prev.length ? '<i class="old"></i>上期' : ''}</div>${metricSelect('trend', x.allMetrics, s.trend)}</div><div id="line"></div></section>`;
+  const second = `<section class="pie"><div class="boxhead"><h2>${
+    local
+      ? sel(
+          'pieDim',
+          x.dimensions.map((d) => [d, D[d]]),
+          dim,
+          '占比维度',
+        )
+      : dim === 'device'
+        ? '设备'
+        : '系列'
+  }占比</h2>${metricSelect('share', x.home ? ['sales', 'buys', 'cost', 'value', 'clicks', 'imps', 'orders'] : x.site ? ['views', 'buys', 'sales'] : x.only ? ['imps'] : ['cost', 'value', 'clicks', 'imps', 'orders'], metric)}</div><div class="donut"><div class="ring"><div id="pie"></div><div class="center"><small>${M[metric]}</small><b>${fmt(metric, sum)}</b></div></div><div class="legend">${data.map((t, i) => `<div><i style="background:${palette[i % palette.length]}"></i><span title="${esc(t.name)}">${esc(t.name)}</span><b>${sum ? ((t.value / sum) * 100).toFixed(1) + '%' : '—'}</b></div>`).join('')}</div></div></section>`;
+  const line = `<section><div class="boxhead"><h2>表现趋势</h2>${
+    local
+      ? sel(
+          'unit',
+          ['date', 'week', 'month', 'quarter', 'year'].map((d) => [d, D[d]]),
+          s.unit || 'date',
+          '时间粒度',
+        )
+      : ''
+  }<div class="linekey"><i></i>本期 ${x.prev.length ? '<i class="old"></i>上期' : ''}</div>${metricSelect('trend', x.allMetrics, s.trend)}</div><div id="line"></div></section>`;
   return {
     html: x.seo ? line : `<div class="charts">${line}${second}</div>`,
     paint() {
@@ -664,7 +730,39 @@ function extra() {
       '',
     )}<p>演示版在本地生成固定样本。没有登录、联网同步、真实广告账户或出价权限。各设备的模拟样本相同，保存的视图不会自动同步。</p>${b('help', '查看指标口径', 'BookOpen')}</section>`;
 }
+let renderVersion = 0;
 function draw(retain = false) {
+  const revision = ++renderVersion;
+  if (local) {
+    const from =
+      state.compare && state.from >= state.to - state.from + 1
+        ? state.from - (state.to - state.from + 1)
+        : state.from;
+    if (from < db.from || state.to > db.to) {
+      $('#content').innerHTML = '<section class="empty">正在读取本机历史…</section>';
+      local
+        .report(from, state.to)
+        .then((next) => {
+          if (revision !== renderVersion) return;
+          Object.assign(db, prepare(next));
+          cat.length = 0;
+          for (const p of db.catalog) cat.push(p);
+          db.catalog = cat;
+          overviewRows.length = 0;
+          for (const data of [db.site, db.reports.hour]) for (const row of data) overviewRows.push(row);
+          devices.splice(
+            0,
+            devices.length,
+            ...new Set([...db.site, ...db.ads, ...db.reports.hour].map((r) => r.device)),
+          );
+          draw();
+        })
+        .catch((e) => {
+          if (revision === renderVersion) $('#content').textContent = e.message;
+        });
+      return;
+    }
+  }
   for (const c of charts) c.dispose();
   charts = [];
   if (!retain) pageNo = 0;
@@ -676,7 +774,15 @@ function draw(retain = false) {
     $('#content').innerHTML = extra();
     return;
   }
+  if (local && state.page === 'catalog') {
+    local.fields($('#content'), state, dates, sendCSV);
+    return;
+  }
   ctx = query();
+  if (local && state.apiFields) {
+    local.fields($('#content'), state, dates, sendCSV);
+    return;
+  }
   const expanded = ctx.home || state.chartsOpen;
   const area = expanded ? chartArea() : null;
   const reveal = ctx.home
@@ -684,6 +790,9 @@ function draw(retain = false) {
     : `<div class="reveal">${b('trendToggle', expanded ? '收起趋势图' : '查看趋势图', 'ChartSpline', 'ghost sm')}</div>`;
 
   $('#content').innerHTML =
+    (local
+      ? `<div id="localOptions">${b('dims', '组合维度', 'Grid2X2', 'sm')}${b('cols', '选择指标', 'SlidersHorizontal', 'sm')}${b('apiFields', 'API 字段', 'Database', 'sm')}</div>`
+      : '') +
     filterBar() +
     (ctx.active.length
       ? cards() + special() + matrix() + reveal + (area?.html || '') + table()
@@ -749,6 +858,11 @@ function datesModal() {
     `<p>${live ? '数据日期' : '样本日期'}为 ${dates[0]} 至 ${dates.at(-1)}，${live ? (isBucket(state.page) ? '按美西区间结束日选择，每日 21:00 截止。' : '按美西自然日统计。') : '按美国西部时间统计。'}</p><div class="picker">${(live ? [7, 14, 28, dates.length] : [7, 14, 28, 60, 90]).map((n) => b('period', n === dates.length ? '全部' : '近 ' + n + ' 天', '', 'sm', n)).join('')}</div><div class="picker"><input type="date" id="from" min="${dates[0]}" max="${dates.at(-1)}" value="${dates[state.from]}"> 至 <input type="date" id="to" min="${dates[0]}" max="${dates.at(-1)}" value="${dates[state.to]}"></div><p>对比上期使用紧邻所选区间之前的等长日期范围。</p>`,
     'dateApply',
   );
+  if (local)
+    $('dialog .mbody').insertAdjacentHTML(
+      'beforeend',
+      `<div class="picker">最近 <input type="number" id="periodDays" min="1" max="${dates.length}" value="${state.to - state.from + 1}"> 天 ${b('customPeriod', '选择', '', 'sm')}</div><label><input type="checkbox" id="defaultPeriod">设为启动范围（结束于最新日期时自动滚动）</label>`,
+    );
 }
 function download() {
   if (!rows.length) return toast('当前没有可导出的记录');
@@ -795,6 +909,13 @@ function download() {
     '\ufeff' +
     raw.map((row) => row.map((t) => '"' + csvValue(t).replaceAll('"', '""') + '"').join(',')).join('\r\n');
   const name = `梦柒兮-${live ? '内部-PT' : '模拟'}-${pages[s.page].title}-${dates[s.to]}.csv`;
+  sendCSV(name, csv);
+}
+function sendCSV(name, csv) {
+  if (window.webkit?.messageHandlers?.saveCSV) {
+    window.webkit.messageHandlers.saveCSV.postMessage({ name, csv });
+    return;
+  }
   if (window.chrome?.webview?.hostObjects && window.__desktop) {
     window.chrome.webview.postMessage(JSON.stringify({ name, csv }));
     return;
@@ -824,6 +945,18 @@ const close = () => {
 function act(a, v) {
   let s = state;
   switch (a) {
+    case 'sync':
+      return local.sync();
+    case 'connection':
+      return local.settings();
+    case 'apiFields':
+      s.apiFields = !s.apiFields;
+      break;
+    case 'customPeriod': {
+      const n = Number($('#periodDays').value);
+      if (!Number.isInteger(n) || n < 1 || n > dates.length) return toast('请输入范围内的天数');
+      return act('period', n);
+    }
     case 'close':
       return close();
     case 'nav':
@@ -848,6 +981,7 @@ function act(a, v) {
     case 'dates':
       return datesModal();
     case 'export':
+      if (local && s.apiFields) return $('#fieldExport')?.click();
       return download();
     case 'dims':
     case 'cols':
@@ -884,6 +1018,12 @@ function act(a, v) {
       const f = dates.indexOf($('#from').value),
         t = dates.indexOf($('#to').value);
       if (f < 0 || t < f) return toast('请选择数据范围内有效的起止日期');
+      if (local && $('#defaultPeriod').checked) {
+        const period = t === dates.length - 1 ? { last: t - f + 1 } : { from: dates[f], to: dates[t] };
+        localStorage.setItem(viewKey + '-period', JSON.stringify(period));
+        local.from = f;
+        local.to = t;
+      }
       s.from = f;
       s.to = t;
       break;
@@ -1003,8 +1143,20 @@ function act(a, v) {
     case 'dimApply':
     case 'colApply':
       if (!draft.length) return toast('至少选择一项');
-      if (a === 'dimApply') s.dimensions = draft;
-      else s.cols = draft;
+      if (a === 'dimApply') {
+        s.dimensions = draft;
+        if (local) {
+          s.pieDim = draft[0];
+          s.unit = draft.find((k) => ['date', 'week', 'month', 'quarter', 'year'].includes(k)) || 'date';
+          s.chartsOpen = true;
+        }
+      } else {
+        s.cols = draft;
+        if (local) {
+          s.trend = draft[0];
+          s.chartsOpen = true;
+        }
+      }
       if (![...s.cols, ...s.dimensions].includes(s.sort)) s.sort = s.cols[0];
       break;
     case 'sort':
@@ -1055,7 +1207,9 @@ document.addEventListener('change', (e) => {
     state.filters = {};
     history = [];
   } else if (id === 'compare') state.compare = checked;
-  else if (['mrow', 'mcol', 'mval', 'device', 'camp', 'trend', 'share', 'heat'].includes(id)) {
+  else if (
+    ['mrow', 'mcol', 'mval', 'unit', 'pieDim', 'device', 'camp', 'trend', 'share', 'heat'].includes(id)
+  ) {
     state[id === 'heat' ? 'trend' : id] = value;
     if (id === 'device' || id === 'camp') {
       delete state.filters[id];

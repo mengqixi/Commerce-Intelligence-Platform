@@ -1,0 +1,58 @@
+name: Build Mac local apps
+on: workflow_dispatch
+permissions:
+  contents: read
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: macos-latest
+            cpu: arm64
+          - os: macos-15-intel
+            cpu: x86_64
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - run: npm ci && node tools/build.mjs --local
+      - name: Compile and verify the native WebKit host
+        env:
+          CPU: ${{ matrix.cpu }}
+        run: |
+          set -eu
+          test "$(uname -m)" = "$CPU"
+          app="build/mac/梦柒兮工作台.app"
+          mkdir -p "$app/Contents/"{MacOS,Resources}
+          cp 'dist/本机版/梦柒兮工作台.html' "$app/Contents/Resources/index.html"
+          swiftc -target "$CPU-apple-macos13.0" -O src/Mac.swift -o "$app/Contents/MacOS/MQX"
+          cat > "$app/Contents/Info.plist" <<'EOF'
+          <?xml version="1.0" encoding="UTF-8"?>
+          <plist version="1.0"><dict>
+          <key>CFBundleExecutable</key><string>MQX</string>
+          <key>CFBundleName</key><string>梦柒兮工作台</string>
+          <key>CFBundleIdentifier</key><string>com.mengqixi.commerce.local</string>
+          <key>CFBundlePackageType</key><string>APPL</string>
+          <key>CFBundleShortVersionString</key><string>0.4.0</string>
+          <key>CFBundleVersion</key><string>4</string>
+          <key>LSMinimumSystemVersion</key><string>13.0</string>
+          <key>NSHighResolutionCapable</key><true/>
+          </dict></plist>
+          EOF
+          codesign --force --sign - "$app"
+          codesign --verify --deep --strict "$app"
+          lipo -verify_arch "$CPU" "$app/Contents/MacOS/MQX"
+          "$app/Contents/MacOS/MQX" --self-test
+          ln -s /Applications build/mac/Applications
+          hdiutil create -volname '梦柒兮工作台' -srcfolder build/mac -format UDZO "MQX-$CPU.dmg"
+          hdiutil verify "MQX-$CPU.dmg"
+          shasum -a 256 "MQX-$CPU.dmg"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: MQX-${{ matrix.cpu }}
+          path: MQX-${{ matrix.cpu }}.dmg
+          retention-days: 5

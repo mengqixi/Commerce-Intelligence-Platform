@@ -24,8 +24,32 @@ const notices = [
   .join('\n\n');
 const page = `<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data: blob:; font-src data:; connect-src 'none';base-uri 'none'"><title>梦柒兮 · 女包经营工作台</title><style>${read('src/styles.css')}</style></head><body><aside id="side"></aside><main><header id="top"></header><div id="main"><div id="heading"></div><div id="content">正在加载本地模拟数据…</div></div></main><dialog></dialog><div role="status" id="toast"></div><script>${js.replace(/<\/script/gi, '<\\/script')}</script><!-- ${notices.replaceAll('--', '—')} --></body></html>`;
 const internal = process.argv.includes('--internal');
-const folder = internal ? 'dist/内部版' : 'dist';
+const local = process.argv.includes('--local');
+if (internal && local) throw Error('Choose one distribution');
+const folder = local ? 'dist/本机版' : internal ? 'dist/内部版' : 'dist';
 let output = page;
+if (local) {
+  const client = (
+    await build({
+      entryPoints: ['src/local.mjs'],
+      bundle: true,
+      write: false,
+      minify: true,
+      target: ['safari16', 'chrome109'],
+      format: 'iife',
+      globalName: 'MQX',
+    })
+  ).outputFiles[0].text;
+  const origins = ['oauth2', 'googleads', 'analyticsadmin', 'analyticsdata', 'searchconsole', 'merchantapi']
+    .map((host) => `https://${host}.googleapis.com`)
+    .join(' ');
+  output = page
+    .replace("connect-src 'none'", `connect-src ${origins}; form-action 'none'; object-src 'none'`)
+    .replace('</style>', () => read('src/local.css') + '</style>')
+    .replace('正在加载本地模拟数据…', '正在读取本机数据…')
+    .replace('<script>', () => `<script>${client.replace(/<\/script/gi, '<\\/script')}\nMQX.boot(()=>{`)
+    .replace('</script>', '});</script>');
+}
 if (internal) {
   const raw = read('build/private/snapshot.json');
   const source = JSON.parse(raw);
