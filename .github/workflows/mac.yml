@@ -1,5 +1,11 @@
 name: Build Mac local apps
-on: workflow_dispatch
+on:
+  workflow_dispatch:
+    inputs:
+      cross_arm:
+        description: Cross-compile Apple Silicon on an Intel runner if native runners are unavailable
+        type: boolean
+        default: false
 permissions:
   contents: read
 jobs:
@@ -12,7 +18,7 @@ jobs:
             cpu: arm64
           - os: macos-15-intel
             cpu: x86_64
-    runs-on: ${{ matrix.os }}
+    runs-on: ${{ inputs.cross_arm && 'macos-15-intel' || matrix.os }}
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
@@ -25,7 +31,7 @@ jobs:
           CPU: ${{ matrix.cpu }}
         run: |
           set -eu
-          test "$(uname -m)" = "$CPU"
+          test "$(uname -m)" = "$CPU" || test "${{ inputs.cross_arm }}" = "true"
           app="build/mac/梦柒兮工作台.app"
           mkdir -p "$app/Contents/"{MacOS,Resources}
           cp 'dist/本机版/梦柒兮工作台.html' "$app/Contents/Resources/index.html"
@@ -46,7 +52,11 @@ jobs:
           codesign --force --sign - "$app"
           codesign --verify --deep --strict "$app"
           lipo "$app/Contents/MacOS/MQX" -verify_arch "$CPU"
-          "$app/Contents/MacOS/MQX" --self-test
+          if test "$(uname -m)" = "$CPU"; then
+            "$app/Contents/MacOS/MQX" --self-test
+          else
+            echo "Cross-built $CPU: verified Mach-O architecture and signature only"
+          fi
           ln -s /Applications build/mac/Applications
           hdiutil create -volname '梦柒兮工作台' -srcfolder build/mac -format UDZO "MQX-$CPU.dmg"
           hdiutil verify "MQX-$CPU.dmg"
