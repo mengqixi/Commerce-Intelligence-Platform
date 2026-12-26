@@ -319,19 +319,20 @@ export async function checkMatchingEditions(p) {
     });
     await upload('wrongStore');
     await p.locator('#connection .problem').filter({ hasText: 'GMC 账号不同' }).waitFor();
-    const savedId = () =>
+    const savedId = (key = 'credential') =>
       p.evaluate(
-        () =>
+        (key) =>
           new Promise((resolve) => {
             const open = indexedDB.open('mqx-local-v1');
             open.onsuccess = () => {
-              const req = open.result.transaction('cache').objectStore('cache').get('credential');
+              const req = open.result.transaction('cache').objectStore('cache').get(key);
               req.onsuccess = () => {
                 open.result.close();
-                resolve(req.result?.kid);
+                resolve(key === 'credential' ? req.result?.kid : req.result);
               };
             };
           }),
+        key,
       );
     assert.equal(await savedId(), team ? undefined : 'first');
     await p.evaluate(() => {
@@ -351,13 +352,34 @@ export async function checkMatchingEditions(p) {
     assert.equal(await p.evaluate(() => window.googleCalls.length + window.calls.length), 0);
     await p.click('[data-v=source]');
     await p.click('[data-act=keys]');
+    // A network reconnect during a dialog must repair the gap once the dialog closes.
+    await p.evaluate(async () => {
+      await new Promise((resolve, reject) => {
+        const open = indexedDB.open('mqx-local-v1');
+        open.onsuccess = () => {
+          const tx = open.result.transaction('cache','readwrite');
+          tx.objectStore('cache').delete('shop:sales:2026-12-18');
+          tx.oncomplete = () => { open.result.close(); resolve(); };
+          tx.onabort = () => reject(tx.error);
+        };
+        open.onerror = () => reject(open.error);
+      });
+      window.dispatchEvent(new Event('online'));
+    });
+    assert.equal(await p.evaluate(() => window.calls.length), 0);
+    await p.click('#dismiss');
+    await p.waitForFunction(() => window.calls.some(([action]) => action === 'sales') && !window.__local.auto);
+    assert.equal(await p.evaluate(() => window.calls.filter(([action]) => action === 'sales').length), 1);
+    await p.click('[data-act=keys]');
     await confirmReload('#switchStore');
     await p.waitForSelector('#startSync');
     assert.equal(await savedId(), undefined);
     assert.equal(await p.evaluate(() => window.googleCalls.length + window.calls.length), 0);
     if (team) {
+      assert.equal(await savedId('skipImport'), true);
       await confirmReload('#restoreTeam');
       assert.deepEqual(await dashboard(), baseline);
+      assert.equal(await savedId('skipImport'), undefined);
     }
   }
   console.log(
