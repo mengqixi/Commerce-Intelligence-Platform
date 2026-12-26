@@ -80,7 +80,9 @@ jobs:
           fi
           ln -s /Applications build/mac/Applications
           python3 tools/mac-image.py slot "$folder/.mqx-team"
-          hdiutil makehybrid -hfs -hfs-volume-name '梦柒兮' -o build/template build/mac
+          # Preserve the signed bundle without adding Finder metadata to it.
+          hdiutil create -fs HFS+ -format UDRW -volname '梦柒兮' -srcfolder build/mac build/input.dmg
+          hdiutil convert build/input.dmg -format UDTO -o build/template
           images=(build/template*)
           test "${#images[@]}" = 1
           mv "${images[0]}" "MQX-$CPU.dmg"
