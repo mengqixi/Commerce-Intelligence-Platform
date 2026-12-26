@@ -85,6 +85,7 @@ export async function checkMatchingEditions(p) {
   const dashboard = async () => {
     await p.waitForSelector('#shopLine svg');
     await p.waitForFunction(() => !window.__local.auto && !window.__local.shop.busy);
+    await p.waitForFunction(() => !document.querySelector('main')?.innerText.includes('正在后台同步…'));
     assert.deepEqual(await p.locator('#keyInput,.stale,.problem').allTextContents(), []);
     return p.evaluate(() => ({
       code: window.__local.code,
@@ -132,6 +133,31 @@ export async function checkMatchingEditions(p) {
     }
     const view = await dashboard();
     assert(view.code);
+    if (!team) {
+      const beforeDecemberRecovery = view;
+      await p.evaluate(
+        () =>
+          new Promise((ok, fail) => {
+            const r = indexedDB.open('mqx-local-v1');
+            r.onerror = () => fail(r.error);
+            r.onsuccess = () => {
+              const tx = r.result.transaction('cache', 'readwrite'),
+                store = tx.objectStore('cache');
+              store.getAllKeys().onsuccess = ({ target }) => {
+                for (const key of target.result) if (/^\d{4}-12-\d{2}$/.test(key)) store.delete(key);
+              };
+              tx.oncomplete = () => ok();
+              tx.onabort = () => fail(tx.error);
+            };
+          }),
+      );
+      await p.evaluate(() => (window.googleCalls = []));
+      await p.click('[data-act=sync]');
+      await p.waitForFunction(() => !window.__local.googleBusy && !window.__local.auto && window.googleCalls.length > 0);
+      const afterDecemberRecovery = await dashboard();
+      assert.deepEqual(afterDecemberRecovery, beforeDecemberRecovery);
+      assert(await p.evaluate(() => window.googleCalls.some((url) => url.includes('runReport'))));
+    }
     if (team) assert.deepEqual(view, baseline);
     else baseline = view;
     for (const page of [

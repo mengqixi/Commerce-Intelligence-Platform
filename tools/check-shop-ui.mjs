@@ -53,21 +53,25 @@ for (const engine of [chromium, webkit]) {
             currentAppInstallation: { accessScopes: window.allOrders ? [{ handle: 'read_all_orders' }] : [] },
           };
         if (action === 'sales') {
-          const day = q.match(/UNTIL ([\d-]+)/)[1];
-          const row = {
-            day,
-            orders: '2',
-            total_sales: '32.10',
-            net_sales: '30.20',
-            net_items_sold: '3',
-            product_title: 'Test <bag>',
-            product_variant_sku: '=BAG',
-            product_variant_title: 'Brown',
-            gross_sales: '31.20',
-            discounts: '-1',
-            returns: '0',
-          };
-          data.shopifyqlQuery = { parseErrors: [], tableData: { rows: [row] } };
+          const [, since, until] = q.match(/SINCE ([\d-]+) UNTIL ([\d-]+)/),
+            rows = [];
+          for (let day = since; day <= until; ) {
+            rows.push({
+              day,
+              orders: '2',
+              total_sales: '32.10',
+              net_sales: '30.20',
+              net_items_sold: '3',
+              product_title: 'Test <bag>',
+              product_variant_sku: '=BAG',
+              product_variant_title: 'Brown',
+              gross_sales: '31.20',
+              discounts: '-1',
+              returns: '0',
+            });
+            day = new Date(Date.parse(day + 'T00:00:00Z') + 86400000).toISOString().slice(0, 10);
+          }
+          data.shopifyqlQuery = { parseErrors: [], tableData: { rows } };
         }
         if (action === 'inventory')
           data.productVariants = {
@@ -265,6 +269,43 @@ for (const engine of [chromium, webkit]) {
     assert.equal(qs.length, 1);
     assert.match(qs[0][1], /SINCE 2026-11-01 UNTIL 2026-11-01/);
     await p.waitForFunction(() => !window.__local.auto);
+     await p.click('[data-v=sales]');
+     await p.waitForSelector('#shopRows td');
+     await p.click('[data-v=shop]');
+     await p.waitForSelector('#shopRows td');
+     const shopSnapshot = () =>
+       p.evaluate(() => ({
+         date: document.querySelector('[data-act=dates]')?.innerText,
+         kpi: [...document.querySelectorAll('.kpi strong')].map((el) => el.innerText),
+         rows: [...document.querySelectorAll('#shopRows tbody tr')].map((el) => el.innerText),
+       }));
+     const beforeDecemberRecovery = await shopSnapshot();
+     await p.evaluate(
+       () =>
+         new Promise((ok, fail) => {
+           const r = indexedDB.open('mqx-local-v1');
+           r.onerror = () => fail(r.error);
+           r.onsuccess = () => {
+             const tx = r.result.transaction('cache', 'readwrite'),
+               store = tx.objectStore('cache');
+             store.getAllKeys().onsuccess = ({ target }) => {
+               for (const key of target.result)
+                 if (/^shop:(home|sales|orders):2026-12-\d{2}$/.test(key)) store.delete(key);
+             };
+             tx.oncomplete = () => ok();
+             tx.onabort = () => fail(tx.error);
+           };
+         }),
+     );
+     await p.evaluate(() => (window.calls = []));
+     await p.click('[data-act=sync]');
+     await p.waitForFunction(() => !window.__local.shop.busy && window.__local.shop.status.includes('已同步至'));
+     await p.waitForFunction(() => document.querySelectorAll('#shopRows tbody tr').length > 0);
+     const afterDecemberRecovery = await shopSnapshot();
+     assert.deepEqual(afterDecemberRecovery, beforeDecemberRecovery);
+     assert(
+       await p.evaluate(() => window.calls.some(([action, query]) => action === 'sales' && query.includes('2026-12-01'))),
+     );
     await p.clock.setFixedTime(new Date('2027-01-13T08:01:00Z'));
     await p.evaluate(() => {
       window.calls = [];

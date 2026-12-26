@@ -420,7 +420,12 @@ export async function shopify(storage, legacyStart, notify, teamAuth, onHome) {
       success = true;
     } catch (e) {
       shop.failed = true;
-      update('Shopify 同步未完成 · ' + e.message);
+      const message = String(e.message || e);
+      update(
+        /连接超时|Failed to fetch|NetworkError|网络|timed out|timeout/i.test(message)
+          ? 'Shopify 连接失败，请先打开 VPN，确认可以访问店铺，再点「立即更新」重试。'
+          : 'Shopify 同步未完成 · ' + message,
+      );
     } finally {
       if (success)
         update(`Shopify 已同步至 ${end} · ${shop.meta.all ? '已获全量订单权限' : '订单限近 60 天'}`);

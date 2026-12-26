@@ -233,7 +233,13 @@ function go(page, configure = false) {
   const s = state;
   history = [];
   s.page = page;
-  s.apiFields = configure === 'api';
+  s.apiFields = configure === 'api' || configure === 'customApi';
+  s.customOrigin = configure === 'customApi';
+  if (configure !== 'customApi') {
+    delete s.customFields;
+    delete s.customSource;
+    delete s.customReportTitle;
+  }
   s.openFields = configure === 'api' || configure === 'catalog';
   s.openShopFields = configure === 'shop';
   if (configure) {
@@ -413,7 +419,7 @@ function shell() {
     if (local.shop && ['home', 'sales', 'catalog'].includes(s.page)) {
       $('#heading').insertAdjacentHTML(
         'beforeend',
-        `<div class="shopSource" role="group" aria-label="报表来源"><button data-act="sourceChoice" data-v="google" aria-pressed="${!usingShop()}">${s.page === 'home' ? 'GA4 与广告' : s.page === 'catalog' ? 'Merchant Center' : 'GA4'}</button><button data-act="sourceChoice" data-v="shop" aria-pressed="${usingShop()}">Shopify</button></div>`,
+        `<div class="shopSource" role="group" aria-label="报表来源"><button data-act="sourceChoice" data-v="google" aria-pressed="${!usingShop()}">${I(s.page === 'catalog' ? 'Package' : 'Database', 14)}${s.page === 'home' ? 'GA4 与广告' : s.page === 'catalog' ? 'Merchant Center' : 'GA4'}</button><button data-act="sourceChoice" data-v="shop" aria-pressed="${usingShop()}">${I('ShoppingBag', 14)}Shopify</button></div>`,
       );
     }
     let bar = $('#syncBar');
@@ -900,23 +906,75 @@ function customQuery(root) {
   const sources = {
     Shopify: ['sales', 'orders', 'home', 'catalog'],
     'Google Ads': ['camp', 'adGroup', 'product', 'hour', 'region', 'placement', 'term', 'age'],
-    GA4: ['site', 'sales'],
+    GA4: ['site', 'sales', 'channels', 'origins', 'arrivals', 'devices'],
     GSC: ['organic', 'query', 'page'],
-    GMC: ['catalog'],
+    GMC: ['catalog', ...Object.keys(local.reports || {}).filter((id) => !local.reports[id].dimension)],
   };
   if (!local.shop) delete sources.Shopify;
-  root.innerHTML = `<section class="special"><div class="picker">${sel('querySource', Object.keys(sources), '', '数据来源')}<select id="queryReport" aria-label="报表"></select><button class="primary" id="configureQuery">选择字段</button></div></section>`;
+  const customKey = (local.keyName || 'mqx') + '-custom-query';
+  let savedCustom = {};
+  try {
+    savedCustom = JSON.parse(localStorage.getItem(customKey) || '{}');
+  } catch {}
+  const initialSource = Object.hasOwn(sources, savedCustom.source) ? savedCustom.source : Object.keys(sources)[0];
+  root.innerHTML = `<section class="special"><div class="picker"><span class="field-tool">${I('Database', 15)}</span>${sel('querySource', Object.keys(sources), initialSource, '数据来源')}<span class="field-tool">${I('TableProperties', 15)}</span><select id="queryReport" aria-label="报表"></select><button class="primary" id="configureQuery">${I('SlidersHorizontal', 15)}选择字段</button></div></section>`;
   // Keep pre-upgrade views accessible only on devices that already have them.
   if (store.length)
-    root.insertAdjacentHTML('beforeend', `<details class="special"><summary>已保存的查询</summary>${viewRows()}</details>`);
+    root.insertAdjacentHTML('beforeend', `<details class="special"><summary>${I('Bookmark', 15)}已保存的查询</summary>${viewRows()}</details>`);
   const source = $('#querySource'),
     report = $('#queryReport');
+  const profiles = readCustomProfiles();
+  if (profiles.length)
+    root.insertAdjacentHTML(
+      'beforeend',
+      `<section class="special"><div class="boxhead"><h2>${I('Bookmark', 17)}已保存的自定义</h2><small>${profiles.length} 个方案</small></div>${profiles
+        .map(
+          (p, i) =>
+            `<div class="saved"><strong>${esc(p.name)}</strong><small>${esc(p.source)} · ${esc(p.reportTitle || pages[p.report]?.title || p.report)}</small><div class="grow"></div>${b('openCustomProfile', '打开', 'FolderOpen', '', i)}${b('deleteCustomProfile', '删除', 'Trash2', 'ghost', i)}</div>`,
+        )
+        .join('')}</section>`,
+    );
   source.onchange = () => {
     report.replaceChildren(...sources[source.value].map((id) => new Option(pages[id].title, id)));
+    const preferred = source.value === savedCustom.source ? savedCustom.report : '';
+    if (preferred && sources[source.value].includes(preferred)) report.value = preferred;
+    try {
+      localStorage.setItem(customKey, JSON.stringify({ source: source.value, report: report.value }));
+    } catch {}
+  };
+  report.onchange = () => {
+    try {
+      localStorage.setItem(customKey, JSON.stringify({ source: source.value, report: report.value }));
+    } catch {}
   };
   source.onchange();
   $('#configureQuery').onclick = () =>
-    go(report.value, source.value === 'Shopify' ? 'shop' : source.value === 'GMC' ? 'catalog' : 'api');
+    (() => {
+      state.customSource = source.value;
+      state.customReportTitle = pages[report.value]?.title || report.value;
+      state.customFields = null;
+      go(report.value, source.value === 'Shopify' ? 'shop' : 'customApi');
+    })();
+  root.querySelectorAll('[data-act="openCustomProfile"]').forEach((button) => {
+    button.onclick = () => {
+      const profile = readCustomProfiles()[Number(button.dataset.v)];
+      if (!profile) return;
+      state.customSource = profile.source;
+      state.customReportTitle = profile.reportTitle || pages[profile.report]?.title || profile.report;
+      state.customFields = profile.fields || null;
+      go(profile.report, profile.source === 'Shopify' ? 'shop' : 'customApi');
+    };
+  });
+  root.querySelectorAll('[data-act="deleteCustomProfile"]').forEach((button) => {
+    button.onclick = () => {
+      const list = readCustomProfiles();
+      const profile = list[Number(button.dataset.v)];
+      if (!profile || !confirm(`删除「${profile.name}」？`)) return;
+      list.splice(Number(button.dataset.v), 1);
+      writeCustomProfiles(list);
+      customQuery(root);
+    };
+  });
 }
 function draw(retain = false) {
   const revision = ++renderVersion;
@@ -989,6 +1047,10 @@ function draw(retain = false) {
     local.fields($('#content'), state, dates);
     return;
   }
+  if (local && state.apiFields && state.customOrigin) {
+    local.fields($('#content'), state, dates);
+    return;
+  }
   ctx = query();
   if (local && state.apiFields) {
     local.fields($('#content'), state, dates);
@@ -1015,7 +1077,7 @@ function productPicker() {
   draft = new Set(state.skus.length ? state.skus : cat.map((p) => p.sku));
   modal(
     '选择商品',
-    `<input id="q" type="search" placeholder="搜索款号、SKU、商品或规格"><div class="picker">${b('all', '全选可见')}${b('none', '清空选择')}<small id="picked"></small></div><div id="products"></div>`,
+    `<input id="q" type="search" placeholder="搜索款号、SKU、商品或规格"><div class="picker picker-actions">${b('all', '全选')}${b('none', '清空')}<small id="picked"></small></div><div id="products"></div>`,
     'pickApply',
   );
   updatePick();
@@ -1038,8 +1100,8 @@ function options(kind) {
     active = dims ? state.dimensions : state.cols;
   draft = [...active];
   modal(
-    dims ? '组合分析维度' : '选择表格指标',
-    `<p>${dims ? '按勾选顺序分组，取消再选可调整顺序。仅提供当前报表可用维度。' : '合计行使用总量重新计算比率。'}</p><div id="order"></div><div class="choices">${keys.map((k) => `<label><input type="checkbox" data-field="${k}" ${active.includes(k) ? 'checked' : ''}>${dims ? D[k] : M[k]}</label>`).join('')}</div>`,
+    dims ? '分析维度' : '表格指标',
+    `<p class="modal-note">${dims ? '按勾选顺序排列' : '合计行会重新计算比率'}</p><div id="order" class="order-summary"></div><div class="choices">${keys.map((k) => `<label><input type="checkbox" data-field="${k}" ${active.includes(k) ? 'checked' : ''}>${dims ? D[k] : M[k]}</label>`).join('')}</div>`,
     dims ? 'dimApply' : 'colApply',
   );
   showOrder();
@@ -1060,7 +1122,7 @@ function detail(i) {
   const title = r.labels.map((v, i) => label(s.dimensions[i], v)).join(' / ');
   modal(
     '查看明细',
-    `<h3>${esc(title)}</h3><p>${dates[s.from]} 至 ${dates[s.to]}　·　${pages[s.page].title}</p><div class="detail">${ctx.allMetrics.map((k) => `<div><small>${M[k]}</small><b>${fmt(k, r.a[k])}</b></div>`).join('')}</div>${keys.length ? `<h3>按以下维度下钻</h3><div class="choices">${keys.map((k) => b('drill', D[k], 'ArrowRightLeft', '', k)).join('')}</div>` : ''}`,
+    `<h3>${esc(title)}</h3><p class="modal-meta">${dates[s.from]} 至 ${dates[s.to]} · ${pages[s.page].title}</p><div class="detail">${ctx.allMetrics.map((k) => `<div><small>${M[k]}</small><b>${fmt(k, r.a[k])}</b></div>`).join('')}</div>${keys.length ? `<h3 class="modal-section">继续查看</h3><div class="choices">${keys.map((k) => b('drill', D[k], 'ArrowRightLeft', '', k)).join('')}</div>` : ''}`,
   );
 }
 function datesModal() {
@@ -1070,14 +1132,14 @@ function datesModal() {
     ? uniq([7, 14, 28, ...(shop ? [60, 90, 180] : []), dates.length].filter((n) => n <= dates.length))
     : [7, 14, 28, 60, 90];
   modal(
-    '选择分析日期',
-    `<p>${shop ? 'Shopify 日期' : live ? '数据日期' : '样本日期'}为 ${dates[0]} 至 ${dates.at(-1)}，${live ? (isBucket(state.page) ? '按美西区间结束日选择，每日 21:00 截止。' : '按美西自然日统计。') : '按美国西部时间统计。'}</p><div class="picker">${options.map((n) => b('period', n === dates.length ? (shop ? '开店至今' : '全部') : '近 ' + n + ' 天', '', 'sm', n)).join('')}</div><div class="picker"><input type="date" id="from" min="${dates[0]}" max="${dates.at(-1)}" value="${dates[from]}"> 至 <input type="date" id="to" min="${dates[0]}" max="${dates.at(-1)}" value="${dates[to]}"></div><p>${shop ? 'Shopify 截至美西昨天。Google 与 Shopify 分别保留日期选择。' : '对比上期使用紧邻所选区间之前的等长日期范围。'}</p>`,
+    '日期范围',
+    `<p class="modal-note date-note">${shop ? 'Shopify 可选日期截至美西昨天' : live ? isBucket(state.page) ? '按美西区间结束日统计' : '按美西自然日统计' : '按美西时间统计'} · 可用 ${dates[0]} 至 ${dates.at(-1)}</p><div class="date-shortcuts">${options.map((n) => b('period', n === dates.length ? (shop ? '开店至今' : '全部') : '近 ' + n + ' 天', '', 'sm', n)).join('')}</div><div class="date-fields"><label>开始<input type="date" id="from" min="${dates[0]}" max="${dates.at(-1)}" value="${dates[from]}"></label><span>至</span><label>结束<input type="date" id="to" min="${dates[0]}" max="${dates.at(-1)}" value="${dates[to]}"></label></div><p class="modal-note date-footnote">${shop ? 'Google 与 Shopify 分别保留日期选择' : '对比上期使用所选区间前的等长日期'}</p>`,
     'dateApply',
   );
   if (local)
     $('dialog .mbody').insertAdjacentHTML(
       'beforeend',
-      `<div class="picker">最近 <input type="number" id="periodDays" min="1" max="${dates.length}" value="${to - from + 1}"> 天 ${b('customPeriod', '选择', '', 'sm')}</div><label><input type="checkbox" id="defaultPeriod">设为启动范围（结束于最新日期时自动滚动）</label>`,
+      `<div class="date-extra"><label>最近 <input type="number" id="periodDays" min="1" max="${dates.length}" value="${to - from + 1}"> 天</label>${b('customPeriod', '应用', '', 'sm')}</div><label class="default-period"><input type="checkbox" id="defaultPeriod">设为默认范围</label>`,
     );
 }
 function download() {
@@ -1154,6 +1216,24 @@ function save(list) {
     return false;
   }
 }
+const customProfilesKey = () => (local?.keyName || 'mqx') + '-custom-profiles';
+function readCustomProfiles() {
+  try {
+    const value = JSON.parse(localStorage.getItem(customProfilesKey()) || '[]');
+    return Array.isArray(value) ? value.filter((x) => x?.name && x?.report) : [];
+  } catch {
+    return [];
+  }
+}
+function writeCustomProfiles(list) {
+  try {
+    localStorage.setItem(customProfilesKey(), JSON.stringify(list));
+    return true;
+  } catch {
+    toast('当前环境限制本地存储，请改用 Chrome 常规窗口');
+    return false;
+  }
+}
 const close = () => {
   document.body.append($('#toast'));
   $('dialog').close();
@@ -1164,7 +1244,11 @@ function act(a, v) {
     case 'sync':
       return local.sync().then(() => {
         if (!local.error && !local.shop?.failed && !$('#connection').open)
-          toast($('#freshness .stale') ? '已检查，仍有缺口' : '已更新至可用日期');
+          toast(
+            (local.missing?.length || local.shop?.coverage?.some((c) => c.saved < c.total))
+              ? '已更新，仍有缺口'
+              : '已更新至可用日期',
+          );
       });
     case 'connection':
       return local.settings();
@@ -1176,6 +1260,21 @@ function act(a, v) {
       break;
     case 'apiFields':
       s.apiFields = !s.apiFields;
+      break;
+    case 'insightFields':
+      s.apiFields = true;
+      s.customOrigin = true;
+      s.customSource = local.reports[s.page]?.dimension ? 'GA4' : 'GMC';
+      s.customReportTitle = pages[s.page]?.title || s.page;
+      s.customFields = null;
+      break;
+    case 'backCustom':
+      s.apiFields = false;
+      s.customOrigin = false;
+      delete s.customFields;
+      delete s.customSource;
+      delete s.customReportTitle;
+      s.page = 'custom';
       break;
     case 'customPeriod': {
       const n = Number($('#periodDays').value);
@@ -1272,7 +1371,7 @@ function act(a, v) {
     case 'save':
       return modal(
         '保存当前视图',
-        `<p>保存在本机，方便下次直接打开相同分析条件。</p><input id="viewname" maxlength="38" value="${pages[s.page].title} · ${dateCaption(s, true)}">`,
+        `<input id="viewname" maxlength="38" placeholder="输入方案名称" value="${pages[s.page].title} · ${dateCaption(s, true)}">`,
         'store',
         '保存',
       );
@@ -1320,7 +1419,7 @@ function act(a, v) {
     case 'delete':
       return modal(
         '删除本机视图',
-        `<p>确定删除「${esc(store[+v].name)}」？</p>${b('confirmDelete', '确认删除', 'Trash2', '', v)}`,
+        `<p class="modal-confirm">确定删除「${esc(store[+v].name)}」？</p>${b('confirmDelete', '确认删除', 'Trash2', '', v)}`,
       );
     case 'confirmDelete':
       if (!save(store.filter((_, i) => i !== +v))) return;
@@ -1342,7 +1441,7 @@ function act(a, v) {
     case 'filter':
       return modal(
         '筛选明细',
-        `<p>以下条件同时生效。已选的商品、设备、广告系列和广告组范围保持不变。</p><div class="picklist">${ctx.dimensions
+        `<p class="modal-note">条件同时生效</p><div class="picklist">${ctx.dimensions
           .filter((k) => !['device', 'camp', 'adGroup'].includes(k) && !(searchable(s.page) && k === s.page))
           .map(
             (k) =>

@@ -111,6 +111,20 @@ function status(t, error = false) {
   for (const el of document.querySelectorAll('#retryTeam,#startupKeys')) el.hidden = !error || working;
   updateButtons();
 }
+function networkFailure(message = '') {
+  return /连接失败|连接超时|Failed to fetch|NetworkError|网络|timed out|timeout|AbortError/i.test(
+    String(message),
+  );
+}
+function guidedFailure(provider, message = '') {
+  const text = String(message);
+  if (networkFailure(text))
+    return `${provider} 连接失败，请先打开 VPN，确认可以访问 ${provider === 'Shopify' ? '店铺' : 'Google'}，再点「立即更新」重试。`;
+  if (/账号不同|账号异常|店铺编号不同|店铺不同/.test(text)) return text;
+  if (/HTTP (401|403)|权限|授权|未配置|未连接/i.test(text))
+    return `${provider} 授权失败，请到「数据来源 → 管理密钥」检查授权后，再点「立即更新」重试。`;
+  return `${provider} 更新失败，请点「立即更新」重试。`;
+}
 async function teamCredentials() {
   const bridge = window.chrome.webview;
   const { teamPackage } = await new Promise((resolve, reject) => {
@@ -152,7 +166,7 @@ function firstSetup() {
   status('请选择本机 JSON 文件。');
 }
 function fileBox() {
-  return `<input id="keyInput" type="file" accept=".json,application/json" hidden><button id="startSync" class="primary">${icon('RefreshCcw', 16)} ${identity ? '更换 Google JSON' : '选择 JSON 并同步'}</button><label><input id="rememberKey" type="checkbox" checked> 在本机记住 Google 授权</label><small>仅在可信电脑上保存。使用此账号的人可调用授权和查看报表。</small>`;
+  return `<input id="keyInput" type="file" accept=".json,application/json" hidden><button id="startSync" class="primary">${icon('RefreshCcw', 16)} ${identity ? '更换 Google JSON' : '选择 JSON 并同步'}</button><label><input id="rememberKey" type="checkbox" checked> 在本机记住授权</label><small>仅在可信电脑上保存。</small>`;
 }
 function bindFile() {
   const input = $('#keyInput');
@@ -208,7 +222,9 @@ async function reset(mode) {
     for (const name of Object.keys(localStorage))
       if (
         [keyName, keyName + '-period', memory.shop?.periodKey].includes(name) ||
-        name.startsWith('mqx-fields-')
+        name.startsWith('mqx-fields-') ||
+        name === keyName + '-custom-query' ||
+        name === keyName + '-custom-profiles'
       )
         localStorage.removeItem(name);
     location.reload();
@@ -375,7 +391,16 @@ async function sync(force = false, c = identity, remember) {
       if (!ready && memory.shop?.meta) await show();
       if (!ready && !c) status(memory.shop?.status || '请连接数据来源。', true);
       else if (googleError || merchantError)
-        status('同步未完成 · ' + [googleError, merchantError].filter(Boolean).join(' / '), true);
+        status(
+          '更新失败 · ' +
+            [
+              googleError && guidedFailure('Google', googleError),
+              merchantError && guidedFailure('GMC', merchantError),
+            ]
+              .filter(Boolean)
+              .join(' / '),
+          true,
+        );
       else status(c ? `Google 日报已齐全 · 截至 ${cutoff()} PT` : 'Google 未连接');
     } finally {
       if (updateInsight) await updateInsight();
@@ -510,7 +535,7 @@ async function displayReport() {
     period: periodForDay,
     reports,
     insightView,
-    insight: (page, from, to, force) => {
+    insight: (page, from, to, force, options) => {
       const generation = storeGeneration;
       const guardedStorage = (...args) => {
         if (generation !== storeGeneration) throw Error('店铺已切换');
@@ -525,6 +550,7 @@ async function displayReport() {
         verifiedGoogle,
         guardedStorage,
         force,
+        options,
       );
     },
     fields: (...args) => fields(...args, verifiedGoogle, storage),

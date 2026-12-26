@@ -1,4 +1,5 @@
 import { analytics, merchantAccount, digest, shift, cutoff } from './google.mjs';
+import { icon as I } from './art.mjs';
 
 // US Google product taxonomy 3032 = Handbags. Only these fixed read-only views are allowed.
 const category = "report_country_code = 'US' AND report_category_id = 3032";
@@ -186,25 +187,37 @@ export async function marketRows(spec, from, to, { get, base, account }) {
   } while (pageToken);
   return { rows, week };
 }
-export async function readInsight(page, from, to, credential, account, login, storage, refresh) {
+export async function readInsight(page, from, to, credential, account, login, storage, refresh, options = {}) {
   const spec = reports[page];
   if (!spec || !/^\d{4}-\d\d-\d\d$/.test(from) || !/^\d{4}-\d\d-\d\d$/.test(to) || from > to)
     throw Error('日期无效');
   const day = shift(cutoff(), 4);
-  const key = 'insight:1:' + page + ':' + (spec.snapshot ? 'snapshot' : from + ':' + to);
+  const chosen = Array.isArray(options.fields)
+    ? options.fields.filter((k) => Object.hasOwn(spec.fields, k))
+    : Object.keys(spec.fields);
+  if (!chosen.length) throw Error('至少选择一个 API 字段');
+  const selectedSpec = { ...spec, fields: Object.fromEntries(chosen.map((k) => [k, spec.fields[k]])) };
+  const key =
+    'insight:2:' +
+    page +
+    ':' +
+    (spec.snapshot ? 'snapshot' : from + ':' + to) +
+    ':' +
+    chosen.join(',');
   const [saved] = await storage([key]);
   if (!refresh && saved && (!spec.snapshot || saved.day === day)) return saved;
   try {
     let result;
     if (spec.dimension) {
       const api = await login();
-      result = await analytics(api, from, to, [spec.dimension], Object.keys(spec.fields).slice(1));
-      result.rows.sort((a, b) => b[3] - a[3]);
+      const metrics = chosen.filter((k) => k !== spec.dimension);
+      result = await analytics(api, from, to, [spec.dimension], metrics);
+      result.rows.sort((a, b) => Number(b.at(-1) || 0) - Number(a.at(-1) || 0));
     } else {
       if (!account || !credential) throw Error('请先连接 GMC 并同步商品目录');
       const service = await merchantAccount(credential);
       if ((await digest(service.account)) !== account) throw Error('GMC 账号已变更');
-      result = await marketRows(spec, from, to, service);
+      result = await marketRows(selectedSpec, from, to, service);
     }
     const report = { ...result, day };
     await storage([], [[key, report]]);
@@ -218,7 +231,7 @@ export function insightView(root, page, from, to, local, esc) {
   const spec = reports[page],
     keys = Object.keys(spec.fields),
     headers = Object.values(spec.fields);
-  root.innerHTML = `<section class="special list insights"><div class="rawTools"><strong>${spec.scope}</strong><div class="grow"></div><input id="insightSearch" type="search" placeholder="搜索当前表" aria-label="搜索当前表"></div><small role="status"></small><div class="scroller"></div><div class="rawTools"></div></section>`;
+  root.innerHTML = `<section class="special list insights"><div class="rawTools"><strong>${spec.scope}</strong><div class="grow"></div><button data-act="insightFields">${I('Database', 15)}API 字段</button><input id="insightSearch" type="search" placeholder="搜索当前表" aria-label="搜索当前表"></div><small role="status"></small><div class="scroller"></div><div class="rawTools"></div></section>`;
   const panel = root.firstElementChild,
     search = panel.querySelector('input'),
     note = panel.querySelector('small'),
