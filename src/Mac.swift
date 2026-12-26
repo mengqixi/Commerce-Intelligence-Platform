@@ -52,12 +52,37 @@ final class NoRedirect: NSObject, URLSessionTaskDelegate {
     }
 }
 
-final class App: NSObject, NSApplicationDelegate, WKUIDelegate, WKNavigationDelegate, WKScriptMessageHandler {
+final class App: NSObject, NSApplicationDelegate, WKUIDelegate, WKNavigationDelegate, WKScriptMessageHandler, WKScriptMessageHandlerWithReply {
     let shop = Shopify()
     var window: NSWindow!
     var web: WKWebView!
     let testing = CommandLine.arguments.contains("--self-test")
+    let fixture = CommandLine.arguments.contains("--test-package")
     let page = Bundle.main.url(forResource: "index", withExtension: "html")!
+    var resources = [String:[String:String]]()
+    let xlsx = UTType(filenameExtension:"xlsx")!
+
+    func loadTeam() -> Bool {
+        // Finder may translocate an app on first launch. Only look in the
+        // delivery folder or the corresponding Applications installation.
+        let parent = Bundle.main.bundleURL.deletingLastPathComponent()
+        var folders = [parent]
+        if parent.path.contains("/AppTranslocation/") {
+            folders += FileManager.default.urls(for:.applicationDirectory, in:[.localDomainMask, .userDomainMask])
+                .map { $0.appendingPathComponent("独立站运营") }
+        }
+        for folder in folders {
+            let url = folder.appendingPathComponent(".mqx-team")
+            guard let info = try? url.resourceValues(forKeys:[.isRegularFileKey,.isSymbolicLinkKey,.fileSizeKey]),
+                  info.isRegularFile == true, info.isSymbolicLink != true, info.fileSize == 8388608,
+                  let data = try? Data(contentsOf:url),
+                  let package = try? JSONDecoder().decode([String:[String:String]].self, from:data),
+                  package["teamPackage"]?["unlock"] != nil, package["trackingImport"]?["workbook"] != nil else { continue }
+            resources = package
+            return true
+        }
+        return false
+    }
     func applicationDidFinishLaunching(_ notification: Notification) {
         let menu = NSMenu()
         let item = menu.addItem(withTitle: "", action: nil, keyEquivalent: "")
@@ -71,13 +96,30 @@ final class App: NSObject, NSApplicationDelegate, WKUIDelegate, WKNavigationDele
         NSApp.mainMenu = menu
         let config = WKWebViewConfiguration()
         config.userContentController.add(self, name: "saveCSV")
+        config.userContentController.add(self, name: "saveXLSX")
         config.userContentController.add(self, name: "shopify")
+        if !testing || fixture {
+            guard loadTeam() else {
+                if testing { exit(3) }
+                let warning = NSAlert()
+                warning.messageText = "未找到团队授权"
+                warning.informativeText = "请将磁盘映像里的整个「独立站运营」文件夹拖入「应用程序」，再从该文件夹打开梦柒兮。"
+                warning.runModal()
+                NSApp.terminate(nil)
+                return
+            }
+            config.userContentController.addScriptMessageHandler(self, contentWorld:.page, name:"teamResource")
+            if !testing {
+                config.userContentController.addUserScript(WKUserScript(source:"window.__team=true;window.__trackingImport=true", injectionTime:.atDocumentStart, forMainFrameOnly:true))
+            }
+        }
+        if testing { config.websiteDataStore = .nonPersistent() }
         let rect = NSRect(x: 0, y: 0, width: 1250, height: 810)
         web = WKWebView(frame: rect, configuration: config)
         web.uiDelegate = self
         web.navigationDelegate = self
         window = NSWindow(contentRect: rect, styleMask: [.titled,.closable,.miniaturizable,.resizable], backing: .buffered, defer: false)
-        window.title = "梦柒兮 · 美国站经营工作台"
+        window.title = "梦柒兮 · 独立站运营"
         window.contentView = web
         window.minSize = NSSize(width: 830,height: 600)
         window.center()
@@ -88,8 +130,19 @@ final class App: NSObject, NSApplicationDelegate, WKUIDelegate, WKNavigationDele
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { true }
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
         if testing { DispatchQueue.main.asyncAfter(deadline: .now()+2) {
-            webView.evaluateJavaScript("!!(window.isSecureContext && crypto.subtle && document.querySelector('#keyInput') && document.querySelector('#shopOpen') && !document.querySelector('.problem') && window.indexedDB)") { value,error in
-                if value as? Bool == true { print("PASS: local WebKit, crypto, cache, file import"); exit(0) }
+            let check = """
+            const h = window.webkit.messageHandlers;
+            if (fixture) {
+              const t = await h.teamResource.postMessage('teamPackage');
+              const w = await h.teamResource.postMessage('trackingImport');
+              if (t.unlock !== 'fixture' || atob(w.workbook) !== 'test') return false;
+            }
+            return !!(window.isSecureContext && crypto.subtle && document.querySelector('#keyInput') &&
+              document.querySelector('#shopOpen') && !document.querySelector('.problem') &&
+              window.indexedDB && h.saveCSV && h.saveXLSX && h.shopify);
+            """
+            webView.callAsyncJavaScript(check, arguments:["fixture":self.fixture], in:nil, in:.page) { result in
+                if case .success(let value) = result, value as? Bool == true { print("PASS: WebKit, crypto, cache, file import, native bridges"); exit(0) }
                 exit(1)
             }
         } }
@@ -98,8 +151,25 @@ final class App: NSObject, NSApplicationDelegate, WKUIDelegate, WKNavigationDele
         decisionHandler(action.request.url?.standardizedFileURL == page.standardizedFileURL ? .allow : .cancel)
     }
     func webView(_ webView: WKWebView, runOpenPanelWith parameters: WKOpenPanelParameters, initiatedByFrame frame: WKFrameInfo, completionHandler: @escaping ([URL]?) -> Void) {
-        let panel = NSOpenPanel(); panel.allowedContentTypes = [.json]; panel.allowsMultipleSelection = false
+        let panel = NSOpenPanel(); panel.allowedContentTypes = [.json, xlsx]; panel.allowsMultipleSelection = false
         completionHandler(panel.runModal() == .OK ? panel.urls : nil)
+    }
+    func webView(_ webView: WKWebView, runJavaScriptTextInputPanelWithPrompt prompt: String, defaultText: String?, initiatedByFrame frame: WKFrameInfo, completionHandler: @escaping (String?) -> Void) {
+        let alert = NSAlert()
+        alert.messageText = prompt
+        let field = NSTextField(frame:NSRect(x:0,y:0,width:310,height:24))
+        field.stringValue = defaultText ?? ""
+        alert.accessoryView = field
+        alert.addButton(withTitle:"确定")
+        alert.addButton(withTitle:"取消")
+        alert.window.initialFirstResponder = field
+        completionHandler(alert.runModal() == .alertFirstButtonReturn ? field.stringValue : nil)
+    }
+    func userContentController(_ controller: WKUserContentController, didReceive message: WKScriptMessage, replyHandler: @escaping (Any?, String?) -> Void) {
+        guard message.frameInfo.isMainFrame, web.url?.standardizedFileURL == page.standardizedFileURL,
+              message.name == "teamResource", let key = message.body as? String, ["teamPackage","trackingImport"].contains(key),
+              let resource = resources[key] else { replyHandler(nil,"无法读取团队资源"); return }
+        replyHandler(resource,nil)
     }
     func webView(_ webView: WKWebView, runJavaScriptConfirmPanelWithMessage message: String, initiatedByFrame frame: WKFrameInfo, completionHandler: @escaping (Bool) -> Void) {
         let alert = NSAlert(); alert.messageText = message; alert.addButton(withTitle:"确认"); alert.addButton(withTitle:"取消")
@@ -115,10 +185,19 @@ final class App: NSObject, NSApplicationDelegate, WKUIDelegate, WKNavigationDele
             }
             return
         }
-        guard let csv = data["csv"], let name = data["name"] else { return }
-        let panel = NSSavePanel(); panel.allowedContentTypes = [.commaSeparatedText]; panel.nameFieldStringValue = (name as NSString).lastPathComponent
+        guard let name = data["name"] else { return }
+        let bytes: Data
+        let panel = NSSavePanel()
+        if message.name == "saveXLSX", let text = data["xlsx"], let file = Data(base64Encoded:text) {
+            panel.allowedContentTypes = [xlsx]
+            bytes = file
+        } else if message.name == "saveCSV", let csv = data["csv"] {
+            panel.allowedContentTypes = [.commaSeparatedText]
+            bytes = Data(csv.utf8)
+        } else { return }
+        panel.nameFieldStringValue = (name as NSString).lastPathComponent
         if panel.runModal() == .OK, let url = panel.url {
-            do { try csv.write(to: url, atomically: true, encoding: .utf8) } catch { NSAlert(error:error).runModal() }
+            do { try bytes.write(to:url, options:.atomic) } catch { NSAlert(error:error).runModal() }
         }
     }
 }

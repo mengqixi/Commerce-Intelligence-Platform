@@ -149,11 +149,13 @@ export async function fillTracking(book, end, { storage, google, shop, progress,
 }
 function deliver(bytes, end, partial) {
   const name = `独立站追踪表_${end}_${partial ? '部分数据' : '更新副本'}.xlsx`;
-  if (window.__desktop && window.chrome?.webview) {
+  const mac = window.webkit?.messageHandlers?.saveXLSX;
+  if (mac || (window.__desktop && window.chrome?.webview)) {
     let text = '';
     for (let i = 0; i < bytes.length; i += 24576)
       text += btoa(String.fromCharCode(...bytes.subarray(i, i + 24576)));
-    window.chrome.webview.postMessage(JSON.stringify({ name, xlsx: text }));
+    if (mac) mac.postMessage({ name, xlsx: text });
+    else window.chrome.webview.postMessage(JSON.stringify({ name, xlsx: text }));
     return;
   }
   const url = URL.createObjectURL(
@@ -165,7 +167,12 @@ function deliver(bytes, end, partial) {
   link.click();
   setTimeout(() => URL.revokeObjectURL(url), 60000);
 }
-function readBoundBook() {
+async function readBoundBook() {
+  const mac = window.webkit?.messageHandlers?.teamResource;
+  if (mac) {
+    const { name, workbook } = await mac.postMessage('trackingImport');
+    return { name, bytes: Uint8Array.from(atob(workbook), (c) => c.charCodeAt(0)) };
+  }
   const bridge = window.chrome.webview;
   return new Promise((resolve, reject) => {
     const done = (data) => {

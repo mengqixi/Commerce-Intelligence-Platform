@@ -127,21 +127,8 @@ function guidedFailure(provider, message = '') {
   return `${provider} 更新失败，请点「立即更新」重试。`;
 }
 async function teamCredentials() {
-  const bridge = window.chrome.webview;
-  const { teamPackage } = await new Promise((resolve, reject) => {
-    const receive = ({ data }) => {
-      if (!data?.teamPackage) return;
-      clearTimeout(timer);
-      bridge.removeEventListener('message', receive);
-      resolve(data);
-    };
-    const timer = setTimeout(() => {
-      bridge.removeEventListener('message', receive);
-      reject(Error('团队授权读取超时'));
-    }, 10000);
-    bridge.addEventListener('message', receive);
-    bridge.postMessage(JSON.stringify({ team: 'boot' }));
-  });
+  const mac = window.webkit?.messageHandlers?.teamResource;
+  const teamPackage = mac ? await mac.postMessage('teamPackage') : await windowsTeamPackage();
   const bytes = (s) => Uint8Array.from(atob(s), (c) => c.charCodeAt(0));
   const { iv, box, unlock } = teamPackage;
   const key = await crypto.subtle.importKey('raw', bytes(unlock), 'AES-GCM', false, ['decrypt']);
@@ -154,6 +141,23 @@ async function teamCredentials() {
   } finally {
     new Uint8Array(buffer).fill(0);
   }
+}
+function windowsTeamPackage() {
+  const bridge = window.chrome.webview;
+  return new Promise((resolve, reject) => {
+    const receive = ({ data }) => {
+      if (!data?.teamPackage) return;
+      clearTimeout(timer);
+      bridge.removeEventListener('message', receive);
+      resolve(data.teamPackage);
+    };
+    const timer = setTimeout(() => {
+      bridge.removeEventListener('message', receive);
+      reject(Error('团队授权读取超时'));
+    }, 10000);
+    bridge.addEventListener('message', receive);
+    bridge.postMessage(JSON.stringify({ team: 'boot' }));
+  });
 }
 function welcome() {
   return `<div id="welcome"><section><span class="brandIcon" aria-hidden="true"></span><small>梦柒兮　/　美国站</small><h1>正在同步本机数据</h1><p class="shopStatus"></p><p class="syncStatus" role="status"></p><button id="retryTeam" hidden>重新连接</button><button id="startupKeys" hidden>管理密钥</button></section></div>`;
