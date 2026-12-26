@@ -372,7 +372,7 @@ for (const engine of [chromium, webkit]) {
     await Promise.all([p.waitForEvent('load'), p.click('#switchStore')]);
     await p.waitForSelector('#shopOpen');
     assert.equal(await p.evaluate(() => window.calls.length), 0);
-    if (engine === chromium) await checkMatchingEditions(p);
+    await checkMatchingEditions(p);
     assert.deepEqual(errors, []);
     console.log(
       engine.name(),

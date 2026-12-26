@@ -22,7 +22,7 @@ export async function checkMatchingEditions(p) {
     cipher.getAuthTag(),
   ]);
   await p.addInitScript(
-    (boot) => {
+    ({ boot, mac }) => {
       window.googleCalls = [];
       window.fetch = async (url, options) => {
         window.googleCalls.push(url);
@@ -65,6 +65,12 @@ export async function checkMatchingEditions(p) {
       };
       if (sessionStorage.getItem('teamTest')) {
         window.__team = true;
+        if (mac) {
+          window.webkit.messageHandlers.teamResource = {
+            postMessage: async (key) => boot[key],
+          };
+          return;
+        }
         const bridge = new EventTarget();
         bridge.postMessage = () =>
           queueMicrotask(() => bridge.dispatchEvent(new MessageEvent('message', { data: boot })));
@@ -72,7 +78,10 @@ export async function checkMatchingEditions(p) {
       }
     },
     {
-      teamPackage: { iv: iv.toString('base64'), box: box.toString('base64'), unlock: key.toString('base64') },
+      mac: p.context().browser().browserType().name() === 'webkit',
+      boot: {
+        teamPackage: { iv: iv.toString('base64'), box: box.toString('base64'), unlock: key.toString('base64') },
+      },
     },
   );
   const upload = (kid) =>
