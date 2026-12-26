@@ -214,14 +214,15 @@ async function reset(mode) {
   const prompts = {
     purge: '清除本机报表、导入的原表副本和视图？保留已保存的授权并重新同步。',
     switch: '切换店铺会移除本机导入的授权、报表、原表副本和视图。请先导出需要保留的数据，确认继续？',
-    restore: '恢复团队内置授权并重新同步？本机导入的授权、报表、原表副本和视图将被移除。',
+    restore: '恢复团队内置授权并重新同步？本机导入的授权、报表、原表副本和视图将被移除。' +
+      (window.__trackingImport ? '将重新导入团队随包原表。' : ''),
   };
   if (busy() || !confirm(prompts[mode])) return;
   working = true;
   shopStatus();
   try {
     const writes = mode === 'switch' && memory.team ? [['manualOnly', true]] : [];
-    writes.push(['skipImport', true]);
+    if (mode !== 'restore') writes.push(['skipImport', true]);
     storeGeneration++;
     await storage([], writes, mode === 'purge' ? 'reports' : 'all');
     for (const name of Object.keys(localStorage))
@@ -303,6 +304,7 @@ async function coverage() {
 }
 async function sync(force = false, c = identity, remember, keyInput) {
   if (working || memory.shop?.busy || memory.tracking?.busy) return;
+  if (remember === undefined) memory.reconnectPending = false;
   const refreshCurrent = ready && !memory.auto && remember === undefined;
   working = true;
   shopStatus();
@@ -601,10 +603,10 @@ async function verifiedGoogle() {
 }
 function watchDates() {
   let checked = cutoff();
-  async function check(reconnected = false) {
+  async function check() {
     const target = cutoff();
     if (
-      (!reconnected && checked === target) ||
+      (!memory.reconnectPending && checked === target) ||
       working ||
       memory.shop?.busy ||
       memory.tracking?.busy ||
@@ -622,7 +624,13 @@ function watchDates() {
   }
   setInterval(() => check(), 60000);
   window.addEventListener('focus', () => check());
-  window.addEventListener('online', () => check(true));
+  window.addEventListener('online', () => {
+    memory.reconnectPending = true;
+    check();
+  });
+  document.addEventListener('close', (event) => {
+    if (event.target instanceof HTMLDialogElement && memory.reconnectPending) check();
+  }, true);
 }
 export async function boot(launch) {
   memory.launch = launch;

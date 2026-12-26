@@ -62,6 +62,26 @@ final class App: NSObject, NSApplicationDelegate, WKUIDelegate, WKNavigationDele
     var resources = [String:[String:String]]()
     let xlsx = UTType(filenameExtension:"xlsx")!
 
+    func saveWorkbook(_ bytes: Data, to url: URL) throws {
+        guard url.pathExtension.lowercased() == "xlsx", bytes.starts(with: [0x50,0x4b,0x03,0x04]) else {
+            throw CocoaError(.fileWriteInvalidFileName)
+        }
+        try bytes.write(to:url, options:.withoutOverwriting)
+    }
+    func testWorkbookProtection() throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at:dir, withIntermediateDirectories:false)
+        defer { try? FileManager.default.removeItem(at:dir) }
+        let url = dir.appendingPathComponent("原表.xlsx")
+        let original = Data([0x50,0x4b,0x03,0x04,0x01])
+        try saveWorkbook(original, to:url)
+        do {
+            try saveWorkbook(Data([0x50,0x4b,0x03,0x04,0x02]), to:url)
+            exit(4)
+        } catch CocoaError.fileWriteFileExists {}
+        guard try Data(contentsOf:url) == original else { exit(5) }
+        print("PASS: Excel export preserved existing workbook")
+    }
     func loadTeam() -> Bool {
         // Finder may translocate an app on first launch. Only look in the
         // delivery folder or the corresponding Applications installation.
@@ -113,7 +133,10 @@ final class App: NSObject, NSApplicationDelegate, WKUIDelegate, WKNavigationDele
                 config.userContentController.addUserScript(WKUserScript(source:"window.__team=true;window.__trackingImport=true", injectionTime:.atDocumentStart, forMainFrameOnly:true))
             }
         }
-        if testing { config.websiteDataStore = .nonPersistent() }
+        if testing {
+            do { try testWorkbookProtection() } catch { exit(6) }
+            config.websiteDataStore = .nonPersistent()
+        }
         let rect = NSRect(x: 0, y: 0, width: 1250, height: 810)
         web = WKWebView(frame: rect, configuration: config)
         web.uiDelegate = self
@@ -132,6 +155,15 @@ final class App: NSObject, NSApplicationDelegate, WKUIDelegate, WKNavigationDele
         if testing { DispatchQueue.main.asyncAfter(deadline: .now()+2) {
             let check = """
             const h = window.webkit.messageHandlers;
+            const callback = window.mqxShopReply;
+            const logout = await new Promise(resolve => {
+              window.mqxShopReply = result => {
+                window.mqxShopReply = callback;
+                resolve(result.id === 'probe' && result.body === '{}');
+              };
+              h.shopify.postMessage({shop:'probe',action:'logout',variables:'{}'});
+            });
+            if (!logout || typeof callback !== 'function') return false;
             if (fixture) {
               const t = await h.teamResource.postMessage('teamPackage');
               const w = await h.teamResource.postMessage('trackingImport');
@@ -197,7 +229,14 @@ final class App: NSObject, NSApplicationDelegate, WKUIDelegate, WKNavigationDele
         } else { return }
         panel.nameFieldStringValue = (name as NSString).lastPathComponent
         if panel.runModal() == .OK, let url = panel.url {
-            do { try bytes.write(to:url, options:.atomic) } catch { NSAlert(error:error).runModal() }
+            do {
+                if message.name == "saveXLSX" { try saveWorkbook(bytes, to:url) }
+                else { try bytes.write(to:url, options:.atomic) }
+            } catch CocoaError.fileWriteFileExists {
+                let alert = NSAlert()
+                alert.messageText = "已保留原文件，请重新导出并使用新文件名。"
+                alert.runModal()
+            } catch { NSAlert(error:error).runModal() }
         }
     }
 }
