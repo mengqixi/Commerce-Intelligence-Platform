@@ -5,7 +5,7 @@ import { parseBook, exportBook, tabs } from './tracking-xlsx.mjs';
 const types = Object.keys(sources).map(Number);
 const labels = [
   '会话数',
-  '销量',
+  '下单件数',
   '订单数',
   '转化率',
   '销售额',
@@ -51,7 +51,7 @@ function matchProduct(book, r) {
   const product = exact.length === 1 ? exact[0] : options.length === 1 ? options[0] : null;
   return { ...r, A: product?.slug || '未匹配' };
 }
-const key = (type, d) => `tracking:1:${type}:${d}`;
+const key = (type, d) => `tracking:${type === 12 ? 2 : 1}:${type}:${d}`;
 export async function fillTracking(book, end, { storage, google, shop, progress, cacheOnly }, force = false) {
   const data = {},
     issues = [],
@@ -69,10 +69,14 @@ export async function fillTracking(book, end, { storage, google, shop, progress,
           : type === 6
             ? [earliest, productStart].sort()[0]
             : productStart;
+    // Legacy channel rows cannot establish distinct user counts. Keep them in the
+    // workbook, but only use verified daily totals in the funnel.
+    const manual = type === 12 ? new Map() : book.manual[type];
     const dates = days(start, end),
-      wanted = dates.filter((d) => !book.manual[type].has(d)),
-      settled = new Set(book.manual[type].keys());
-    const all = (data[type] = new Map(book.manual[type]));
+      wanted = dates.filter((d) => !manual.has(d)),
+      settled = new Set(manual.keys());
+    const all = (data[type] = new Map(manual));
+    if (type === 12) for (const d of dates) if (book.funnelDays?.has(d)) all.set(d, book.funnelDays.get(d));
     const cached = await storage(wanted.map((d) => key(type, d)));
     const add = (d, rows, warning) => {
       all.set(d, type === 6 ? rows.map((r) => matchProduct(book, r)) : rows);
@@ -132,7 +136,9 @@ export async function fillTracking(book, end, { storage, google, shop, progress,
       name: sources[type],
       total: dates.length,
       manual: dates.length - wanted.length,
-      api: wanted.filter((d) => all.has(d)).length,
+      api: wanted.filter((d) => all.has(d) && all.get(d) !== book.funnelDays?.get(d)).length,
+      imported:
+        type === 12 ? dates.filter((d) => all.has(d) && all.get(d) === book.funnelDays?.get(d)).length : 0,
       missing: wanted.filter((d) => !all.has(d)),
     });
   }
@@ -206,13 +212,13 @@ export function tracking(deps) {
       ? { name: file.name, bytes: new Uint8Array(await file.arrayBuffer()) }
       : saved || (deps.importEnabled && !skip ? await readBoundBook() : null);
     if (!next) return;
-    const parsed = next.parsedV2 || parseBook(next.bytes);
+    const parsed = next.parsedV3 || parseBook(next.bytes);
     if (Object.values(parsed.starts).some((d) => d > end)) throw Error('原表开始日期晚于美西昨天');
-    if (!next.parsedV2)
+    if (!next.parsedV3)
       await storage(
         [],
         [
-          ['trackingBook', { ...next, parsedV2: parsed }],
+          ['trackingBook', { name: next.name, bytes: next.bytes, parsedV3: parsed }],
           ['skipImport', true],
         ],
       );
@@ -367,10 +373,10 @@ export function tracking(deps) {
     };
     if (!report) return;
     const { coverage, data } = report;
-    const details = `<details class="trackInfo"><summary>原表与同步明细</summary><p>${esc(template.name)}</p><div>${coverage.map((c) => `<span>${c.name}　原表 ${c.manual} 天，接口 ${c.api} 天${c.missing.length ? `，缺 ${c.missing.length} 天，首缺 ${c.missing[0]}` : ''}</span>`).join('')}</div><p>以原表已有来源日期为准。新补店铺广告按美西小时合并，链接广告按美东账户日（通常美西 21 时结束）。最近 3 天 Google 数据可能修订。店铺销量沿用原表的商品订单数合计。单品销售额取毛销售额，广告销售额取 Google Ads 最后点击的净销售额。库存、排名、评论与运营备注仅显示原表已有值，切换单品后留空。外部链接和已有公式错误需人工核对。</p><button id="trackRecheck" ${disabled}>重新核对接口数据</button></details>`;
+    const details = `<details class="trackInfo"><summary>原表与同步明细</summary><p>${esc(template.name)}</p><div>${coverage.map((c) => `<span>${c.name}　原表 ${c.manual + c.imported} 天，接口 ${c.api} 天${c.missing.length ? `，缺 ${c.missing.length} 天，首缺 ${c.missing[0]}` : ''}</span>`).join('')}</div><p>原表已有来源日期优先，漏斗单独去重。新补店铺广告按美西小时合并，链接广告按美东账户日（通常美西 21 时结束）。最近 3 天 Google 数据可能修订。销量按下单件数统计。单品销售额取毛销售额，广告销售额取 Google Ads 最后点击的净销售额。库存、排名、评论与运营备注仅显示原表已有值，切换单品后留空。外部链接和已有公式错误需人工核对。</p><button id="trackRecheck" ${disabled}>重新核对接口数据</button></details>`;
     root.insertAdjacentHTML('beforeend', details);
     $('#trackRecheck').onclick = () => {
-      if (confirm('重新读取全部接口补入的日期？原表已有日期仍保持不变。')) refresh(null, true);
+      if (confirm('重新读取接口补录数据及全部漏斗日期？原表明细保持不变。')) refresh(null, true);
     };
     const filter = $('.trackFilter'),
       slug = book.chosen[tab];
@@ -425,7 +431,7 @@ export function tracking(deps) {
           .join('');
     $('.trackInfo').insertAdjacentHTML(
       'beforeend',
-      `<p>${steps ? '按着陆页、渠道和事件汇总 GA4 活跃用户，跨渠道可能重复。' : tab === 1 ? '广告订单与销售额取 Shopify 最后点击归因。' : '链接广告按美东账户日统计。广告订单与销售额取 Shopify 最后点击归因。'}　— 表示缺数据或比率无分母。筛选仅用于预览，导出包含全部日期和所有工作表。</p>`,
+      `<p>${steps ? '按天、商品链接和事件统计 GA4 去重活跃用户。' : tab === 1 ? '广告订单与销售额取 Shopify 最后点击归因。' : '链接广告按美东账户日统计。广告订单与销售额取 Shopify 最后点击归因。'}　— 表示缺数据或比率无分母。筛选仅用于预览，导出包含全部日期和所有工作表。</p>`,
     );
   }
   return {
@@ -455,7 +461,13 @@ export function tracking(deps) {
           return dates.flatMap((date) =>
             (report.data[type].get(date) || []).map((row) => ({
               date,
-              origin: book.manual[type].has(date) ? '原表' : '接口',
+              origin: (
+                type === 12
+                  ? report.data[type].get(date) === book.funnelDays?.get(date)
+                  : book.manual[type].has(date)
+              )
+                ? '原表'
+                : '接口',
               ...row,
             })),
           );

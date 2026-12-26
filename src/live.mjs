@@ -27,11 +27,22 @@ export function prepare(db) {
       }
   }
   const index = new Map(db.catalog.map((p) => [p.sku, p]));
-  for (const r of [...db.ads, ...db.site]) {
+  const variants = new Map();
+  for (const r of db.site) {
+    r.spu = index.get(r.sku).spu;
+    r.color ||= '未标注';
+    if (!variants.has(r.sku)) variants.set(r.sku, new Set());
+    variants.get(r.sku).add(r.color);
+  }
+  for (const p of db.catalog) {
+    const values = variants.get(p.sku);
+    p.color = values?.size === 1 ? [...values][0] : values ? '多种规格' : '未标注';
+  }
+  for (const r of db.ads) {
     const p = index.get(r.sku);
-    if (!p) throw new Error('Missing catalog entry');
     r.spu = p.spu;
-    r.color = p.color;
+    // Ads has no variant field. Never infer one from an arbitrary GA4 row.
+    r.color = variants.get(r.sku)?.size === 1 ? p.color : '未标注';
   }
   db.reports.camp = db.reports.hour;
   return db;
@@ -70,7 +81,9 @@ export function sourceNote(db, s) {
     query: 'Search Console 可披露的自然搜索词，合计可能低于网站整体。',
     page: 'Search Console 按落地页统计，同次搜索可展示多个页面。',
   };
-  const range = dailyAds(p) ? `美西 ${span(db, s).join(' 至 ')}（按结束日筛选，非自然日）` : '美西自然日 PT';
+  const range = dailyAds(p)
+    ? `美东账户日（美西 ${span(db, s).join(' 至 ')}，按结束日筛选）`
+    : '美西自然日 PT';
   return `${range} · ${hints[p] || ''}`;
 }
 
@@ -87,7 +100,9 @@ export function sourcePanel(db, esc) {
       'Merchant Center',
       window.__local?.gmc
         ? `${window.__local.gmc.products.length} 条商品 · ${window.__local.gmc.date} PT · 目录校验码 ${window.__local.gmc.hash.slice(0, 12)}`
-        : window.__local ? '商品目录未同步' : '此快照不含商品目录',
+        : window.__local
+          ? '商品目录未同步'
+          : '此快照不含商品目录',
     ],
   ];
   const stamp = new Date(db.generated).toLocaleString('zh-CN', {

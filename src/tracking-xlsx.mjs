@@ -1,6 +1,6 @@
 import { unzipSync, zipSync, strFromU8, strToU8 } from 'fflate';
 import { days } from './google.mjs';
-import { sources, serial, summarize, funnel, periods } from './tracking-data.mjs';
+import { sources, serial, summarize, funnel, periods, eventNames } from './tracking-data.mjs';
 
 export const tabs = ['每日店铺数据', '每日链接单品数据', '产品流量数据', '漏斗分析'];
 const names = [
@@ -15,6 +15,7 @@ const names = [
   '消费者行为分析',
 ];
 const keys = { 5: 'A', 6: 'G', 7: 'A', 8: 'B', 9: 'A', 12: 'B' };
+const funnelHeaders = { H: 'GA4 去重日期', I: 'Handle', J: '事件', K: '去重活跃用户' };
 const required = {
   1: { C4: '会话数', Q4: '广告花费/总业绩' },
   2: { C4: '会话数', Q4: '广告花费/总业绩' },
@@ -111,6 +112,7 @@ export function parseBook(bytes) {
   const images = pictures(files),
     extras = { 1: new Map(), 2: new Map() },
     manual = {},
+    funnelDays = new Map(),
     starts = {},
     chosen = {},
     base = [],
@@ -133,6 +135,26 @@ export function parseBook(bytes) {
         if (value == null || value === '') continue;
         r[column(c)] = value;
         if (line <= 5) header[attr(c, 'r')] = value;
+      }
+      if (
+        i === 12 &&
+        line === 1 &&
+        Object.keys(funnelHeaders).some((k) => r[k] != null) &&
+        !Object.entries(funnelHeaders).every(([k, name]) => r[k] === name)
+      )
+        fail('消费者行为分析 H:K 已有其他内容，请先移到空白区域');
+      if (i === 12 && line > 1 && Object.keys(funnelHeaders).some((k) => r[k] != null)) {
+        if (header.H1 !== funnelHeaders.H || !Number.isInteger(+r.H) || +r.H < 36526 || +r.H > 73050)
+          fail('请检查消费者行为分析 H:K 去重数据');
+        const date = excelDate(+r.H);
+        if (!funnelDays.has(date)) funnelDays.set(date, []);
+        if (r.I || r.J || r.K != null) {
+          if (!r.I || !eventNames.includes(r.J) || !Number.isInteger(+r.K) || +r.K < 0)
+            fail('请检查漏斗事件及去重人数');
+          const rows = funnelDays.get(date);
+          if (rows.some((x) => x.A === r.I && x.E === r.J)) fail('漏斗去重明细重复');
+          rows.push({ date, A: r.I, B: +r.H, E: r.J, F: +r.K });
+        }
       }
       if (line <= 1) continue;
       if (i <= 2 && line > 4 && Number.isInteger(+r.A) && +r.A >= 36526 && +r.A <= 73050) {
@@ -181,13 +203,12 @@ export function parseBook(bytes) {
   if (
     !products.length ||
     !base.length ||
-    !manual[12].size ||
-    ![...manual[12].values()].flat().some((r) => r.E === 'session_start' && r.F != null)
+    (!funnelDays.size && ![...manual[12].values()].flat().some((r) => r.E === 'session_start' && r.F != null))
   )
     fail('请检查产品映射及漏斗事件列 E、人数列 F');
   const originalSlug = chosen[2];
   for (const i of [2, 4]) if (!base.some((p) => p.slug === chosen[i])) chosen[i] = base[0].slug;
-  return { manual, starts, chosen, base, products, anchored, extras, originalSlug };
+  return { manual, funnelDays, starts, chosen, base, products, anchored, extras, originalSlug };
 }
 const create = (node, name) => node.ownerDocument.createElementNS(node.namespaceURI, name);
 function cell(row, col) {
@@ -264,19 +285,62 @@ function appendRows(sheet, rows) {
   }
   return line;
 }
+// Keep the original channel breakdown in A:F. H:K is independent of its row
+// order and can be regenerated on re-export without double-counting either source.
+function writeFunnelDays(sheet, data, end) {
+  const body = tag(sheet, 'sheetData');
+  const rows = new Map(Array.from(body.children, (r) => [+attr(r, 'r'), r]));
+  const columns = Object.keys(funnelHeaders);
+  const dateStyle = attr(rows.get(2)?.querySelector('c[r="B2"]'), 's');
+  const originalLast = +attr(body.lastElementChild, 'r');
+  for (const row of rows.values())
+    for (const c of Array.from(row.children)) {
+      if (!columns.includes(column(c))) continue;
+      if (tag(c, 'f')) fail('消费者行为分析 H:K 含已有公式，已停止导出');
+      c.remove();
+    }
+  for (const col of columns) value(cell(rows.get(1), col), funnelHeaders[col]);
+  let line = 1;
+  for (const d of [...data.keys()].sort()) {
+    if (d > end) continue;
+    const list = data.get(d);
+    // A date-only row distinguishes a successful empty response from a missing day.
+    for (const r of list.length ? list : [{}]) {
+      if (++line > 1048576) fail('漏斗明细超过 Excel 行数上限');
+      let row = rows.get(line);
+      if (!row) {
+        row = create(body, 'row');
+        row.setAttribute('r', line);
+        if (line > originalLast) body.append(row);
+        else body.insertBefore(row, Array.from(body.children).find((x) => +attr(x, 'r') > line) || null);
+      }
+      const date = cell(row, 'H');
+      if (dateStyle) date.setAttribute('s', dateStyle);
+      value(date, serial(d));
+      if (r.A) {
+        value(cell(row, 'I'), r.A);
+        value(cell(row, 'J'), r.E);
+        value(cell(row, 'K'), Number(r.F));
+      }
+    }
+  }
+  const dimension = tag(sheet, 'dimension');
+  if (dimension) {
+    const lastCol = attr(dimension, 'ref')?.match(/:([A-Z]+)\d+$/)?.[1] || 'A';
+    const right = lastCol.length > 1 || lastCol > 'K' ? lastCol : 'K';
+    dimension.setAttribute('ref', `A1:${right}${Math.max(line, originalLast)}`);
+  }
+}
 // A missing day would look like zero in SUMIFS. Protect only direct inputs. The original
 // IFERROR ratios already render blank when a dependency evaluates to the empty string.
 function guard(c, data, dates, page, metric) {
   const f = tag(c, 'f');
   if (!f?.textContent || attr(f, 't') === 'shared') return;
+  if (page === 4) return;
   const source =
-    page === 4
-      ? metric < 5
-        ? 12
-        : null
-      : page === 1
-        ? [5, 6, 5, null, 5, 7, 7, null, 7, 5, 5][metric]
-        : [9, 6, 6, null, 6, 8, 8, null, 8, 6, 6][metric];
+    page === 1
+      ? [5, 6, 5, null, 5, 7, 7, null, 7, 5, 5][metric]
+      : [9, 6, 6, null, 6, 8, 8, null, 8, 6, 6][metric];
   if (!source || metric < 0) return;
   const base = f.textContent.replace(
     /^IF\(AND\((?:COUNTIF\('[^']+'!\$[A-Z]:\$[A-Z],\d+\)>0,?)+\),(.*),""\)$/,
@@ -286,6 +350,20 @@ function guard(c, data, dates, page, metric) {
   const col = keys[source];
   const tests = missing.map((d) => `COUNTIF('${names[source - 1]}'!$${col}:$${col},${serial(d)})>0`);
   f.textContent = tests.length ? `IF(AND(${tests.join(',')}),${base},"")` : base;
+}
+function correctedFormula(c, page, k, line) {
+  if (page === 1 && k === 3) {
+    const source = `'${names[5]}'!`;
+    formula(c, `SUMIFS(${source}$R:$R,${source}$G:$G,$A${line})`);
+  }
+  if (page === 4 && k >= 2 && k <= 6) {
+    const source = `'${names[11]}'!`;
+    const day = `$A${line}`;
+    formula(
+      c,
+      `IF(OR($A$3="",COUNTIF(${source}$H:$H,${day})=0),"",SUMIFS(${source}$K:$K,${source}$I:$I,$A$3,${source}$H:$H,${day},${source}$J:$J,"${eventNames[k - 2]}"))`,
+    );
+  }
 }
 function daily(sheet, i, book, data, end) {
   const body = tag(sheet, 'sheetData'),
@@ -349,10 +427,18 @@ function daily(sheet, i, book, data, end) {
           );
         else fail('无法扩展原表公式');
       }
+      correctedFormula(c, i, k, line);
       guard(c, data, [d], i, k - 2);
       value(c, v);
     }
   }
+  // Keep the template's prefilled daily rows consistent when Excel recalculates.
+  if (i === 1 || i === 4)
+    for (const [line, row] of rows)
+      if (line > last)
+        for (const c of row.children)
+          if (tag(c, 'f')?.textContent?.includes('SUMIFS('))
+            correctedFormula(c, i, letters.indexOf(column(c)), line);
   return last;
 }
 function traffic(sheet, book, data, end, dateStyle) {
@@ -406,6 +492,12 @@ export function exportBook(bytes, book, data, end) {
     files[path] = strToU8(new XMLSerializer().serializeToString(doc));
   };
   for (const idx of Object.keys(sources)) {
+    if (idx === '12') {
+      const sheet = xml(files[paths[idx]]);
+      writeFunnelDays(sheet, data[12], end);
+      save(paths[idx], sheet);
+      continue;
+    }
     const added = [];
     for (const d of [...data[idx].keys()].sort())
       if (d <= end && !book.manual[idx].has(d)) for (const row of data[idx].get(d)) added.push(row);

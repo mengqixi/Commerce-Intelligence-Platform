@@ -201,11 +201,12 @@ const sku = (x, source) =>
     /^shopify_([a-z]{2})_(?=\d+_\d+$)/i,
     (_, cc) => `shopify_${cc.toUpperCase()}_`,
   );
-export async function analytics(api, start, end, dimensions, metrics) {
+export async function analytics(api, start, end, dimensions, metrics, dimensionFilter) {
   const args = {
     dateRanges: [{ startDate: start, endDate: end }],
     dimensions: dimensions.map((name) => ({ name })),
     metrics: metrics.map((name) => ({ name })),
+    ...(dimensionFilter && { dimensionFilter }),
     orderBys: dimensions.map((dimensionName) => ({ dimension: { dimensionName } })),
     limit: '100000',
   };

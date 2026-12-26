@@ -34,6 +34,10 @@ const book = {
   manual: Object.fromEntries([5, 6, 7, 8, 9, 12].map((i) => [i, new Map()])),
 };
 book.manual[5].set(start, [{ B: 'direct', C: 70, D: 3, E: 40 }]);
+book.manual[12].set(gap, [
+  { A: 'second', D: 'Paid', E: 'session_start', F: 8 },
+  { A: 'second', D: 'Organic', E: 'session_start', F: 5 },
+]);
 const cache = new Map(),
   calls = [];
 const api = async (action, { q }) => {
@@ -64,8 +68,12 @@ const google = {
   },
   ga: async (_, q) => {
     calls.push(q);
-    const event = q.dimensions.length === 4,
+    const event = q.dimensions.some((d) => d.name === 'eventName'),
       rows = [];
+    if (event) {
+      assert(!q.dimensions.some((d) => d.name === 'sessionDefaultChannelGroup'));
+      assert.equal(q.dimensionFilter.filter.fieldName, 'eventName');
+    }
     if (q.dateRanges[0].startDate === start)
       for (const [action, n] of event
         ? [
@@ -77,8 +85,7 @@ const google = {
             ['unrelated', 99],
           ]
         : [['', 20]]) {
-        const dims = [gap.replaceAll('-', ''), '/products/second', 'Search'];
-        if (event) dims.push(action);
+        const dims = [gap.replaceAll('-', ''), '/products/second', event ? action : 'Search'];
         rows.push({
           dimensionValues: dims.map((value) => ({ value })),
           metricValues: (event ? [n] : [n, 0, 0, 0, 0, 0]).map((x) => ({ value: String(x) })),
@@ -104,11 +111,12 @@ const preview = await fillTracking(book, end, { ...deps, cacheOnly: true });
 assert.equal(calls.length, 0);
 assert(preview.data[5].has(start));
 assert(preview.coverage[0].missing.includes(gap));
+assert.equal(funnel(preview.data, gap, 'second')[0], null);
 const out = await fillTracking(book, end, deps);
 assert.deepEqual(out.issues, []);
 assert(out.coverage.every((c) => !c.missing.length));
 assert.equal(summarize(out.data, [start])[0], 70);
-assert.deepEqual(summarize(out.data, [gap]).slice(0, 11), [20, 2, 2, 0.1, 119.5, 100, 4, 0.04, 5, 2, 119.5]);
+assert.deepEqual(summarize(out.data, [gap]).slice(0, 11), [20, 3, 2, 0.1, 119.5, 100, 4, 0.04, 5, 2, 119.5]);
 assert.deepEqual(
   summarize(out.data, [gap], 'second').slice(0, 11),
   [20, 3, 2, 0.1, 125, 100, 4, 0.04, 5, 2, 114],
@@ -130,7 +138,8 @@ assert.equal(calls.length, 0);
 cache.get('tracking:1:5:' + gap).rows[0].D = 400;
 await fillTracking(book, end, deps);
 assert.deepEqual(calls, [['sales', gap, gap]]);
-cache.delete('tracking:1:12:' + gap);
+cache.set('tracking:1:12:' + gap, cache.get('tracking:2:12:' + gap));
+cache.delete('tracking:2:12:' + gap);
 const partial = await fillTracking(book, end, {
   ...deps,
   google: async () => {
@@ -139,6 +148,33 @@ const partial = await fillTracking(book, end, {
 });
 assert.deepEqual(partial.coverage.at(-1).missing, [gap]);
 assert.equal(funnel(partial.data, gap, 'second')[0], null);
+assert.equal(book.manual[12].get(gap).length, 2);
+const paths = ['/products/second', '/en/products/second'];
+const merged = await googleRows(
+  {
+    ga: async (_, q) => {
+      const day = gap.replaceAll('-', '');
+      const filtered = q.dimensionFilter.andGroup;
+      if (filtered) assert.deepEqual(filtered.expressions[1].filter.inListFilter.values, paths);
+      const rows = (filtered ? [[day, 'purchase']] : paths.map((url) => [day, url, 'purchase'])).map(
+        (dims) => ({
+          dimensionValues: dims.map((value) => ({ value })),
+          metricValues: [{ value: '1' }],
+        }),
+      );
+      return {
+        rows,
+        rowCount: rows.length,
+        metadata: { timeZone: 'America/Los_Angeles', currencyCode: 'USD' },
+      };
+    },
+  },
+  12,
+  gap,
+  gap,
+);
+assert.equal(merged.rows.length, 1);
+assert.equal(merged.rows[0].F, 1);
 await assert.rejects(attribution(async () => ({ shopifyqlQuery: { parseErrors: ['bad'] } }), 5, start, end));
 await assert.rejects(
   googleRows(

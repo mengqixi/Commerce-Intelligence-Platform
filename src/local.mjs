@@ -26,7 +26,7 @@ Object.assign(dims, {
   brand: '品牌',
   gcolor: 'GMC 颜色',
   availability: '当前供货',
-  shopping: '购物广告审核',
+  shopping: '当前购物广告审核',
   category: '商品类目',
 });
 function periodForDay(date) {
@@ -416,7 +416,6 @@ async function report(from, to, rawTable) {
     sku,
     spu: sku.match(/^shopify_[A-Z]{2}_(\d+)_\d+$/)?.[1] || sku,
     name: items.get(sku)?.title || names.get(sku) || sku,
-    color: items.get(sku)?.color || '未标注',
     source: items.has(sku) ? (names.has(sku) ? '双方' : 'GA4') : 'Ads',
   }));
   const { site, ads, ...reports } = data;

@@ -48,6 +48,7 @@ if (live) {
     views: '浏览件数',
   });
   Object.assign(D, { color: '规格', query: '自然搜索词', page: '落地页' });
+  Object.assign(M, { cartRate: '加购率（件数）', buyRate: '购买率（件数）' });
   document.body.classList.add('internal');
   document.title = '梦柒兮 · 内部经营报表';
 }
@@ -620,7 +621,9 @@ function chartArea() {
           : x.site || !x.series
             ? 'device'
             : 'camp',
-    list = groupBy(x.active, [dim]).sort((a, b) => b.a[s.share] - a.a[s.share]);
+    list = groupBy(x.active, [dim])
+      .filter((g) => g.a[s.share] != null)
+      .sort((a, b) => b.a[s.share] - a.a[s.share]);
   const metric = x.only ? 'imps' : s.share;
   const data = list
     .slice(0, local ? 10 : list.length)
@@ -699,11 +702,14 @@ function special() {
     return `<section class="special"><h2>商品转化漏斗</h2><div class="funnel">${['views', 'carts', 'checkout', 'buys'].map((k, i, a) => `<div><small>${M[k]}</small><b>${fmt(k, x.a[k])}</b><div class="track"><i style="width:${Math.min(100, (x.a[k] / (x.a.views || 1)) * 100)}%"></i></div><small>${i ? '上一步转化 ' + fmt('ctr', x.a[a[i - 1]] ? x.a[k] / x.a[a[i - 1]] : null) : live ? '全部浏览件数' : '全部浏览会话'}</small></div>`).join(I('ChevronRight'))}</div></section>`;
   return '';
 }
-function cell(k, v) {
+function cell(k, v, items) {
   if (['spu', 'sku'].includes(k)) {
     const p = cat.find((x) => x[k] === v);
-    if (live)
-      return `<div class="item"><div><b title="${esc(p.name)}">${esc(p.name)}</b><small>${esc(v)}${k === 'sku' ? ' · ' + esc(p.color) : ''}</small></div></div>`;
+    if (live) {
+      const variants = k === 'sku' ? uniq(items.map((item) => item.color)) : [];
+      const variant = variants.length === 1 ? variants[0] : variants.length ? '多种规格' : '';
+      return `<div class="item"><div><b title="${esc(p.name)}">${esc(p.name)}</b><small>${esc(v)}${variant ? ' · ' + esc(variant) : ''}</small></div></div>`;
+    }
     return `<div class="item">${bag(p, k === 'spu')}<div><b>${p.name}${k === 'sku' ? ' · ' + p.color : ''}</b><small>${v}${k === 'spu' ? '　' + uniq(ctx.active.filter((x) => x.spu === v).map((x) => x.sku)).length + ' 个 SKU' : ''}</small></div></div>`;
   }
   if (live && k === 'date' && isBucket(state.page)) return esc(v) + ' 21:00 PT';
@@ -760,7 +766,7 @@ function table() {
    .slice(pageNo * 10, pageNo * 10 + 10)
    .map(
      (r, i) =>
-       `<tr tabindex="0" data-act="detail" data-v="${pageNo * 10 + i}">${r.labels.map((v, j) => `<td>${cell(s.dimensions[j], v)}</td>`).join('')}${values(r.a)}<td>${I('ChevronRight', 16)}</td></tr>`,
+       `<tr tabindex="0" data-act="detail" data-v="${pageNo * 10 + i}">${r.labels.map((v, j) => `<td>${cell(s.dimensions[j], v, r.items)}</td>`).join('')}${values(r.a)}<td>${I('ChevronRight', 16)}</td></tr>`,
    )
    .join(
      '',
@@ -980,7 +986,7 @@ function draw(retain = false) {
     filterBar() +
     (ctx.active.length
       ? cards() + special() + matrix() + reveal + (area?.html || '') + table()
-      : `<section class="empty">${I('Search', 32)}<h2>没有匹配的记录</h2><p>${live ? '所选范围暂无可用数据，请切换系列或扩大日期范围。' : '当前样本不包含所选组合，试试其他商品、系列或日期。'}</p>${live ? b('allDates', '查看全部日期', 'CalendarDays', 'date-action') : ''}${b('reset', '重置筛选', 'RefreshCcw', 'primary')}</section>`);
+      : `<section class="empty">${I('Search', 32)}<h2>没有匹配的记录</h2><p>${live ? ctx.only ? '所选范围没有 PMax 展示位置记录，此报表仅提供曝光量。' : '所选范围暂无可用数据，请切换系列或扩大日期范围。' : '当前样本不包含所选组合，试试其他商品、系列或日期。'}</p>${live ? b('allDates', '查看全部日期', 'CalendarDays', 'date-action') : ''}${b('reset', '重置筛选', 'RefreshCcw', 'primary')}</section>`);
   if (ctx.active.length) area?.paint();
   else rows = [];
 }
@@ -1028,7 +1034,7 @@ function detail(i) {
     (k) =>
       !s.dimensions.includes(k) &&
       !(k in s.filters) &&
-      !(s.dimensions.includes('sku') && ['spu', 'color'].includes(k)),
+      !(s.dimensions.includes('sku') && (k === 'spu' || (k === 'color' && !ctx.site))),
   );
   const title = r.labels.map((v, i) => label(s.dimensions[i], v)).join(' / ');
   modal(

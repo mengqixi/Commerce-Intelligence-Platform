@@ -64,50 +64,76 @@ export async function attribution(api, type, a, b) {
           };
     });
 }
+// activeUsers is distinct within a GA4 group. Do not add channel or URL subtotals.
+async function funnelRows(api, a, b) {
+  const include = (fieldName, values) => ({
+    filter: { fieldName, inListFilter: { values, caseSensitive: true } },
+  });
+  const events = include('eventName', eventNames);
+  const result = await analytics(api, a, b, ['date', 'landingPage', 'eventName'], ['activeUsers'], events);
+  const groups = new Map();
+  for (const [day, url, event, count] of result.rows) {
+    const slug = handle(url);
+    if (!slug || !eventNames.includes(event)) continue;
+    if (!groups.has(slug)) groups.set(slug, { paths: new Set(), rows: [] });
+    const group = groups.get(slug);
+    group.paths.add(url);
+    group.rows.push([day, event, count]);
+  }
+  const rows = [];
+  for (const [slug, group] of groups) {
+    const paths = [...group.paths];
+    if (paths.length > 1) {
+      const merged = await analytics(api, a, b, ['date', 'eventName'], ['activeUsers'], {
+        andGroup: { expressions: [events, include('landingPage', paths)] },
+      });
+      result.warning ||= merged.warning;
+      group.rows = merged.rows;
+    }
+    for (const [day, event, count] of group.rows) {
+      const date = iso(day);
+      rows.push({ date, A: slug, B: serial(date), E: event, F: numeric(count) });
+    }
+  }
+  return { rows, warning: result.warning };
+}
 export async function googleRows(api, type, a, b) {
-  if (type === 9 || type === 12) {
-    const dims = ['date', 'landingPage', 'sessionDefaultChannelGroup'],
-      events = type === 12;
-    if (events) dims.push('eventName');
+  if (type === 12) return funnelRows(api, a, b);
+  if (type === 9) {
     const { rows, warning } = await analytics(
       api,
       a,
       b,
-      dims,
-      events
-        ? ['activeUsers']
-        : [
-            'sessions',
-            'itemsViewed',
-            'itemsClickedInPromotion',
-            'itemsAddedToCart',
-            'itemsPurchased',
-            'itemRevenue',
-          ],
+      ['date', 'landingPage', 'sessionDefaultChannelGroup'],
+      [
+        'sessions',
+        'itemsViewed',
+        'itemsClickedInPromotion',
+        'itemsAddedToCart',
+        'itemsPurchased',
+        'itemRevenue',
+      ],
     );
     return {
       warning,
-      rows: rows
-        .filter((r) => !events || eventNames.includes(r[3]))
-        .map(([day, url, ch, v, ...m]) => {
-          const date = iso(day),
-            slug = handle(url);
-          if (events) return { date, A: slug, B: serial(date), C: url, D: ch, E: v, F: numeric(m[0]) };
-          return {
-            date,
-            A: serial(date),
-            B: slug,
-            C: ch,
-            D: day,
-            E: url,
-            F: numeric(v),
-            G: m[0],
-            H: m[1],
-            I: m[2],
-            J: m[3],
-            K: m[4],
-          };
-        }),
+      rows: rows.map(([day, url, ch, v, ...m]) => {
+        const date = iso(day),
+          slug = handle(url);
+        return {
+          date,
+          A: serial(date),
+          B: slug,
+          C: ch,
+          D: day,
+          E: url,
+          F: numeric(v),
+          G: m[0],
+          H: m[1],
+          I: m[2],
+          J: m[3],
+          K: m[4],
+        };
+      }),
     };
   }
   const hourly = type === 7,
@@ -165,7 +191,7 @@ export function summarize(data, dates, slug) {
     return Math.round(total * 1e8) / 1e8;
   };
   const sessions = slug ? sum(9, 'F') : sum(5, 'C'),
-    units = sum(6, slug ? 'R' : 'Q'),
+    units = sum(6, 'R'),
     orders = slug ? sum(6, 'Q') : sum(5, 'D'),
     sales = slug ? sum(6, 'K') : sum(5, 'E');
   const imps = slug ? sum(8, 'E') : sum(7, 'M'),
@@ -196,9 +222,10 @@ export function summarize(data, dates, slug) {
 export function funnel(data, d, slug) {
   const rows = data[12].get(d);
   if (!rows) return Array(13).fill(null);
-  const v = eventNames.map((ev) =>
-    rows.reduce((s, r) => s + (r.A === slug && r.E === ev ? Number(r.F) : 0), 0),
-  );
+  const v = eventNames.map((ev) => {
+    const matches = rows.filter((r) => r.A === slug && r.E === ev);
+    return matches.length > 1 ? null : matches.length ? numeric(matches[0].F) : 0;
+  });
   const [a, b, c, e, f] = v;
   return [
     ...v,

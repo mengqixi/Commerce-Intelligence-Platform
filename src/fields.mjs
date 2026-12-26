@@ -101,9 +101,22 @@ async function metadata(platform, resource, api) {
     metrics: data.metrics,
   };
 }
-async function run(api, platform, resource, from, to, d, m) {
+export async function run(api, platform, resource, from, to, d, m) {
   if (platform === 'GA4') {
     if (d.length > 9 || m.length > 10) throw Error('GA4 最多选择 9 个维度和 10 个指标。');
+    const compatibility = await api.ga(api.gaURL + ':checkCompatibility', {
+      dimensions: d.map((name) => ({ name })),
+      metrics: m.map((name) => ({ name })),
+    });
+    const incompatible = [
+      ...(compatibility.dimensionCompatibilities || [])
+        .filter((x) => x.compatibility === 'INCOMPATIBLE' && d.includes(x.dimensionMetadata.apiName))
+        .map((x) => x.dimensionMetadata.apiName),
+      ...(compatibility.metricCompatibilities || [])
+        .filter((x) => x.compatibility === 'INCOMPATIBLE' && m.includes(x.metricMetadata.apiName))
+        .map((x) => x.metricMetadata.apiName),
+    ];
+    if (incompatible.length) throw Error('GA4 字段不兼容，请调整 ' + incompatible.join('、'));
     const { rows, warning } = await analytics(api, from, to, d, m);
     return { rows, note: warning ? 'GA4 提示阈值、采样或高基数合并。' : '' };
   }
@@ -300,17 +313,22 @@ export async function fields(root, s, dates, login, storage) {
     show();
   };
   async function load(explicit) {
+    $('getFields').disabled = true;
+    $('fieldList').inert = true;
     try {
       if (!d.length || (!catalog && !m.length)) throw Error('至少选择一个维度和一个指标。');
       if (!d.every((k) => meta.dims.includes(k)) || !m.every((k) => meta.metrics.includes(k)))
         throw Error('当前数据源不支持部分字段，请重新选择。');
       const args = { d: [...d], m: [...m] };
-      s.picks ??= {};
-      s.picks[id] = args;
-      localStorage.setItem('mqx-fields-' + id, JSON.stringify(args));
+      const remember = () => {
+        s.picks ??= {};
+        s.picks[id] = args;
+        localStorage.setItem('mqx-fields-' + id, JSON.stringify(args));
+      };
       if (catalog) {
         const items = window.__local.gmc?.products;
         if (!items) throw Error('目录未同步，请点击「立即更新」。');
+        remember();
         return display({ rows: items.map((p) => d.map((k) => p[k])) }, '本机商品目录');
       }
       const k = await key();
@@ -321,14 +339,16 @@ export async function fields(root, s, dates, login, storage) {
         return;
       }
       info('正在查询 ' + platform + '…');
-      $('getFields').disabled = true;
-      $('fieldList').inert = true;
       api ??= await login();
       const result = await run(api, platform, resource, from, to, args.d, args.m);
       await storage([], [[k, result]]);
+      remember();
       display(result, '已更新');
     } catch (e) {
-      info(e.message);
+      const message = /HTTP 400/.test(e.message)
+        ? `${platform} 不支持当前查询，请调整维度、指标或日期范围。`
+        : e.message;
+      info(message + (raw.length && $('lines') ? ' 仍显示上次结果。' : ''));
     } finally {
       $('getFields').disabled = false;
       $('fieldList').inert = false;

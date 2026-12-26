@@ -134,10 +134,17 @@ export function freshness(el, db, local, state, usingShop, selectedEnd) {
       missing = local.missing.length;
     const date = (all && usingShop) || page === 'tracking' ? last : through(last);
     label(
-      `Google 日报至 ${end(date, dailyAds(page))}` +
+      `${dailyAds(page) ? '美东账户日 · 美西截至' : 'Google 日报至'} ${end(date, dailyAds(page))}` +
         (missing ? ` · 缺 ${missing} 天` : last !== target ? ' · 目标 ' + target : ''),
       last !== target || !!missing,
     );
+    const dimensions = [...state.dimensions, ...Object.keys(state.filters), state.pieDim];
+    if (page === 'pivot') dimensions.push(state.mrow, state.mcol);
+    if (
+      ['site', 'sales', 'product', 'pivot'].includes(page) &&
+      dimensions.some((d) => ['brand', 'gcolor', 'availability', 'shopping', 'category'].includes(d))
+    )
+      label(local.gmc ? `GMC 属性快照 ${local.gmc.date}` : 'GMC 目录未同步', local.gmc?.date !== today);
   } else if (!usingShop && !combined) label('Google 日报未同步', true);
   if (shop?.coverage?.length && (all || usingShop)) {
     const index = ['home', 'sales', 'orders'].indexOf(page);
@@ -257,7 +264,8 @@ export function rawView(root, db, local, esc, sendCSV, provider) {
     details.innerHTML = `<summary>同步明细</summary><div></div><button data-act="connection">本机同步</button>`;
     details.ontoggle = () => {
       if (!details.open) return;
-      details.querySelector('div').innerHTML = `<p>${esc(local.shop?.status || '')}</p><div class="shopCoverage">${(local.shop?.coverage || []).map(({ label, first, saved, total }) => `<div><strong>${label}</strong><span>${saved} / ${total} 天</span><progress value="${saved}" max="${total}"></progress><small>${first ? '首个缺口 ' + first : '已齐全'}</small></div>`).join('')}</div><p>${local.code ? 'Google 校验码 ' + local.code : ''}</p>${local.gmc ? `<p>GMC 校验码 ${esc(local.gmc.hash.slice(0, 12))}</p>` : ''}${db.notes.map((n) => `<p>${esc(n)}</p>`).join('')}`;
+      details.querySelector('div').innerHTML =
+        `<p>${esc(local.shop?.status || '')}</p><div class="shopCoverage">${(local.shop?.coverage || []).map(({ label, first, saved, total }) => `<div><strong>${label}</strong><span>${saved} / ${total} 天</span><progress value="${saved}" max="${total}"></progress><small>${first ? '首个缺口 ' + first : '已齐全'}</small></div>`).join('')}</div><p>${local.code ? 'Google 校验码 ' + local.code : ''}</p>${local.gmc ? `<p>GMC 校验码 ${esc(local.gmc.hash.slice(0, 12))}</p>` : ''}${db.notes.map((n) => `<p>${esc(n)}</p>`).join('')}`;
     };
     root.append(details);
     return;
