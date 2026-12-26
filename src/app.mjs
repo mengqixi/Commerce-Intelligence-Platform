@@ -77,6 +77,7 @@ const modules = [
     'Megaphone',
     [
       ['camp', '广告系列'],
+      ...(local ? [['adGroup', '广告组']] : []),
       ['hour', '投放时段'],
       ['region', '投放地区'],
       ['placement', '展示位置'],
@@ -143,6 +144,7 @@ const defaults = () => ({
   skus: [],
   device: '',
   camp: '',
+  adGroup: '',
   compare: true,
   dimensions: [live ? 'date' : 'spu'],
   cols: [...overviewColumns],
@@ -290,8 +292,13 @@ function query() {
       : [p, 'date']
     : isAccount(p)
       ? ['date', 'device']
-      : live && ['camp', 'hour'].includes(p)
-        ? [...(p === 'hour' ? ['hour', 'weekday'] : []), 'camp', 'device', 'date']
+      : live && ['camp', 'adGroup', 'hour'].includes(p)
+        ? [
+            ...(p === 'hour' ? ['hour', 'weekday'] : []),
+            ...(p === 'adGroup' ? ['adGroup'] : ['camp']),
+            'device',
+            'date',
+          ]
         : site || home
           ? ['spu', 'sku', 'color', 'device', 'date']
           : series
@@ -301,7 +308,7 @@ function query() {
                 'camp',
                 'date',
               ]
-            : ['spu', 'sku', 'color', 'device', 'camp', 'date', 'network', ...(live ? [] : ['group'])];
+            : ['spu', 'sku', 'color', 'device', 'camp', 'adGroup', 'date', 'network', ...(live ? [] : ['group'])];
   if (local) {
     dimensions.push('week', 'month', 'quarter', 'year');
     if (!dimensions.includes('weekday')) dimensions.push('weekday');
@@ -311,13 +318,21 @@ function query() {
   const data = home ? overviewRows : site ? db.site : series ? db.reports[key] : db.ads;
   const avail = uniq(data.map((r) => r.camp).filter(Boolean));
   const hasProduct = !series && !isAccount(p);
-  const hasDevice = !series || (live && ['camp', 'hour'].includes(p));
+  const hasDevice = !series || (live && ['camp', 'adGroup', 'hour'].includes(p));
   const activeCamp = !home && avail.includes(s.camp) ? s.camp : '';
+  const availGroups = uniq(
+    data
+      .filter((r) => !activeCamp || r.camp === activeCamp)
+      .map((r) => r.adGroup)
+      .filter(Boolean),
+  );
+  const activeGroup = !home && availGroups.includes(s.adGroup) ? s.adGroup : '';
   const valid = data.filter(
     (r) =>
       (!hasProduct || !s.skus.length || s.skus.includes(r.sku)) &&
       (!hasDevice || !s.device || s.device === r.device) &&
       (site || !activeCamp || r.camp === activeCamp) &&
+      (!activeGroup || r.adGroup === activeGroup) &&
       (!s.search || !searchable(p) || r[p].toLowerCase().includes(s.search.toLowerCase())) &&
       Object.entries(s.filters).every(([k, v]) => r[k] === v),
   );
@@ -340,7 +355,9 @@ function query() {
     allMetrics,
     dimensions,
     avail,
+    availGroups,
     activeCamp,
+    activeGroup,
     active,
     prev,
     len,
@@ -434,7 +451,8 @@ function filterBar() {
     ? `<label>设备</label>${sel('device', [['', '全部设备'], ...devices], s.device, '设备')}`
     : '';
   const campaigns = live ? x.avail : camps.filter((t) => x.avail.includes(t));
-  return `<section class="filters">${chooser}${devicePicker}${x.site || x.home || x.seo ? '' : `<label>广告系列</label>${sel('camp', [['', '全部系列'], ...campaigns], x.activeCamp, '广告系列')}`}${
+  const groups = x.availGroups || [];
+  return `<section class="filters">${chooser}${devicePicker}${x.site || x.home || x.seo ? '' : `<label>广告系列</label>${sel('camp', [['', '全部系列'], ...campaigns], x.activeCamp, '广告系列')}${groups.length ? `<label>广告组</label>${sel('adGroup', [['', '全部广告组'], ...groups], x.activeGroup, '广告组')}` : ''}`}${
     s.page === 'age'
       ? sel(
           'aud',
@@ -620,7 +638,9 @@ function chartArea() {
           ? 'date'
           : x.site || !x.series
             ? 'device'
-            : 'camp',
+            : state.page === 'adGroup'
+              ? 'adGroup'
+              : 'camp',
     list = groupBy(x.active, [dim])
       .filter((g) => g.a[s.share] != null)
       .sort((a, b) => b.a[s.share] - a.a[s.share]);
@@ -713,7 +733,7 @@ function cell(k, v, items) {
     return `<div class="item">${bag(p, k === 'spu')}<div><b>${p.name}${k === 'sku' ? ' · ' + p.color : ''}</b><small>${v}${k === 'spu' ? '　' + uniq(ctx.active.filter((x) => x.spu === v).map((x) => x.sku)).length + ' 个 SKU' : ''}</small></div></div>`;
   }
   if (live && k === 'date' && isBucket(state.page)) return esc(v) + ' 21:00 PT';
-  if (live && ['term', 'page', 'query', 'placement', 'camp', 'region'].includes(k))
+  if (live && ['term', 'page', 'query', 'placement', 'camp', 'adGroup', 'region'].includes(k))
     return `<span class="longtext" title="${esc(v)}">${esc(v)}</span>`;
   return esc(v);
 }
@@ -786,6 +806,7 @@ function pagesTitle() {
     age: '受众表现',
     product: '商品明细',
     camp: '系列明细',
+    adGroup: '广告组明细',
     region: '地区明细',
     placement: '位置明细',
   }[state.page];
@@ -878,7 +899,7 @@ if (local) {
 function customQuery(root) {
   const sources = {
     Shopify: ['sales', 'orders', 'home', 'catalog'],
-    'Google Ads': ['camp', 'product', 'hour', 'region', 'placement', 'term', 'age'],
+    'Google Ads': ['camp', 'adGroup', 'product', 'hour', 'region', 'placement', 'term', 'age'],
     GA4: ['site', 'sales'],
     GSC: ['organic', 'query', 'page'],
     GMC: ['catalog'],
@@ -1289,7 +1310,7 @@ function act(a, v) {
         state.page === 'home' &&
         (state.camp ||
           [...state.dimensions, ...Object.keys(state.filters)].some((k) =>
-            ['camp', 'network', 'group'].includes(k),
+            ['camp', 'adGroup', 'network', 'group'].includes(k),
           ))
       )
         state.page = 'product';
@@ -1321,8 +1342,8 @@ function act(a, v) {
     case 'filter':
       return modal(
         '筛选明细',
-        `<p>以下条件同时生效。已选的商品、设备和广告系列范围保持不变。</p><div class="picklist">${ctx.dimensions
-          .filter((k) => !['device', 'camp'].includes(k) && !(searchable(s.page) && k === s.page))
+        `<p>以下条件同时生效。已选的商品、设备、广告系列和广告组范围保持不变。</p><div class="picklist">${ctx.dimensions
+          .filter((k) => !['device', 'camp', 'adGroup'].includes(k) && !(searchable(s.page) && k === s.page))
           .map(
             (k) =>
               `<label>${D[k]} ${sel('fl-' + k, [['', '不限'], ...uniq(ctx.data.map((r) => r[k])).map((v) => [v, label(k, v)])], s.filters[k], D[k])}</label>`,
@@ -1424,12 +1445,13 @@ document.addEventListener('change', (e) => {
     history = [];
   } else if (id === 'compare') state.compare = checked;
   else if (
-    ['mrow', 'mcol', 'mval', 'unit', 'pieDim', 'device', 'camp', 'trend', 'share', 'heat'].includes(id)
+    ['mrow', 'mcol', 'mval', 'unit', 'pieDim', 'device', 'camp', 'adGroup', 'trend', 'share', 'heat'].includes(id)
   ) {
     state[id === 'heat' ? 'trend' : id] = value;
-    if (id === 'device' || id === 'camp') {
+    if (id === 'device' || id === 'camp' || id === 'adGroup') {
       delete state.filters[id];
       history = [];
+      if (id === 'camp') state.adGroup = '';
     }
   } else return;
   draw();

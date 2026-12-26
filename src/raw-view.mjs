@@ -165,6 +165,7 @@ export function freshness(el, db, local, state, usingShop, selectedEnd) {
 }
 const googleTables = [
   ['hour', 'Google Ads · 投放小时'],
+  ['adGroup', 'Google Ads · 广告组'],
   ['ads', 'Google Ads · 商品广告'],
   ['region', 'Google Ads · 地区'],
   ['placement', 'Google Ads · 展示位置'],
@@ -207,6 +208,7 @@ const names = {
   productId: '商品 ID',
   variantId: '规格 ID',
   camp: '广告系列',
+  adGroup: '广告组',
   imps: '曝光',
   clicks: '点击',
   cost: '广告花费',

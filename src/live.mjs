@@ -70,6 +70,7 @@ export function sourceNote(db, s) {
     sales: 'GA4 商品收入与购买件数。商品规格来自 GA4，未用商品名称推断。',
     site: 'GA4 商品件数漏斗，同一用户可多次操作，比例可能超过 100%。',
     camp: 'Google Ads 全账户广告系列，按美西日期和设备汇总。',
+    adGroup: 'Google Ads 广告组，按美西日期和设备汇总。广告组名称与 ID 一起展示。',
     hour: '广告系列按实际小时换算。点击方格查看对应星期与小时的系列明细。',
     product: '仅含商品广告，可归到商品的花费与全账户花费有差异。',
     pivot: '仅对比商品广告，未标注的规格保留原始商品 ID。',
@@ -90,7 +91,10 @@ export function sourceNote(db, s) {
 export function sourcePanel(db, esc) {
   const count = (n) => n.toLocaleString('en-US');
   const lists = [
-    ['Google Ads', `${count(db.reports.hour.length)} 条小时记录 · ${count(db.ads.length)} 条商品广告记录`],
+    [
+      'Google Ads',
+      `${count(db.reports.hour.length)} 条小时记录 · ${count(db.reports.adGroup?.length || 0)} 条广告组记录 · ${count(db.ads.length)} 条商品广告记录`,
+    ],
     ['Google Analytics 4', `${count(db.site.length)} 条商品与设备记录`],
     [
       'Search Console',

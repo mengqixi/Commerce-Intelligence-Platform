@@ -247,9 +247,10 @@ export async function consoleRows(api, start, end, dims) {
 }
 const plans = {
   hour: ['campaign', 'segments.hour, segments.device'],
+  adGroup: ['ad_group', 'ad_group.id, ad_group.name, segments.hour, segments.device'],
   ads: [
     'shopping_performance_view',
-    'segments.device, segments.product_item_id, segments.product_title, segments.ad_network_type',
+    'segments.device, segments.product_item_id, segments.product_title, segments.ad_network_type, ad_group.id, ad_group.name',
   ],
   region: ['geographic_view', 'segments.geo_target_region, geographic_view.location_type'],
   placement: ['performance_max_placement_view', 'performance_max_placement_view.placement'],
@@ -282,7 +283,12 @@ async function advertising(api, start, end, key) {
         orders: Number(m.conversions || 0),
         value: Number(m.conversionsValue || 0),
       });
-    if (key === 'hour' || key === 'ads') row.device = dev(s.device);
+    if (key === 'hour' || key === 'adGroup' || key === 'ads') row.device = dev(s.device);
+    if (key === 'adGroup' || key === 'ads') {
+      const g = e.adGroup;
+      row.adGroup =
+        g?.name && g?.id ? `${g.name} · ${g.id}` : g?.name || g?.id || '未提供广告组';
+    }
     if (key === 'ads')
       Object.assign(row, {
         sku: sku(s.productItemId, 'Ads'),

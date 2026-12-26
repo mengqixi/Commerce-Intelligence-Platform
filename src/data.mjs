@@ -26,6 +26,7 @@ export const dims = {
   device: '设备',
   date: '日期',
   camp: '广告系列',
+  adGroup: '广告组',
   network: '广告网络',
   group: '广告组',
   hour: '投放小时',

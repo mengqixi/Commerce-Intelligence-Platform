@@ -28,6 +28,7 @@ Object.assign(dims, {
   availability: '当前供货',
   shopping: '当前购物广告审核',
   category: '商品类目',
+  adGroup: '广告组',
 });
 function periodForDay(date) {
   const d = new Date(date).getUTCDay(),
@@ -258,8 +259,25 @@ async function coverage() {
   const [m, keys] = await storage(['manifest', '*']);
   manifest = m || {};
   const set = new Set(keys);
-  const have = new Set(Object.keys(manifest.index || {}).filter((d) => set.has(d)));
-  memory.missing = days(start, cutoff()).filter((d) => !have.has(d));
+  const have = new Set();
+  const missingGroups = new Set();
+  for (const date of Object.keys(manifest.index || {})) {
+    if (!set.has(date)) continue;
+    const raw = await storage([date]);
+    let day;
+    try {
+      day = await unpack(raw[0]);
+    } catch {}
+    if (!day?.date || day.date !== date || !day.rows) continue;
+    const validRows = tables
+      .filter((k) => k !== 'adGroup')
+      .every((k) => Array.isArray(day.rows[k]));
+    if (!validRows || (await digest(JSON.stringify(day.rows))) !== manifest.index[date].hash) continue;
+    have.add(date);
+    if (!Array.isArray(day.rows.adGroup)) missingGroups.add(date);
+  }
+  memory.adGroupMissing = missingGroups;
+  memory.missing = days(start, cutoff()).filter((d) => !have.has(d) || missingGroups.has(d));
   return have;
 }
 async function sync(force = false, c = identity, remember) {
@@ -281,7 +299,8 @@ async function sync(force = false, c = identity, remember) {
     if (c) {
       const have = await coverage(),
         end = cutoff(),
-        plan = ranges(start, end, force ? new Set() : have);
+        complete = new Set([...have].filter((date) => !memory.adGroupMissing?.has(date))),
+        plan = ranges(start, end, force ? new Set() : complete);
       let api;
       if (plan.length || remember !== undefined) {
         status('正在连接 Google…');
@@ -389,7 +408,7 @@ async function report(from, to, rawTable) {
         if (
           !day ||
           day.date !== date ||
-          tables.some((k) => !Array.isArray(day.rows[k])) ||
+          tables.filter((k) => k !== 'adGroup').some((k) => !Array.isArray(day.rows[k])) ||
           (await digest(JSON.stringify(day.rows))) !== index.index[date].hash
         )
           throw Error();
@@ -399,6 +418,9 @@ async function report(from, to, rawTable) {
         memory.fresh?.();
         throw Error(date + ' 缓存缺失或损坏，请重新打开补齐。');
       }
+      // 0.5.7 snapshots do not have the adGroup table. Their original hash
+      // remains valid, so show the existing data while the next sync fills it.
+      if (!Array.isArray(day.rows.adGroup)) day.rows.adGroup = [];
       if (rawTable) {
         for (const r of day.rows[rawTable]) data[rawTable].push(r);
         continue;

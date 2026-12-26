@@ -41,6 +41,8 @@ const labels = {
   position: '平均排名',
   'campaign.name': '广告系列',
   'campaign.id': '系列 ID',
+  'ad_group.name': '广告组',
+  'ad_group.id': '广告组 ID',
   'segments.date': '日期',
   'segments.device': '设备',
   'segments.hour': '时段',
@@ -62,6 +64,7 @@ const labels = {
 const plans = {
   camp: ['campaign', 'campaign.name'],
   hour: ['campaign', 'segments.hour'],
+  adGroup: ['ad_group', 'ad_group.name'],
   region: ['geographic_view', 'segments.geo_target_region'],
   term: ['search_term_view', 'search_term_view.search_term'],
   placement: ['performance_max_placement_view', 'performance_max_placement_view.placement'],
@@ -87,11 +90,16 @@ async function metadata(platform, resource, api) {
       metrics: ['clicks', 'impressions', 'ctr', 'position'],
     };
   const data = await api.ads('https://googleads.googleapis.com/v24/googleAdsFields/' + resource);
+  const related =
+    resource === 'ad_group' || resource === 'shopping_performance_view'
+      ? ['ad_group.name', 'ad_group.id']
+      : [];
   return {
     dims: [
       ...new Set([
         'campaign.name',
         'campaign.id',
+        ...related,
         ...Object.values(plans)
           .filter(([v]) => v === resource)
           .map(([, d]) => d),
