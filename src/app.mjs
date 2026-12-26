@@ -1,3 +1,4 @@
+import { thumbnail } from './product-images.mjs';
 import { icon as I, bag } from './art.mjs';
 import { freshness, rawView } from './raw-view.mjs';
 import {
@@ -19,6 +20,9 @@ import { LineChart, PieChart } from 'echarts/charts';
 import { TooltipComponent, GridComponent } from 'echarts/components';
 use([LineChart, PieChart, SVGRenderer, TooltipComponent, GridComponent]);
 import { prepare, liveDefaults, sourceNote, sourcePanel, dailyAds, organic, span } from './live.mjs';
+document.addEventListener('error', (e) => {
+  if (e.target.matches?.('img.product-thumb')) e.target.remove();
+}, true);
 const local = window.__local;
 if (local) Object.assign(D, local.names);
 const live = Boolean(window.__report);
@@ -56,6 +60,14 @@ const isAccount = (page) => live && page === 'home';
 const isOrganic = (page) => live && organic(page);
 const isBucket = (page) => live && dailyAds(page);
 const insightTabs = (...ids) => ids.map((id) => [id, local.reports[id].title]);
+const reportIcons = {
+  sales: 'ShoppingCart', product: 'Megaphone', catalog: 'Package', home: 'LayoutDashboard', orders: 'BookOpen',
+  camp: 'Megaphone', adGroup: 'Layers', hour: 'Clock3', region: 'MapPin', placement: 'Monitor',
+  term: 'Search', age: 'UsersRound', pivot: 'TableProperties', site: 'Filter', channels: 'ChartPie',
+  origins: 'Globe2', arrivals: 'MousePointerClick', devices: 'Smartphone', best: 'TrendingUp',
+  brands: 'Bookmark', rivals: 'UsersRound', benchmark: 'Coins', suggested: 'Wallet', exposure: 'Eye',
+  diagnosis: 'ListFilter', organic: 'ChartSpline', query: 'Search', page: 'BookOpen',
+};
 const modules = [
   [
     local ? '经营分析' : '经营总览',
@@ -77,7 +89,6 @@ const modules = [
     'Megaphone',
     [
       ['camp', '广告系列'],
-      ...(local ? [['adGroup', '广告组']] : []),
       ['hour', '投放时段'],
       ['region', '投放地区'],
       ['placement', '展示位置'],
@@ -134,6 +145,8 @@ const toolsStart = modules.findIndex((m) => ['tracking', 'saved', 'source'].incl
 const pages = Object.fromEntries(
   modules.flatMap(([header, icon, tabs]) => tabs.map(([id, title]) => [id, { title, header, icon, tabs }])),
 );
+// Keep the ad_group resource accessible to saved queries without a second tab.
+if (local) pages.adGroup = { ...pages.camp, title: '广告组' };
 const overviewColumns = ['sales', 'buys', 'cost', 'value', 'roas'];
 const overviewRows = [...db.site, ...(live ? db.reports.hour : db.ads)]; // independent measures, no per-order allocation or join
 const defaults = () => ({
@@ -206,7 +219,7 @@ const sel = (id, options, v, tip = '') =>
     })
     .join('')}</select>${I('ChevronDown', 14)}</span>`;
 const metricSelect = (id, keys, v) =>
-  sel(
+  keys.length <= 1 ? '' : sel(
     id,
     keys.map((k) => [k, M[k]]),
     v,
@@ -230,17 +243,22 @@ function modal(title, html, action = '', cta = '应用') {
   if (!el.open) el.showModal();
 }
 function go(page, configure = false) {
+  if (state.customOrigin && !configure) {
+    state.shopSource = state.previousShopSource;
+    delete state.previousShopSource;
+  }
   const s = state;
   history = [];
   s.page = page;
   s.apiFields = configure === 'api' || configure === 'customApi';
-  s.customOrigin = configure === 'customApi';
-  if (configure !== 'customApi') {
+  s.customOrigin = configure === 'customApi' || configure === 'shop';
+  if (s.customOrigin) s.previousShopSource = s.shopSource;
+  else {
     delete s.customFields;
     delete s.customSource;
     delete s.customReportTitle;
   }
-  s.openFields = configure === 'api' || configure === 'catalog';
+  s.openFields = ['api', 'catalog', 'customApi'].includes(configure);
   s.openShopFields = configure === 'shop';
   if (configure) {
     s.shopSource = configure === 'shop';
@@ -276,6 +294,7 @@ function query() {
     site = p === 'site' || p === 'sales',
     home = p === 'home',
     key = p === 'age' ? s.aud : p === 'keyword' ? 'term' : p,
+    merged = local && (p === 'camp' || p === 'adGroup'),
     seo = isOrganic(p),
     series = key in db.reports,
     only = p === 'placement',
@@ -301,7 +320,8 @@ function query() {
       : live && ['camp', 'adGroup', 'hour'].includes(p)
         ? [
             ...(p === 'hour' ? ['hour', 'weekday'] : []),
-            ...(p === 'adGroup' ? ['adGroup'] : ['camp']),
+            'camp',
+            ...(merged ? ['adGroup'] : []),
             'device',
             'date',
           ]
@@ -321,18 +341,22 @@ function query() {
     if (site || (!series && !home))
       dimensions.push('brand', 'gcolor', 'availability', 'shopping', 'category');
   }
-  const data = home ? overviewRows : site ? db.site : series ? db.reports[key] : db.ads;
-  const avail = uniq(data.map((r) => r.camp).filter(Boolean));
+  const base = merged ? db.reports.camp : home ? overviewRows : site ? db.site : series ? db.reports[key] : db.ads;
+  const groupRows = merged ? db.reports.adGroup || [] : base;
+  const avail = uniq(base.map((r) => r.camp).filter(Boolean));
   const hasProduct = !series && !isAccount(p);
   const hasDevice = !series || (live && ['camp', 'adGroup', 'hour'].includes(p));
   const activeCamp = !home && avail.includes(s.camp) ? s.camp : '';
   const availGroups = uniq(
-    data
-      .filter((r) => !activeCamp || r.camp === activeCamp)
+    groupRows
+      .filter((r) => !(activeCamp || s.filters.camp) || r.camp === (activeCamp || s.filters.camp))
       .map((r) => r.adGroup)
       .filter(Boolean),
   );
   const activeGroup = !home && availGroups.includes(s.adGroup) ? s.adGroup : '';
+  // A campaign may have no ad_group rows. Never sum both levels together.
+  const grouped = merged && !!(activeGroup || s.dimensions.includes('adGroup') || s.filters.adGroup);
+  const data = grouped ? groupRows : base;
   const valid = data.filter(
     (r) =>
       (!hasProduct || !s.skus.length || s.skus.includes(r.sku)) &&
@@ -364,6 +388,8 @@ function query() {
     availGroups,
     activeCamp,
     activeGroup,
+    merged,
+    grouped,
     active,
     prev,
     len,
@@ -390,7 +416,7 @@ function dateCaption(s, short = false) {
 }
 function shell() {
   const s = state,
-    p = pages[s.page],
+    p = pages[s.customOrigin ? 'custom' : s.page],
     insight = local?.reports[s.page],
     extra = ['saved', 'source', 'catalog', 'tracking', 'custom'].includes(s.page) || insight?.snapshot;
   const link = ([title, ic, tabs]) =>
@@ -413,10 +439,12 @@ function shell() {
     `${b('toggle', I('PanelLeft', 18), '', 'ghost')}<h1>${p.header}</h1>${local ? '' : `<span class="badge ${live ? 'connected' : ''}"><i></i>${live ? '离线 · 美西' : '模拟数据'}</span>`}<div class="grow"></div>${actions}`;
   $('#heading').innerHTML =
     p.tabs.length > 1
-      ? `<div class="tabs" role="group" aria-label="${p.header}">${p.tabs.map(([id, title]) => `<button class="tab" data-act="nav" data-v="${id}" aria-pressed="${s.page === id}">${title}</button>`).join('')}</div>`
+      ? `<div class="tabs" role="group" aria-label="${p.header}">${p.tabs.map(([id, title]) => `<button class="tab" data-act="nav" data-v="${id}" aria-pressed="${(s.page === 'adGroup' ? 'camp' : s.page) === id}">${local && reportIcons[id] ? I(reportIcons[id], 15) : ''}${title}</button>`).join('')}</div>`
       : '';
   if (local) {
-    if (local.shop && ['home', 'sales', 'catalog'].includes(s.page)) {
+    if (s.customOrigin && (s.customSource === 'Shopify' || local.shopOnly)) {
+      $('#heading').innerHTML = b('backCustom', '返回自定义', 'ArrowLeft', 'ghost');
+    } else if (!s.customOrigin && local.shop && ['home', 'sales', 'catalog'].includes(s.page)) {
       $('#heading').insertAdjacentHTML(
         'beforeend',
         `<div class="shopSource" role="group" aria-label="报表来源"><button data-act="sourceChoice" data-v="google" aria-pressed="${!usingShop()}">${I(s.page === 'catalog' ? 'Package' : 'Database', 14)}${s.page === 'home' ? 'GA4 与广告' : s.page === 'catalog' ? 'Merchant Center' : 'GA4'}</button><button data-act="sourceChoice" data-v="shop" aria-pressed="${usingShop()}">${I('ShoppingBag', 14)}Shopify</button></div>`,
@@ -457,8 +485,13 @@ function filterBar() {
     ? `<label>设备</label>${sel('device', [['', '全部设备'], ...devices], s.device, '设备')}`
     : '';
   const campaigns = live ? x.avail : camps.filter((t) => x.avail.includes(t));
-  const groups = x.availGroups || [];
-  return `<section class="filters">${chooser}${devicePicker}${x.site || x.home || x.seo ? '' : `<label>广告系列</label>${sel('camp', [['', '全部系列'], ...campaigns], x.activeCamp, '广告系列')}${groups.length ? `<label>广告组</label>${sel('adGroup', [['', '全部广告组'], ...groups], x.activeGroup, '广告组')}` : ''}`}${
+  const groups = x.availGroups;
+  const groupPicker = groups.length
+    ? sel('adGroup', [['', '全部广告组'], ...groups], x.activeGroup, '广告组')
+    : x.merged
+      ? '<span class="select"><select id="adGroup" aria-label="广告组" disabled><option value="">暂无广告组</option></select></span>'
+      : '';
+  return `<section class="filters">${chooser}${devicePicker}${x.site || x.home || x.seo ? '' : `<label>广告系列</label>${sel('camp', [['', '全部系列'], ...campaigns], x.activeCamp, '广告系列')}${groupPicker}`}${
     s.page === 'age'
       ? sel(
           'aud',
@@ -638,13 +671,13 @@ function chartArea() {
   const s = state,
     x = ctx;
   const dim =
-      local && s.pieDim && x.dimensions.includes(s.pieDim)
+      local && s.pieDim && x.dimensions.includes(s.pieDim) && !(x.merged && !x.grouped && s.pieDim === 'adGroup')
         ? s.pieDim
         : x.seo
           ? 'date'
           : x.site || !x.series
             ? 'device'
-            : state.page === 'adGroup'
+            : x.grouped
               ? 'adGroup'
               : 'camp',
     list = groupBy(x.active, [dim])
@@ -661,7 +694,7 @@ function chartArea() {
     local
       ? sel(
           'pieDim',
-          x.dimensions.map((d) => [d, D[d]]),
+          x.dimensions.filter((d) => !x.merged || x.grouped || d !== 'adGroup').map((d) => [d, D[d]]),
           dim,
           '占比维度',
         )
@@ -734,7 +767,14 @@ function cell(k, v, items) {
     if (live) {
       const variants = k === 'sku' ? uniq(items.map((item) => item.color)) : [];
       const variant = variants.length === 1 ? variants[0] : variants.length ? '多种规格' : '';
-      return `<div class="item"><div><b title="${esc(p.name)}">${esc(p.name)}</b><small>${esc(v)}${variant ? ' · ' + esc(variant) : ''}</small></div></div>`;
+      let image = thumbnail(k === 'sku' ? v : items[0]?.sku, esc);
+      if (!image && k === 'spu') {
+        for (const sku of uniq(items.map((r) => r.sku))) {
+          image = thumbnail(sku, esc);
+          if (image) break;
+        }
+      }
+      return `<div class="item">${image}<div><b title="${esc(p.name)}">${esc(p.name)}</b><small>${esc(v)}${variant ? ' · ' + esc(variant) : ''}</small></div></div>`;
     }
     return `<div class="item">${bag(p, k === 'spu')}<div><b>${p.name}${k === 'sku' ? ' · ' + p.color : ''}</b><small>${v}${k === 'spu' ? '　' + uniq(ctx.active.filter((x) => x.spu === v).map((x) => x.sku)).length + ' 个 SKU' : ''}</small></div></div>`;
   }
@@ -786,8 +826,8 @@ function table() {
           `<td class="${m === 'roas' ? 'roas' : ''}">${m === 'roas' ? '<span>' : ''}${fmt(m, a[m])}${m === 'roas' ? '</span>' : ''}</td>`,
       )
       .join('');
-  return `<section class="list"><div class="boxhead"><h2>${isOverview ? (live ? '经营明细' : '商品表现') : pagesTitle()}<small>${rows.length} 组</small></h2>${!isAccount(s.page) && ['home', 'sales', 'product', 'site'].includes(s.page) ? `<div class="levels" role="group" aria-label="商品层级">${['spu', 'sku'].map((k, i) => `<button data-act="level" data-v="${k}" aria-pressed="${s.dimensions.length === 1 && s.dimensions[0] === k}">${i ? '按 SKU' : '按款式'}</button>`).join('')}</div>` : ''}<div class="grow"></div>${b('filter', '筛选', 'ListFilter', 'sm')}${b('dims', '维度', 'Grid2X2', 'sm')}${b('cols', '指标', 'SlidersHorizontal', 'sm')}</div>
- ${s.page === 'pivot' || s.dimensions.length > 1 ? `<div class="dimrow">分组顺序 ${s.dimensions.map((k) => `<span>${D[k]}</span>`).join(I('ChevronRight', 13))} ${b('dims', '添加维度', 'Plus', 'ghost')}</div>` : ''}
+  return `<section class="list"><div class="boxhead"><h2>${isOverview ? (live ? '经营明细' : '商品表现') : pagesTitle()}<small>${rows.length} 组</small></h2>${!isAccount(s.page) && ['home', 'sales', 'product', 'site'].includes(s.page) ? `<div class="levels" role="group" aria-label="商品层级">${['spu', 'sku'].map((k, i) => `<button data-act="level" data-v="${k}" aria-pressed="${s.dimensions.length === 1 && s.dimensions[0] === k}">${i ? '按 SKU' : '按款式'}</button>`).join('')}</div>` : ''}<div class="grow"></div>${b('filter', '筛选', 'ListFilter', 'sm')}${local ? '' : b('dims', '维度', 'Grid2X2', 'sm') + b('cols', '指标', 'SlidersHorizontal', 'sm')}</div>
+ ${s.page === 'pivot' || s.dimensions.length > 1 ? `<div class="dimrow">分组顺序 ${s.dimensions.map((k) => `<span>${D[k]}</span>`).join(I('ChevronRight', 13))}</div>` : ''}
  <div class="scroller"><table><thead><tr>${header.map((k) => `<th><button data-act="sort" data-v="${k}">${D[k] || M[k]} ${k === s.sort ? (s.asc ? '↑' : '↓') : I('ArrowUpDown', 12)}</button></th>`).join('')}<th>详情</th></tr></thead><tbody>${rows
    .slice(pageNo * 10, pageNo * 10 + 10)
    .map(
@@ -796,9 +836,10 @@ function table() {
    )
    .join(
      '',
-   )}<tr class="total"><td colspan="${s.dimensions.length}">合计</td>${values(x.a)}<td></td></tr></tbody></table></div><div class="pager"><small>点击行查看明细 · ${x.seo ? 'Google Search Console' : x.home ? '站内销售与广告归因分列统计' : x.site ? '全站商品行为' : x.series ? '广告系列汇总' : '商品广告表现'}</small><div class="grow"></div>${pages > 1 ? b('prev', I('ArrowLeft', 14), '', 'sm') + ` ${pageNo + 1} / ${pages} ` + b('next', I('ArrowRight', 14), '', 'sm') : ''}</div></section>`;
+   )}<tr class="total"><td colspan="${s.dimensions.length}">合计</td>${values(x.a)}<td></td></tr></tbody></table></div><div class="pager"><small>点击行查看明细 · ${x.seo ? 'Google Search Console' : x.home ? '站内销售与广告归因分列统计' : x.site ? '全站商品行为' : x.grouped ? '广告组汇总' : x.series ? '广告系列汇总' : '商品广告表现'}</small><div class="grow"></div>${pages > 1 ? b('prev', I('ArrowLeft', 14), '', 'sm') + ` ${pageNo + 1} / ${pages} ` + b('next', I('ArrowRight', 14), '', 'sm') : ''}</div></section>`;
 }
 function pagesTitle() {
+  if (ctx.merged) return ctx.grouped ? '广告组明细' : '系列明细';
   return {
     organic: '自然搜索趋势',
     query: '自然搜索词',
@@ -916,45 +957,42 @@ function customQuery(root) {
   try {
     savedCustom = JSON.parse(localStorage.getItem(customKey) || '{}');
   } catch {}
-  const initialSource = Object.hasOwn(sources, savedCustom.source) ? savedCustom.source : Object.keys(sources)[0];
-  root.innerHTML = `<section class="special"><div class="picker"><span class="field-tool">${I('Database', 15)}</span>${sel('querySource', Object.keys(sources), initialSource, '数据来源')}<span class="field-tool">${I('TableProperties', 15)}</span><select id="queryReport" aria-label="报表"></select><button class="primary" id="configureQuery">${I('SlidersHorizontal', 15)}选择字段</button></div></section>`;
-  // Keep pre-upgrade views accessible only on devices that already have them.
-  if (store.length)
-    root.insertAdjacentHTML('beforeend', `<details class="special"><summary>${I('Bookmark', 15)}已保存的查询</summary>${viewRows()}</details>`);
-  const source = $('#querySource'),
-    report = $('#queryReport');
+  const providers = { Shopify: 'ShoppingBag', 'Google Ads': 'Megaphone', GA4: 'ChartSpline', GSC: 'Search', GMC: 'Package' };
+  const reportTitle = (source, id) => source === 'Shopify'
+    ? ({ home: '销售日报', catalog: '商品库存' }[id] || pages[id].title)
+    : id === 'exposure' ? '展示表现' : pages[id].title;
+  root.innerHTML = `<section class="query-menu" aria-label="按平台选择报表">
+    ${Object.entries(sources).map(([source, ids]) =>
+      `<div class="query-row"><h2>${I(providers[source], 18)}${source}</h2>
+       <div>${ids.map((id) => `<button data-source="${source}" data-report="${id}"
+         ${source === savedCustom.source && id === savedCustom.report ? 'aria-current="true"' : ''}>
+         ${I(reportIcons[id], 16)}${reportTitle(source, id)}</button>`).join('')}</div></div>`
+    ).join('')}
+  </section>`;
+  root.querySelector('.query-menu').onclick = (event) => {
+    const button = event.target.closest('[data-report]');
+    if (!button) return;
+    const { source, report } = button.dataset;
+    try {
+      localStorage.setItem(customKey, JSON.stringify({ source, report }));
+    } catch {}
+    state.customSource = source;
+    state.customReportTitle = reportTitle(source, report);
+    state.customFields = null;
+    go(report, source === 'Shopify' ? 'shop' : 'customApi');
+  };
+  // Legacy views and field selections share a list, but retain their original formats.
   const profiles = readCustomProfiles();
-  if (profiles.length)
+  if (store.length || profiles.length)
     root.insertAdjacentHTML(
       'beforeend',
-      `<section class="special"><div class="boxhead"><h2>${I('Bookmark', 17)}已保存的自定义</h2><small>${profiles.length} 个方案</small></div>${profiles
+      `<details class="special saved-queries" ${profiles.length ? 'open' : ''}><summary>${I('Bookmark', 17)}已保存的查询<small>${profiles.length + store.length}</small>${I('ChevronDown', 15)}</summary>${profiles
         .map(
           (p, i) =>
             `<div class="saved"><strong>${esc(p.name)}</strong><small>${esc(p.source)} · ${esc(p.reportTitle || pages[p.report]?.title || p.report)}</small><div class="grow"></div>${b('openCustomProfile', '打开', 'FolderOpen', '', i)}${b('deleteCustomProfile', '删除', 'Trash2', 'ghost', i)}</div>`,
         )
-        .join('')}</section>`,
+        .join('')}${viewRows()}</details>`,
     );
-  source.onchange = () => {
-    report.replaceChildren(...sources[source.value].map((id) => new Option(pages[id].title, id)));
-    const preferred = source.value === savedCustom.source ? savedCustom.report : '';
-    if (preferred && sources[source.value].includes(preferred)) report.value = preferred;
-    try {
-      localStorage.setItem(customKey, JSON.stringify({ source: source.value, report: report.value }));
-    } catch {}
-  };
-  report.onchange = () => {
-    try {
-      localStorage.setItem(customKey, JSON.stringify({ source: source.value, report: report.value }));
-    } catch {}
-  };
-  source.onchange();
-  $('#configureQuery').onclick = () =>
-    (() => {
-      state.customSource = source.value;
-      state.customReportTitle = pages[report.value]?.title || report.value;
-      state.customFields = null;
-      go(report.value, source.value === 'Shopify' ? 'shop' : 'customApi');
-    })();
   root.querySelectorAll('[data-act="openCustomProfile"]').forEach((button) => {
     button.onclick = () => {
       const profile = readCustomProfiles()[Number(button.dataset.v)];
@@ -978,7 +1016,7 @@ function customQuery(root) {
 }
 function draw(retain = false) {
   const revision = ++renderVersion;
-  if (local) local.refreshRaw = local.reloadInsight = undefined;
+  if (local) local.refreshRaw = local.activeInsight = undefined;
   if (
     local &&
     !usingShop() &&
@@ -990,7 +1028,7 @@ function draw(retain = false) {
         ? state.from - (state.to - state.from + 1)
         : state.from;
     if (from < db.from || state.to > db.to) {
-      $('#content').innerHTML = '<section class="empty">正在读取本机历史…</section>';
+      $('#content').replaceChildren();
       local
         .report(from, state.to)
         .then((next) => {
@@ -1012,7 +1050,7 @@ function draw(retain = false) {
   $('#side').scrollTop = navScroll;
   if (state.page === 'tracking' && local?.tracking) return local.tracking.view($('#content'), esc);
   if (local && state.page === 'custom') return customQuery($('#content'));
-  if (local?.reports[state.page] && !local.shopOnly)
+  if (local?.reports[state.page] && !state.apiFields && !local.shopOnly)
     return local.insightView(
       $('#content'),
       state.page,
@@ -1043,19 +1081,11 @@ function draw(retain = false) {
       : `<section class="empty"><h2>连接 Google 后查看</h2>请在「数据来源」配置授权</section>`;
     return;
   }
-  if (local && state.page === 'catalog') {
-    local.fields($('#content'), state, dates);
-    return;
-  }
-  if (local && state.apiFields && state.customOrigin) {
+  if (local && (state.page === 'catalog' || state.apiFields)) {
     local.fields($('#content'), state, dates);
     return;
   }
   ctx = query();
-  if (local && state.apiFields) {
-    local.fields($('#content'), state, dates);
-    return;
-  }
   const expanded = ctx.home || state.chartsOpen;
   const area = expanded ? chartArea() : null;
   const reveal = ctx.home
@@ -1064,12 +1094,12 @@ function draw(retain = false) {
 
   $('#content').innerHTML =
     (local
-      ? `<div id="localOptions">${b('dims', '组合维度', 'Grid2X2', 'sm')}${b('cols', '选择指标', 'SlidersHorizontal', 'sm')}${b('apiFields', 'API 字段', 'Database', 'sm')}</div>`
+      ? `<div id="localOptions">${b('dims', '组合维度', 'Grid2X2', 'sm')}${ctx.only ? '' : b('cols', '选择指标', 'SlidersHorizontal', 'sm')}${b('apiFields', 'API 字段', 'Database', 'sm')}</div>`
       : '') +
     filterBar() +
     (ctx.active.length
       ? cards() + special() + matrix() + reveal + (area?.html || '') + table()
-      : `<section class="empty">${I('Search', 32)}<h2>没有匹配的记录</h2><p>${live ? ctx.only ? '所选范围没有 PMax 展示位置记录，此报表仅提供曝光量。' : '所选范围暂无可用数据，请切换系列或扩大日期范围。' : '当前样本不包含所选组合，试试其他商品、系列或日期。'}</p>${live ? b('allDates', '查看全部日期', 'CalendarDays', 'date-action') : ''}${b('reset', '重置筛选', 'RefreshCcw', 'primary')}</section>`);
+      : `<section class="empty">${I('Search', 32)}<h2>没有匹配的记录</h2><p>${live ? ctx.only ? '所选范围没有 PMax 展示位置记录，此报表仅提供曝光量。' : '所选范围暂无可用数据，请切换系列或扩大日期范围。' : '当前样本不包含所选组合，试试其他商品、系列或日期。'}</p>${live ? b('allDates', '查看全部日期', 'CalendarDays', 'date-action') : ''}</section>`);
   if (ctx.active.length) area?.paint();
   else rows = [];
 }
@@ -1139,8 +1169,18 @@ function datesModal() {
   if (local)
     $('dialog .mbody').insertAdjacentHTML(
       'beforeend',
-      `<div class="date-extra"><label>最近 <input type="number" id="periodDays" min="1" max="${dates.length}" value="${to - from + 1}"> 天</label>${b('customPeriod', '应用', '', 'sm')}</div><label class="default-period"><input type="checkbox" id="defaultPeriod">设为默认范围</label>`,
+      `<div class="date-extra"><label>最近 <input type="number" id="periodDays" min="1" max="${dates.length}" value="${to === dates.length - 1 ? to - from + 1 : ''}"> 天</label></div><label class="default-period"><input type="checkbox" id="defaultPeriod">设为默认范围</label>`,
     );
+  const recent = $('#periodDays');
+  if (recent) {
+    recent.oninput = () => {
+      if (recent.value && recent.validity.valid) act('period', recent.valueAsNumber);
+    };
+    $('#from').oninput = $('#to').oninput = () => {
+      const start = dates.indexOf($('#from').value);
+      recent.value = start >= 0 && $('#to').value === dates.at(-1) ? dates.length - start : '';
+    };
+  }
 }
 function download() {
   if (!rows.length) return toast('当前没有可导出的记录');
@@ -1263,24 +1303,12 @@ function act(a, v) {
       break;
     case 'insightFields':
       s.apiFields = true;
-      s.customOrigin = true;
-      s.customSource = local.reports[s.page]?.dimension ? 'GA4' : 'GMC';
+      s.openFields = true;
       s.customReportTitle = pages[s.page]?.title || s.page;
       s.customFields = null;
       break;
     case 'backCustom':
-      s.apiFields = false;
-      s.customOrigin = false;
-      delete s.customFields;
-      delete s.customSource;
-      delete s.customReportTitle;
-      s.page = 'custom';
-      break;
-    case 'customPeriod': {
-      const n = Number($('#periodDays').value);
-      if (!Number.isInteger(n) || n < 1 || n > calendar().dates.length) return toast('请输入范围内的天数');
-      return act('period', n);
-    }
+      return go('custom');
     case 'close':
       return close();
     case 'nav':
@@ -1337,9 +1365,11 @@ function act(a, v) {
       const { dates } = calendar();
       $('#from').value = dates[dates.length - Number(v)];
       $('#to').value = dates.at(-1);
+      if ($('#periodDays')) $('#periodDays').value = v;
       return;
     }
     case 'dateApply': {
+      if (local && !$('#periodDays').validity.valid) return toast('请输入范围内的天数');
       const { dates } = calendar();
       const f = dates.indexOf($('#from').value),
         t = dates.indexOf($('#to').value);
@@ -1366,6 +1396,7 @@ function act(a, v) {
     case 'reset': {
       const p = s.page;
       state = defaults();
+      if (local) Object.assign(state, { shopSource: s.shopSource, shopRange: s.shopRange, from: s.from, to: s.to });
       return go(p);
     }
     case 'save':
@@ -1550,7 +1581,10 @@ document.addEventListener('change', (e) => {
     if (id === 'device' || id === 'camp' || id === 'adGroup') {
       delete state.filters[id];
       history = [];
-      if (id === 'camp') state.adGroup = '';
+      if (id === 'camp') {
+        state.adGroup = '';
+        delete state.filters.adGroup;
+      }
     }
   } else return;
   draw();

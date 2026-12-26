@@ -53,6 +53,7 @@ if (local) {
     .map((host) => `https://${host}.googleapis.com`)
     .join(' ');
   output = page
+    .replace('img-src data: blob:', 'img-src data: blob: https://cdn.shopify.com')
     .replace("connect-src 'none'", `connect-src ${origins}; form-action 'none'; object-src 'none'`)
     .replace('</style>', () => read('src/local.css') + '</style>')
     .replace('正在加载本地模拟数据…', '正在读取本机数据…')

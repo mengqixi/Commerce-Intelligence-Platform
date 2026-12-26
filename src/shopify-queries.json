@@ -1,6 +1,6 @@
 {
   "profile": "query { shop { id createdAt currencyCode ianaTimezone } currentAppInstallation { accessScopes { handle } } }",
   "sales": "query($q:String!) { shopifyqlQuery(query:$q) { parseErrors tableData { columns { name } rows } } }",
-  "inventory": "query($after:String) { productVariants(first:100, after:$after) { pageInfo { hasNextPage endCursor } nodes { id sku title price inventoryQuantity inventoryItem { tracked } product { id title vendor status } } } }",
+  "inventory": "query($after:String) { productVariants(first:100, after:$after) { pageInfo { hasNextPage endCursor } nodes { id sku title price inventoryQuantity inventoryItem { tracked } media(first:1) { nodes { preview { image { url } } } } product { id title vendor status featuredMedia { preview { image { url } } } } } } }",
   "orders": "query($q:String!, $after:String) { orders(first:100, sortKey:CREATED_AT, query:$q, after:$after) { pageInfo { hasNextPage endCursor } nodes { createdAt name currentTotalPriceSet { shopMoney { amount currencyCode } } currentSubtotalLineItemsQuantity displayFinancialStatus displayFulfillmentStatus cancelledAt test } } }"
 }

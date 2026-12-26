@@ -191,6 +191,12 @@ for (const engine of [chromium, webkit]) {
     await p.click('[data-v=home]');
     await p.click('[data-v=orders]');
     await p.click('[data-act=dates]');
+    assert.equal(await p.getByRole('button', { name: '应用', exact: true }).count(), 1);
+    await p.fill('#periodDays', '10');
+    assert.equal(await p.inputValue('#from'), '2027-01-02');
+    assert.equal(await p.inputValue('#to'), '2027-01-11');
+    await p.fill('#to', '2027-01-10');
+    assert.equal(await p.inputValue('#periodDays'), '');
     await p.click('[data-act=period]:last-child');
     await p.check('#defaultPeriod');
     await p.click('.mfoot .primary');
@@ -245,6 +251,15 @@ for (const engine of [chromium, webkit]) {
     await p.click('#content details summary');
     await p.click('[data-act=openView]');
     assert.match(await p.locator('[data-act=dates]').innerText(), /2026\/10\/01.*10\/10/);
+    await p.evaluate(() => localStorage.setItem('mqx-local-v1-custom-profiles', JSON.stringify([
+      { name: '测试方案', source: 'GA4', report: 'site' },
+    ])));
+    await p.click('[data-v=custom]');
+    assert.equal(await p.locator('.saved-queries').count(), 1);
+    assert.equal(await p.locator('.saved-queries .saved').count(), 2);
+    assert(await p.locator('[data-act=openCustomProfile]').isVisible());
+    assert(await p.locator('[data-act=openView]').isVisible());
+    await p.evaluate(() => localStorage.removeItem('mqx-local-v1-custom-profiles'));
     await p.reload();
     await p.waitForSelector('#shopLine svg');
     assert.match(await p.locator('[data-act=dates]').innerText(), /2026\/06\/03.*2027\/01\/11/);

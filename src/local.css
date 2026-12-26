@@ -105,31 +105,26 @@
 #localOptions button {
   min-height: 30px;
 }
-.fields #fieldList {
-  max-height: 330px;
-  overflow: auto;
-  background: #f5f9f8;
-  border-radius: 10px;
-  padding: 14px;
+.product-thumb {
+  object-fit: contain;
+  flex: none;
+  vertical-align: middle;
+  background: #f7f8f8;
+  border-radius: 6px;
+  margin-right: 9px;
 }
-.fields .choices {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(205px, 1fr));
-  max-height: none;
+.item > .product-thumb {
+  margin-right: 0;
 }
-.fields .choices label {
-  min-width: 0;
-  overflow-wrap: anywhere;
+.list table:has(.item > .product-thumb) .item:not(:has(.product-thumb)) {
+  padding-left: 49px;
 }
-.fields .choices small {
-  display: block;
-  color: var(--sub);
-  font-size: 11px;
+.raw table:has(td:first-child > .product-thumb) td:first-child:not(:has(.product-thumb)) {
+  padding-left: 67px;
 }
-.fields #pickedFields {
-  color: var(--g);
-  font-weight: 600;
-  margin: 10px 0;
+.internal[data-page="camp"] .filters #camp,
+.internal[data-page="camp"] .filters #adGroup {
+  width: clamp(152px, calc(50vw - 465px), 280px);
 }
 .fields td {
   max-width: 360px;
@@ -264,14 +259,8 @@
   color: #526e65;
   font-size: 12px;
 }
-.shopTools strong {
-  font-size: 15px;
-  color: #163b32;
-  margin-right: 6px;
-}
 .shopTools input {
-  width: 180px;
-  margin-left: auto;
+  width: 200px;
 }
 .shopTools,
 #shopFields {
@@ -526,8 +515,47 @@
   cursor: wait;
 }
 #heading .tabs {
-  gap: clamp(10px, 1.8vw, 26px);
+  gap: 4px clamp(10px, 1.4vw, 22px);
   flex-wrap: wrap;
+}
+.query-menu {
+  padding: 0 20px;
+}
+.query-row {
+  display: grid;
+  grid-template-columns: 128px 1fr;
+  padding: 18px 0;
+  align-items: start;
+}
+.query-row + .query-row {
+  border-top: 1px solid var(--border);
+}
+.query-row h2 {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  height: 36px;
+  font-size: 14px;
+}
+.query-row h2 svg {
+  color: var(--g);
+}
+.query-row > div {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(118px, 1fr));
+  gap: 8px;
+}
+.query-row button {
+  justify-content: start;
+  color: #39554e;
+  padding: 0 8px;
+  gap: 6px;
+}
+.query-row button[aria-current],
+.query-row button:hover {
+  color: var(--g);
+  background: var(--wash);
+  border-color: #acd8c7;
 }
 body[data-page='source'] #freshness {
   width: 100%;

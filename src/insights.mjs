@@ -1,3 +1,4 @@
+import { thumbnail } from './product-images.mjs';
 import { analytics, merchantAccount, digest, shift, cutoff } from './google.mjs';
 import { icon as I } from './art.mjs';
 
@@ -198,15 +199,18 @@ export async function readInsight(page, from, to, credential, account, login, st
   if (!chosen.length) throw Error('至少选择一个 API 字段');
   const selectedSpec = { ...spec, fields: Object.fromEntries(chosen.map((k) => [k, spec.fields[k]])) };
   const key =
-    'insight:2:' +
+    (options.fields ? 'insight:custom:2:' : 'insight:2:') +
     page +
     ':' +
     (spec.snapshot ? 'snapshot' : from + ':' + to) +
     ':' +
     chosen.join(',');
   const [saved] = await storage([key]);
+  if (saved) options.onCached?.(saved);
+  const pending = options.pending;
+  if (pending?.has(key)) return pending.get(key);
   if (!refresh && saved && (!spec.snapshot || saved.day === day)) return saved;
-  try {
+  async function request() {
     let result;
     if (spec.dimension) {
       const api = await login();
@@ -215,17 +219,55 @@ export async function readInsight(page, from, to, credential, account, login, st
       result.rows.sort((a, b) => Number(b.at(-1) || 0) - Number(a.at(-1) || 0));
     } else {
       if (!account || !credential) throw Error('请先连接 GMC 并同步商品目录');
-      const service = await merchantAccount(credential);
+      const service = await (options.merchant || merchantAccount)(credential);
       if ((await digest(service.account)) !== account) throw Error('GMC 账号已变更');
       result = await marketRows(selectedSpec, from, to, service);
     }
     const report = { ...result, day };
     await storage([], [[key, report]]);
     return report;
-  } catch (error) {
+  }
+  const task = request().catch((error) => {
     if (saved) return { ...saved, problem: error.message };
     throw error;
+  });
+  pending?.set(key, task);
+  try {
+    return await task;
+  } finally {
+    pending?.delete(key);
   }
+}
+
+// Each provider has one queue and one lazy sign-in per refresh. Custom selections
+// are deliberately absent from this list.
+export async function syncInsights(local, login, refreshAll, refreshCurrent) {
+  const from = local.dates[local.from], to = local.dates[local.to];
+  const failed = [];
+  const manualPage = refreshCurrent && local.activeInsight;
+  let ga, merchant;
+  const shared = {
+    login: () => (ga ??= login()),
+    merchant: (credential) => (merchant ??= merchantAccount(credential)),
+  };
+  async function run(analytics) {
+    const pages = Object.keys(reports).filter((key) => Boolean(reports[key].dimension) === analytics);
+    const current = local.activeInsight?.page;
+    if (pages.includes(current)) pages.unshift(...pages.splice(pages.indexOf(current), 1));
+    for (const page of pages) {
+      const active = local.activeInsight;
+      try {
+        const result = active?.page === page
+          ? await active.load(refreshAll || active === manualPage, shared)
+          : await local.insight(page, from, to, refreshAll, shared);
+        if (result?.problem) failed.push(page);
+      } catch {
+        failed.push(page);
+      }
+    }
+  }
+  await Promise.all([run(true), local.gmc?.account && run(false)]);
+  return failed;
 }
 export function insightView(root, page, from, to, local, esc) {
   const spec = reports[page],
@@ -237,7 +279,9 @@ export function insightView(root, page, from, to, local, esc) {
     note = panel.querySelector('small'),
     grid = panel.querySelector('.scroller'),
     pager = panel.lastElementChild;
+  panel.dataset.report = page;
   panel.dataset.range = from + '|' + to;
+  local.fresh();
   let rows = [],
     offset = 0,
     sort = -1,
@@ -251,8 +295,15 @@ export function insightView(root, page, from, to, local, esc) {
           ? v.toLocaleString('zh-CN', { maximumFractionDigits: 2 })
           : v;
   function paint() {
+    grid.hidden = pager.hidden = search.hidden = !rows.length;
+    if (!rows.length) {
+      grid.replaceChildren();
+      pager.replaceChildren();
+      return;
+    }
     const q = search.value.trim().toLowerCase();
     const active = rows.filter((r) => !q || r.join(' ').toLowerCase().includes(q));
+    if (offset >= active.length) offset = 0;
     if (sort >= 0)
       active.sort(
         (a, b) =>
@@ -260,7 +311,7 @@ export function insightView(root, page, from, to, local, esc) {
       );
     grid.innerHTML = `<table><thead><tr>${headers.map((h, i) => `<th><button data-column="${i}">${h}${sort === i ? (direction === 1 ? ' ↑' : ' ↓') : ''}</button></th>`).join('')}</tr></thead><tbody>${active
       .slice(offset, offset + 25)
-      .map((row) => `<tr>${row.map((v, i) => `<td>${esc(format(v, i))}</td>`).join('')}</tr>`)
+      .map((row) => `<tr>${row.map((v, i) => `<td>${keys[i] === 'title' ? thumbnail(row[keys.indexOf('offerId')], esc) : ''}${esc(format(v, i))}</td>`).join('')}</tr>`)
       .join('')}</tbody></table>`;
     pager.innerHTML =
       `${active.length} 条` +
@@ -287,33 +338,53 @@ export function insightView(root, page, from, to, local, esc) {
     offset = 0;
     paint();
   };
-  async function load(refresh) {
-    note.textContent = '正在读取…';
-    panel.dataset.loading = 'true';
-    try {
-      const result = await local.insight(page, from, to, refresh);
-      if (!panel.isConnected) return;
-      rows = result.rows;
-      offset = 0;
-      panel.dataset.date = spec.snapshot ? result.week || result.day : to;
-      panel.dataset.cutoff = spec.snapshot
-        ? (result.week ? '周榜日期 ' : '快照 ') + panel.dataset.date
-        : `数据截至 ${to} 23:59:59`;
-      note.textContent = result.problem
-        ? '已保留缓存 · ' + result.problem
-        : !rows.length
-          ? '平台暂未返回数据'
-          : result.warning
-            ? 'GA4 提示阈值、采样或合并。'
-            : '';
-      paint();
-    } catch (e) {
-      note.textContent = e.message;
-    } finally {
-      delete panel.dataset.loading;
-      if (panel.isConnected) local.fresh();
-    }
+  let loading;
+  function show(result) {
+    if (!panel.isConnected) return;
+    rows = result.rows;
+    panel.dataset.date = spec.snapshot ? result.week || result.day : to;
+    panel.dataset.cutoff = spec.snapshot
+      ? (result.week ? '周榜日期 ' : '快照 ') + panel.dataset.date
+      : `数据截至 ${to} 23:59:59`;
+    note.textContent = result.problem
+      ? '更新失败，已保留缓存 · ' + result.problem
+      : !rows.length
+        ? '平台暂未返回数据'
+        : result.warning ? 'GA4 提示阈值、采样或合并。' : '';
+    paint();
+    local.fresh();
   }
-  local.reloadInsight = () => panel.isConnected && !panel.dataset.loading && load(true);
+  function load(refresh, shared = {}) {
+    if (loading) return loading;
+    panel.dataset.loading = 'true';
+    const timer = setTimeout(() => {
+      if (!panel.dataset.cutoff && panel.isConnected) note.textContent = '首次同步中…';
+    }, 200);
+    let cached;
+    loading = local.insight(page, from, to, refresh, {
+      ...shared,
+      onCached(result) {
+        if (!panel.dataset.cutoff) {
+          cached = result;
+          show(result);
+        }
+      },
+    }).then((result) => {
+      if (result !== cached) show(result);
+      return result;
+    }).catch((error) => {
+      if (panel.isConnected) {
+        search.hidden = !rows.length;
+        note.textContent = '未能获取报表 · ' + error.message;
+      }
+      return { problem: error.message };
+    }).finally(() => {
+      clearTimeout(timer);
+      delete panel.dataset.loading;
+      loading = undefined;
+    });
+    return loading;
+  }
+  local.activeInsight = { page, load };
   load(false);
 }

@@ -1,4 +1,4 @@
-import { reports, insightView, readInsight } from './insights.mjs';
+import { reports, insightView, readInsight, syncInsights } from './insights.mjs';
 import { tracking } from './tracking.mjs';
 import { fields } from './fields.mjs';
 import { shopify } from './shopify.mjs';
@@ -44,6 +44,7 @@ function periodForDay(date) {
 const start = '2026-10-26',
   $ = (s) => document.querySelector(s);
 const keyName = 'mqx-local-v1',
+  pendingInsights = new Map(),
   memory = {};
 let db,
   identity,
@@ -290,7 +291,7 @@ async function coverage() {
       .every((k) => Array.isArray(day.rows[k]));
     if (!validRows || (await digest(JSON.stringify(day.rows))) !== manifest.index[date].hash) continue;
     have.add(date);
-    if (!Array.isArray(day.rows.adGroup)) missingGroups.add(date);
+    if (!Array.isArray(day.rows.adGroup) || !manifest.index[date].groupsPT) missingGroups.add(date);
   }
   memory.adGroupMissing = missingGroups;
   memory.missing = days(start, cutoff()).filter((d) => !have.has(d) || missingGroups.has(d));
@@ -298,8 +299,7 @@ async function coverage() {
 }
 async function sync(force = false, c = identity, remember) {
   if (working || memory.shop?.busy || memory.tracking?.busy) return;
-  const updateInsight =
-    ready && !memory.auto && !force && remember === undefined ? memory.reloadInsight : null;
+  const refreshCurrent = ready && !memory.auto && remember === undefined;
   working = true;
   shopStatus();
   memory.googleBusy = !!c;
@@ -308,6 +308,8 @@ async function sync(force = false, c = identity, remember) {
       ? memory.shop.sync({ force, manual: ready && !memory.auto })
       : null;
   let changed = false,
+    api,
+    failedReports = [],
     googleError = '',
     merchantError = '',
     directory;
@@ -315,9 +317,11 @@ async function sync(force = false, c = identity, remember) {
     if (c) {
       const have = await coverage(),
         end = cutoff(),
-        complete = new Set([...have].filter((date) => !memory.adGroupMissing?.has(date))),
-        plan = ranges(start, end, force ? new Set() : complete);
-      let api;
+        plan = ranges(start, end, force ? new Set() : have);
+      if (!force && memory.adGroupMissing.size) {
+        const skip = new Set(days(start, end).filter((date) => !memory.adGroupMissing.has(date)));
+        for (const [from, to] of ranges(start, end, skip, true)) plan.push([from, to, true]);
+      }
       if (plan.length || remember !== undefined) {
         status('正在连接 Google…');
         api = await connect(c);
@@ -329,7 +333,7 @@ async function sync(force = false, c = identity, remember) {
           if (remember) navigator.storage?.persist?.().catch(() => {});
         }
       }
-      if (force || memory.gmc?.date !== shift(end, 4)) {
+      if (force || !memory.gmc?.images || memory.gmc.date !== shift(end, 4)) {
         directory = (async () => {
           try {
             status('正在读取商品目录…');
@@ -345,15 +349,28 @@ async function sync(force = false, c = identity, remember) {
           memory.merchantError = merchantError;
         })();
       }
-      for (const [from, to] of plan) {
+      for (const [from, to, repairGroups] of plan) {
+        let previous;
+        if (repairGroups) {
+          status(`校准广告组美西日期 · ${from} 至 ${to}`);
+          previous = new Map();
+          const dates = days(from, to);
+          const entries = await storage(dates);
+          for (const [i, date] of dates.entries()) {
+            const day = await unpack(entries[i]);
+            if (day?.date !== date || (await digest(JSON.stringify(day.rows))) !== manifest.index[date].hash)
+              throw Error(date + ' 缓存已变更，请重新更新。');
+            previous.set(date, day);
+          }
+        }
         let n = 0;
         const report = () =>
           status(`同步 ${from}${from !== to ? ' 至 ' + to : ''} · ${n}/${tables.length} 张表`);
-        report();
+        if (!repairGroups) report();
         const chunks = await collect(api, from, to, () => {
           n++;
-          report();
-        });
+          if (!repairGroups) report();
+        }, previous);
         const m = { ...manifest, id: api.id, email: c.email, index: { ...manifest.index } };
         const writes = [];
         for (let i = 0; i < chunks.length; i += 5) {
@@ -362,7 +379,7 @@ async function sync(force = false, c = identity, remember) {
             ...(await Promise.all(
               batch.map(async (day) => {
                 const { date, hash, generated, warning } = day;
-                m.index[date] = { hash, generated, warning };
+                m.index[date] = { hash, generated, warning, groupsPT: true };
                 return [date, await packed(day)];
               }),
             )),
@@ -380,9 +397,13 @@ async function sync(force = false, c = identity, remember) {
   }
   try {
     await directory;
-    memory.googleBusy = false;
     if (changed) await show();
     else if (ready && memory.shopOnly) memory.refreshGoogle?.();
+    if (ready && !memory.shopOnly && identity && !googleError) {
+      failedReports = await syncInsights(memory, () => api || verifiedGoogle(), force, refreshCurrent);
+      memory.gaReportsFailed = failedReports.some((page) => reports[page].dimension);
+      memory.gmcReportsFailed = failedReports.some((page) => !reports[page].dimension);
+    }
   } catch (e) {
     googleError = e.message;
   } finally {
@@ -401,9 +422,13 @@ async function sync(force = false, c = identity, remember) {
               .join(' / '),
           true,
         );
-      else status(c ? `Google 日报已齐全 · 截至 ${cutoff()} PT` : 'Google 未连接');
+      else if (failedReports.length) {
+        const first = reports[failedReports[0]].title;
+        const label = failedReports.length === 1 ? first : `${first}等 ${failedReports.length} 张报表`;
+        status(`${label}未更新，请检查网络或权限后点「立即更新」。`, true);
+      } else status(c ? `Google 日报已齐全 · 截至 ${cutoff()} PT` : 'Google 未连接');
     } finally {
-      if (updateInsight) await updateInsight();
+      memory.googleBusy = false;
       working = false;
       if (ready) {
         await memory.preview;
@@ -445,7 +470,7 @@ async function report(from, to, rawTable) {
       }
       // 0.5.7 snapshots do not have the adGroup table. Their original hash
       // remains valid, so show the existing data while the next sync fills it.
-      if (!Array.isArray(day.rows.adGroup)) day.rows.adGroup = [];
+      if (!index.index[date].groupsPT || !Array.isArray(day.rows.adGroup)) day.rows.adGroup = [];
       if (rawTable) {
         for (const r of day.rows[rawTable]) data[rawTable].push(r);
         continue;
@@ -547,10 +572,10 @@ async function displayReport() {
         to,
         identity,
         memory.gmc?.account,
-        verifiedGoogle,
+        options?.login || verifiedGoogle,
         guardedStorage,
         force,
-        options,
+        { ...options, pending: pendingInsights },
       );
     },
     fields: (...args) => fields(...args, verifiedGoogle, storage),

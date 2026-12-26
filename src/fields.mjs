@@ -1,3 +1,4 @@
+import { thumbnail } from './product-images.mjs';
 import { analytics, consoleRows, digest, pacific, shift } from './google.mjs';
 import { icon as I } from './art.mjs';
 const escape = (x) =>
@@ -148,7 +149,7 @@ const fieldName = (k, meta) => {
 };
 const fieldPair = (k, meta, catalog = false) => {
   const zh = catalog ? gmc[k] || '自定义字段' : fieldName(k, meta);
-  return `<span class="field-pair"><b>${escape(zh)}</b><small>${escape(k)}</small></span>`;
+  return `<span class="field-pair" title="${escape(k)}"><b>${escape(zh)}</b><small>${escape(k)}</small></span>`;
 };
 const platformIcons = { GA4: 'ChartSpline', GSC: 'Search', 'Google Ads': 'Megaphone', GMC: 'Package' };
 const gmcMetricKeys = new Set([
@@ -235,7 +236,8 @@ export async function run(api, platform, resource, from, to, d, m) {
   if (platform === 'GMC') {
     const selected = [...d, ...m];
     const result = await window.__local.insight(resource, from, to, true, { fields: selected });
-    return { rows: result.rows, note: result.problem || '' };
+    if (result.problem) throw Error('GMC 查询失败 · ' + result.problem);
+    return { rows: result.rows };
   }
   const hourly = d.includes('segments.hour');
   const cols = [...new Set([...d, ...m, ...(hourly ? ['segments.date'] : [])])];
@@ -295,7 +297,7 @@ export async function fields(root, s, dates, login, storage) {
     : plans[s.page === 'age' ? s.aud : s.page] || plans[s.page === 'home' ? 'camp' : 'product'];
   const from = dates[s.from],
     to = dates[s.to];
-  const id = [s.page, platform, resource].join('-');
+  const id = (s.customOrigin ? 'custom-' : '') + [s.page, platform, resource].join('-');
   const prefs = JSON.parse(
     JSON.stringify(
       s.customFields || s.picks?.[id] || JSON.parse(localStorage.getItem('mqx-fields-' + id) || 'null'),
@@ -323,13 +325,40 @@ export async function fields(root, s, dates, login, storage) {
       : gmcInsight
         ? Object.keys(insight.fields).filter((k) => gmcMetricKeys.has(k))
       : platform === 'GA4'
-        ? ['itemsPurchased', 'itemRevenue']
+        ? s.page === 'site'
+          ? ['itemsViewed', 'itemsAddedToCart', 'itemsCheckedOut', 'itemsPurchased']
+          : ['itemsPurchased', 'itemRevenue']
         : platform === 'GSC'
           ? ['clicks', 'impressions']
           : s.page === 'placement'
             ? ['metrics.impressions']
             : ['metrics.cost_micros', 'metrics.clicks']);
-  root.innerHTML = `<section class="special fields"><div class="boxhead"><h2>${catalog ? 'Merchant Center · 商品目录' : '选择 API 字段'}</h2>${s.page === 'home' ? `<span class="field-source">${I('Database', 15)}<select id="chooseSource">${['GA4', 'Google Ads'].map((k) => `<option ${platform === k ? 'selected' : ''}>${k}</option>`).join('')}</select></span>` : `<span class="field-source">${I(platformIcons[platform] || 'Database', 15)}${platform}</span>`}<div class="grow"></div>${s.customOrigin ? `<button id="saveCustomProfile">${I('Save', 15)}保存方案</button>` : ''}${s.customOrigin || !catalog ? `<button data-act="${s.customOrigin ? 'backCustom' : 'apiFields'}">${I(s.customOrigin ? 'ArrowLeft' : 'SlidersHorizontal', 15)}${s.customOrigin ? '返回自定义' : '返回常规报表'}</button>` : ''}</div><p>${catalog ? '美国商品目录 · 当前状态' : `${from} 至 ${to} · 自选字段按需查询，与自动补缺的基础表分开保存。已选择的字段会在本机记住。`}</p><div class="picker"><span class="field-tool">${I('Search', 15)}</span><input type="search" id="findField" placeholder="搜索字段或 API 名称"><button id="selectFields">${I('ListFilter', 15)}展开字段</button><button id="getFields" class="primary">${I(catalog ? 'Check' : 'Search', 15)}${catalog ? '应用列' : '查询所选字段'}</button></div><div id="pickedFields"></div><div id="fieldList" hidden></div><p id="fieldInfo" role="status"></p><div id="fieldResults"></div></section>`;
+  const searchBox = (id, text) =>
+    `<label class="field-search">${I('Search', 15)}<input type="search" id="${id}" aria-label="${text}" placeholder="${text}"></label>`;
+  const sourceBadge = s.page === 'home'
+    ? `<span class="field-source">${I('Database', 15)}<select id="chooseSource" aria-label="数据来源">${['GA4', 'Google Ads'].map((k) => `<option ${platform === k ? 'selected' : ''}>${k}</option>`).join('')}</select></span>`
+    : `<span class="field-source">${I(platformIcons[platform], 15)}${platform}</span>`;
+  root.innerHTML = `<section class="special fields">
+    <div class="boxhead">
+      <h2>${catalog ? '商品目录' : escape(s.customReportTitle || 'API 字段')}</h2>${sourceBadge}
+      <div class="grow"></div>
+      <div id="resultSearch" hidden>${searchBox('searchRows', catalog ? '搜索商品' : '搜索结果')}</div>
+      <button id="selectFields" aria-controls="fieldEditor" hidden>${I('SlidersHorizontal', 15)}<span></span></button>
+      ${s.customOrigin ? `<button id="saveCustomProfile">${I('Save', 15)}保存方案</button>` : ''}
+      ${s.customOrigin || !catalog ? `<button class="ghost" data-act="${s.customOrigin ? 'backCustom' : 'apiFields'}">${I('ArrowLeft', 15)}${s.customOrigin ? '返回自定义' : '返回常规报表'}</button>` : ''}
+    </div>
+    <div id="fieldEditor" hidden>
+      <div class="picker">
+        ${searchBox('findField', '搜索字段或 API 名称')}
+        <label class="selected-only"><input type="checkbox" id="onlyPicked">只看已选 <span id="pickedCount"></span></label>
+        <div class="grow"></div>
+        <button id="getFields" class="primary">${I(catalog ? 'Check' : 'Search', 15)}${catalog ? '应用列' : '查询所选字段'}</button>
+      </div>
+      <div id="fieldList"></div>
+    </div>
+    <p id="fieldInfo" role="status"></p>
+    <div id="fieldResults"></div>
+  </section>`;
   const panel = root.firstElementChild,
     $ = (k) => panel.querySelector('#' + k);
   window.__local.fresh();
@@ -356,12 +385,12 @@ export async function fields(root, s, dates, login, storage) {
     const metric = d.length + chartKey;
     const peak = Math.max(1, ...chunk.map((r) => Math.abs(Number(r[metric])) || 0));
     $('lines').innerHTML =
-      `<div class="scroller"><table><thead><tr>${headers.map((k, i) => `<th><button data-sortcol="${i}">${fieldPair(k, meta, catalog)}<span class="sort-mark">${i === sort ? (asc ? '↑' : '↓') : '↕'}</span></button></th>`).join('')}</tr></thead><tbody>${chunk.map((r) => '<tr>' + r.map((v, i) => `<td ${i === metric && Number.isFinite(Number(v)) ? `style="background:linear-gradient(90deg,#cceee3 ${(100 * Math.abs(Number(v))) / peak}%,transparent 0)"` : ''}>${escape(v)}</td>`).join('') + '</tr>').join('')}</tbody></table></div><div class="pager">${active.length} 条 · 第 ${idx + 1} 页<div class="grow"></div><button id="left" ${idx === 0 ? 'disabled' : ''}>上一页</button><button id="right" ${(idx + 1) * 20 >= active.length ? 'disabled' : ''}>下一页</button></div>`;
-    $('left').onclick = () => {
+      `<div class="scroller"><table><thead><tr>${headers.map((k, i) => `<th><button data-sortcol="${i}">${fieldPair(k, meta, catalog)}<span class="sort-mark">${i === sort ? (asc ? '↑' : '↓') : I('ArrowUpDown', 12)}</span></button></th>`).join('')}</tr></thead><tbody>${chunk.map((r) => '<tr>' + r.map((v, i) => `<td ${i === metric && Number.isFinite(Number(v)) ? `style="background:linear-gradient(90deg,#cceee3 ${(100 * Math.abs(Number(v))) / peak}%,transparent 0)"` : ''}>${i === headers.indexOf('title') ? thumbnail(r[headers.indexOf(catalog ? 'sku' : 'offerId')], escape) : ''}${escape(v)}</td>`).join('') + '</tr>').join('')}</tbody></table></div><div class="pager">${active.length} 条${active.length > 20 ? ` · 第 ${idx + 1} 页<div class="grow"></div><button id="left" ${idx === 0 ? 'disabled' : ''}>上一页</button><button id="right" ${(idx + 1) * 20 >= active.length ? 'disabled' : ''}>下一页</button>` : ''}</div>`;
+    if ($('left')) $('left').onclick = () => {
       idx--;
       paint();
     };
-    $('right').onclick = () => {
+    if ($('right')) $('right').onclick = () => {
       idx++;
       paint();
     };
@@ -384,9 +413,10 @@ export async function fields(root, s, dates, login, storage) {
     chartKey = 0;
     query = '';
     sort = -1;
-    info(where + ' ' + (result.note || ''));
+    info(catalog ? '' : [where, result.note].filter(Boolean).join(' · '));
+    $('searchRows').value = '';
     $('fieldResults').innerHTML =
-      `<div class="picker"><span class="field-tool">${I('Search', 15)}</span><input id="searchRows" type="search" placeholder="搜索结果">${m.length ? `${I('ChartBar', 15)}本页条形图 <select id="chartMetric">${m.map((k, i) => `<option value="${i}">${escape(fieldName(k, meta))}（${escape(k)}）</option>`).join('')}</select>` : ''}</div><div id="lines"></div>`;
+      `${m.length > 1 ? `<div class="picker">${I('ChartBar', 15)}本页条形图 <select id="chartMetric">${m.map((k, i) => `<option value="${i}">${escape(fieldName(k, meta))}（${escape(k)}）</option>`).join('')}</select></div>` : ''}<div id="lines"></div>`;
     $('searchRows').oninput = (e) => {
       query = e.target.value.toLowerCase();
       idx = 0;
@@ -398,34 +428,45 @@ export async function fields(root, s, dates, login, storage) {
         paint();
       };
     paint();
+    edit(false);
   }
   const key = async () => 'fields-' + (await digest(JSON.stringify([id, from, to, d, m])));
+  function edit(open) {
+    if (open && $('fieldEditor').hidden) {
+      $('findField').value = '';
+      $('onlyPicked').checked = false;
+      show();
+    }
+    const results = !!$('lines');
+    $('fieldEditor').hidden = !open;
+    $('fieldResults').hidden = open;
+    $('resultSearch').hidden = open || !results;
+    $('selectFields').hidden = !results;
+    $('selectFields').setAttribute('aria-expanded', String(open));
+    $('selectFields').querySelector('span').textContent = open ? '返回结果' : catalog ? '选择列' : '选择字段';
+  }
   function show() {
-    const q = $('findField').value.toLowerCase();
-    $('pickedFields').innerHTML = [...d, ...m]
-      .map((k) => fieldPair(k, meta, catalog))
-      .join('<span class="field-divider">·</span>');
+    const q = $('findField').value.trim().toLowerCase();
+    const only = $('onlyPicked').checked;
+    $('pickedCount').textContent = d.length + m.length;
     $('fieldList').innerHTML = [
-      ['维度', meta.dims, d],
+      [catalog ? '商品字段' : '维度', meta.dims, d],
       ['指标', meta.metrics, m],
-    ]
-      .filter(([, keys]) => keys.length)
-      .map(
-        ([title, keys, selected]) =>
-          `<h3>${title} · ${selected.length} / ${keys.length}</h3><div class="choices">${keys
-            .filter((k) => (k + ' ' + fieldName(k, meta)).toLowerCase().includes(q))
-            .map(
-              (k) =>
-                `<label><input type="checkbox" data-pick="${escape(k)}" ${selected.includes(k) ? 'checked' : ''}>${fieldPair(k, meta, catalog)}</label>`,
-            )
-            .join('')}</div>`,
-      )
-      .join('');
+    ].map(([title, keys, selected]) => {
+      const visible = keys.filter((k) => (!only || selected.includes(k)) &&
+        (k + ' ' + (catalog ? gmc[k] : fieldName(k, meta))).toLowerCase().includes(q));
+      if (!visible.length) return '';
+      return `<h3>${I(title === '指标' ? 'ChartBar' : 'Grid2X2', 15)}${title}<small>${selected.length} / ${keys.length}</small></h3>
+        <div class="choices">${visible.map((k) =>
+          `<label title="${escape(k)}"><input type="checkbox" data-pick="${escape(k)}" ${selected.includes(k) ? 'checked' : ''}>${fieldPair(k, meta, catalog)}</label>`,
+        ).join('')}</div>`;
+    }).join('') || `<p>${only && !d.length && !m.length ? '还没有选中字段' : '没有匹配的字段'}</p>`;
   }
   const remember = () => {
     s.picks ??= {};
     const args = { d: [...d], m: [...m] };
     s.picks[id] = args;
+    if (s.customOrigin) s.customFields = args;
     try {
       localStorage.setItem('mqx-fields-' + id, JSON.stringify(args));
     } catch {}
@@ -475,15 +516,13 @@ export async function fields(root, s, dates, login, storage) {
     $('fieldResults').innerHTML = '';
     delete panel.dataset.cutoff;
     window.__local.fresh();
-    info('已调整字段，请应用选择。');
+    info('');
+    edit(true);
     show();
   };
-  $('selectFields').onclick = () => {
-    $('fieldList').hidden = !$('fieldList').hidden;
-    $('selectFields').textContent = $('fieldList').hidden ? '展开字段' : '收起字段';
-  };
-  $('findField').oninput = () => {
-    if ($('fieldList').hidden) $('selectFields').click();
+  $('selectFields').onclick = () => edit($('fieldEditor').hidden);
+  $('findField').oninput = $('onlyPicked').onchange = () => {
+    $('fieldList').scrollTop = 0;
     show();
   };
   async function load(explicit) {
@@ -491,7 +530,7 @@ export async function fields(root, s, dates, login, storage) {
     $('fieldList').inert = true;
     try {
       if (!d.length || (!catalog && platform !== 'GMC' && !m.length))
-        throw Error('至少选择一个维度和一个指标。');
+        throw Error(platform === 'GMC' ? '请至少选择一个维度。' : '至少选择一个维度和一个指标。');
       if (!d.every((k) => meta.dims.includes(k)) || !m.every((k) => meta.metrics.includes(k)))
         throw Error('当前数据源不支持部分字段，请重新选择。');
       const args = { d: [...d], m: [...m] };
@@ -505,11 +544,11 @@ export async function fields(root, s, dates, login, storage) {
       if (!explicit) {
         const [saved] = await storage([k]);
         if (saved) display(saved, '本机缓存');
-        else info('勾选字段后点击查询。只有主动查询才会读取这些额外字段。');
+        else info('');
         return;
       }
       info('正在查询 ' + platform + '…');
-      api ??= await login();
+      if (platform !== 'GMC') api ??= await login();
       const result = await run(api, platform, resource, from, to, args.d, args.m);
       await storage([], [[k, result]]);
       remember();
@@ -518,7 +557,7 @@ export async function fields(root, s, dates, login, storage) {
       const message = /HTTP 400/.test(e.message)
         ? `${platform} 不支持当前查询，请调整维度、指标或日期范围。`
         : e.message;
-      info(message + (raw.length && $('lines') ? ' 仍显示上次结果。' : ''));
+      info(message + ($('lines') ? ' 已保留上次结果。' : ''));
     } finally {
       $('getFields').disabled = false;
       $('fieldList').inert = false;
@@ -532,16 +571,16 @@ export async function fields(root, s, dates, login, storage) {
     if (catalog) meta = { dims: Object.keys(gmc), metrics: [], names: gmc };
     if (!meta) {
       info('正在读取可用字段…');
-      if (platform !== 'GSC') api = await login();
+      if (platform === 'GA4' || platform === 'Google Ads') api = await login();
       meta = await metadata(platform, resource, api);
       await storage([], [[name, meta]]);
     }
-    show();
+    edit(true);
+    await load(false);
     if (s.openFields && panel.isConnected) {
       s.openFields = false;
-      if ($('fieldList').hidden) $('selectFields').click();
+      edit(true);
     }
-    await load(false);
   } catch (e) {
     info(e.message);
   }

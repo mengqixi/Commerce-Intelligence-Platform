@@ -50,6 +50,7 @@ export function prepare(db) {
 
 export function liveDefaults(s) {
   const p = s.page;
+  if (p === 'camp' || p === 'adGroup') s.chartsOpen = true;
   if (p === 'home') {
     s.dimensions = ['date'];
     s.sort = 'date';

@@ -1,3 +1,4 @@
+import { thumbnail } from './product-images.mjs';
 import { digest } from './google.mjs';
 const labels = {
   date: '日期',
@@ -65,7 +66,6 @@ export async function shopView(root, s, { dates, from, to }, { esc, chart, draw,
   const panel = document.createElement('div');
   panel.className = 'shopPanel';
   root.append(panel);
-  panel.textContent = '读取 Shopify 本机缓存…';
   let result;
   try {
     result = await shop.read(page, range);
@@ -89,7 +89,7 @@ export async function shopView(root, s, { dates, from, to }, { esc, chart, draw,
   if (!panel.isConnected) return;
   const { rows, missing } = result,
     stat = metrics.length > 0;
-  const options = ((s.shopOptions ??= {})[page] ??= {
+  const options = ((s.shopOptions ??= {})[s.customOrigin ? 'custom-' + page : page] ??= {
     keys:
       page === 'sales'
         ? ['sku', 'title', 'net', 'units']
@@ -112,7 +112,7 @@ export async function shopView(root, s, { dates, from, to }, { esc, chart, draw,
     catalog: `${shop.inv?.date || '未同步'} PT · 当前各地点库存合计，不随报表日期变化。`,
     orders: '按下单时间列示，排除测试订单，保留取消标记。金额和状态为读取时快照，不等于销售日报。',
   };
-  panel.innerHTML = `<div class="shopTools"><strong>${names[page]}</strong><input type="search" id="shopFind" placeholder="搜索当前报表" aria-label="搜索当前报表" value="${esc(options.search || '')}"><button id="shopPick">${stat ? '选择维度和指标' : '选择字段'}</button></div><div id="shopFields" hidden>${[...dims, ...metrics].map((k) => `<label><input type="checkbox" value="${k}" ${keys.includes(k) ? 'checked' : ''}>${labels[k]}</label>`).join('')}</div><details class="explain"><summary>统计口径与校验码</summary><small>${info[page]}　校验码 <code>${code}</code></small></details>${missing.length ? `<p class="shopGap">${missing.length} 天未同步（首个缺口 ${missing[0]}），仅展示已读取的日期。${page === 'orders' && !shop.meta.all ? '店铺尚未授予全部历史订单权限。' : ''}</p>` : ''}<div id="shopRows"></div>`;
+  panel.innerHTML = `<div class="shopTools"><input type="search" id="shopFind" placeholder="搜索当前报表" aria-label="搜索当前报表" value="${esc(options.search || '')}"><button id="shopPick">${stat ? '选择维度和指标' : '选择字段'}</button></div><div id="shopFields" hidden>${[...dims, ...metrics].map((k) => `<label><input type="checkbox" value="${k}" ${keys.includes(k) ? 'checked' : ''}>${labels[k]}</label>`).join('')}</div><details class="explain"><summary>统计口径与校验码</summary><small>${info[page]}　校验码 <code>${code}</code></small></details>${missing.length ? `<p class="shopGap">${missing.length} 天未同步（首个缺口 ${missing[0]}），仅展示已读取的日期。${page === 'orders' && !shop.meta.all ? '店铺尚未授予全部历史订单权限。' : ''}</p>` : ''}<div id="shopRows"></div>`;
   const $ = (q) => panel.querySelector(q);
   $('#shopPick').onclick = () => {
     options.open = $('#shopFields').hidden;
@@ -159,9 +159,9 @@ export async function shopView(root, s, { dates, from, to }, { esc, chart, draw,
     }
     box.innerHTML =
       header +
-      `<section class="list"><div class="boxhead"><h2>${names[page]} <small>${output.length} 行</small></h2><div class="grow"></div><button id="shopPrev" ${!offset ? 'disabled' : ''}>上一页</button><small>${1 + offset / 50} / ${Math.ceil(output.length / 50)}</small><button id="shopNext" ${offset + 50 >= output.length ? 'disabled' : ''}>下一页</button></div><div class="scroller"><table><thead><tr>${keys.map((k) => `<th><button data-order="${k}">${labels[k]}${sort === k ? (options.asc ? ' ↑' : ' ↓') : ''}</button></th>`).join('')}</tr></thead><tbody>${output
+      `<section class="list"><div class="boxhead"><h2>${names[page]} <small>${output.length} 行</small></h2><div class="grow"></div>${output.length > 50 ? `<button id="shopPrev" ${!offset ? 'disabled' : ''}>上一页</button><small>${1 + offset / 50} / ${Math.ceil(output.length / 50)}</small><button id="shopNext" ${offset + 50 >= output.length ? 'disabled' : ''}>下一页</button>` : ''}</div><div class="scroller"><table><thead><tr>${keys.map((k) => `<th><button data-order="${k}">${labels[k]}${sort === k ? (options.asc ? ' ↑' : ' ↓') : ''}</button></th>`).join('')}</tr></thead><tbody>${output
         .slice(offset, offset + 50)
-        .map((r) => `<tr>${keys.map((k) => `<td>${esc(fmt(k, r[k]))}</td>`).join('')}</tr>`)
+        .map((r) => `<tr>${keys.map((k) => `<td>${k === 'title' ? thumbnail(r.sku, esc, r.variantId) : ''}${esc(fmt(k, r[k]))}</td>`).join('')}</tr>`)
         .join('')}</tbody></table></div></section>`;
     if (stat) {
       const daily = new Map(group(filtered, ['date'], [metric]).map((r) => [r.date, r[metric]])),
@@ -188,11 +188,11 @@ export async function shopView(root, s, { dates, from, to }, { esc, chart, draw,
       };
       line = chart('shopLine', opts);
     }
-    $('#shopNext').onclick = () => {
+    if ($('#shopNext')) $('#shopNext').onclick = () => {
       offset += 50;
       rerender();
     };
-    $('#shopPrev').onclick = () => {
+    if ($('#shopPrev')) $('#shopPrev').onclick = () => {
       offset -= 50;
       rerender();
     };

@@ -946,6 +946,112 @@ dialog::backdrop {
   text-align: center;
   line-height: 1.25;
 }
+.fields [hidden],
+.fields #fieldInfo:empty {
+  display: none;
+}
+.fields .boxhead h2 {
+  font-size: 17px;
+}
+.fields .field-source:not(:has(select)) {
+  padding: 3px 8px;
+  border-radius: 5px;
+  background: var(--wash);
+  color: var(--g);
+  font-weight: 600;
+}
+.fields .picker {
+  margin: 16px 0;
+  gap: 16px;
+}
+.fields .selected-only {
+  font-size: 13px;
+  color: #536963;
+}
+#pickedCount {
+  font-weight: 600;
+  color: var(--g);
+}
+.fields #fieldList {
+  max-height: clamp(300px, 48vh, 600px);
+  overflow: auto;
+}
+.fields #fieldList h3 {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  font-size: 13px;
+  color: #34514b;
+  background: #f4f7f6;
+  padding: 9px 12px;
+  border-radius: 6px;
+  margin: 0;
+}
+.fields #fieldList h3 small {
+  font-weight: 400;
+}
+.fields .choices {
+  grid-template-columns: repeat(auto-fill, minmax(202px, 1fr));
+  margin: 4px 0 12px;
+  gap: 0 12px;
+}
+.fields .choices label {
+  position: relative;
+  justify-content: center;
+  min-width: 0;
+  padding: 11px 28px;
+  border: 0;
+  border-bottom: 1px solid #eef2f0;
+  border-radius: 0;
+  background: transparent;
+}
+.fields .choices label:hover,
+.fields .choices label:focus-within {
+  background: #f5faf8;
+}
+.fields .choices input {
+  position: absolute;
+  left: 8px;
+}
+.fields .field-pair small {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.fields #fieldResults:not(:empty) {
+  margin-top: 16px;
+}
+.fields .pager {
+  padding: 12px 0 0;
+}
+.fields #chartMetric {
+  max-width: 60%;
+  text-overflow: ellipsis;
+}
+.fields #fieldInfo {
+  margin: 12px 0 0;
+}
+.fields .field-search {
+  position: relative;
+  color: #637972;
+}
+.field-search svg {
+  position: absolute;
+  left: 11px;
+  pointer-events: none;
+}
+.field-search input[type='search'] {
+  padding-left: 33px;
+  width: 224px;
+  color: var(--dark);
+}
+.fields > .boxhead {
+  padding-bottom: 0;
+}
+.fields > p {
+  font-size: 13px;
+  margin: 6px 0 12px;
+}
 .field-source,
 .field-tool {
   display: inline-flex;
@@ -967,31 +1073,50 @@ dialog::backdrop {
   align-items: center;
   gap: 6px;
 }
+.saved-queries summary {
+  cursor: pointer;
+  font-weight: 600;
+}
+.saved-queries summary svg:last-child {
+  margin-left: auto;
+}
+.saved-queries[open] summary svg:last-child {
+  transform: rotate(180deg);
+}
 .fields .field-pair b {
   font-size: 13px;
   font-weight: 600;
 }
 .fields .field-pair small {
   max-width: 100%;
-  color: var(--muted);
-  font-size: 10px;
+  color: #5d726d;
+  font-size: 11px;
   font-weight: 400;
   line-height: 1.2;
   overflow-wrap: anywhere;
 }
-.fields .field-divider {
-  margin: 0 5px;
-  color: var(--muted);
+.fields table {
+  width: 100%;
+  border-collapse: collapse;
+}
+.fields th,
+.fields td {
+  text-align: center;
+}
+.fields th {
+  color: #37514a;
 }
 .fields th button {
+  max-width: 235px;
   display: inline-flex;
   min-width: 78px;
-  flex-direction: column;
+  white-space: normal;
   align-items: center;
-  gap: 3px;
+  gap: 6px;
+  padding-block: 5px;
 }
 .fields .sort-mark {
-  color: var(--muted);
+  color: var(--sub);
   font-size: 11px;
   line-height: 1;
 }
@@ -1832,9 +1957,44 @@ dialog #toast {
 .rawTools:last-child {
   margin: 12px 0 0;
 }
+.raw {
+  display: flex;
+  flex-direction: column;
+  max-height: max(380px, calc(100vh - 165px));
+}
 .raw .scroller {
-  max-height: 365px;
-  margin-top: 12px;
+  overflow: auto;
+  min-height: 130px;
+}
+.rawPages {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.rawPages select {
+  min-width: 0;
+  appearance: auto;
+  padding: 0 6px;
+}
+.rawPages input {
+  width: 60px;
+  height: 34px;
+  border: 1px solid var(--border);
+  border-radius: 7px;
+  text-align: center;
+}
+.rawPages button {
+  padding: 0 9px;
+}
+.rawPages [hidden] {
+  display: none;
+}
+.raw #rawCount {
+  margin-right: 6px;
+  font-size: 13px;
+}
+.raw #rawNote:not(:empty) {
+  margin-bottom: 10px;
 }
 .raw th {
   position: sticky;

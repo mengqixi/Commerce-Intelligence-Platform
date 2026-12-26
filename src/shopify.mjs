@@ -1,5 +1,6 @@
 import { cutoff, shift, days, ranges, digest } from './google.mjs';
 import { shopView } from './shop-view.mjs';
+import { thumbnailURL } from './product-images.mjs';
 
 const zone = 'America/Los_Angeles',
   pt = new Intl.DateTimeFormat('sv-SE', {
@@ -337,7 +338,7 @@ export async function shopify(storage, legacyStart, notify, teamAuth, onHome) {
         !manual &&
         !force &&
         shop.meta?.opened &&
-        shop.inv?.date === today &&
+        shop.inv?.date === today && shop.inv.images &&
         shop.meta?.checked === today &&
         (shop.meta.all || !plan('orders').length) &&
         !plan('home').length &&
@@ -375,7 +376,7 @@ export async function shopify(storage, legacyStart, notify, teamAuth, onHome) {
       shop.connected = true;
       const problems = [];
       const jobs = ['home', 'sales', 'catalog', 'orders'].flatMap((type) => {
-        if (type === 'catalog') return manual || force || shop.inv?.date !== today ? [{ type }] : [];
+        if (type === 'catalog') return manual || force || shop.inv?.date !== today || !shop.inv?.images ? [{ type }] : [];
         return plan(type, type === 'orders' ? eligible() : opened).map(([a, b]) => ({ type, a, b }));
       });
       for (const [index, { type, a, b }] of jobs.entries()) {
@@ -384,8 +385,15 @@ export async function shopify(storage, legacyStart, notify, teamAuth, onHome) {
         try {
           if (type === 'catalog') {
             update(progress, true);
-            const rows = (await pages(api, 'inventory')).map(inventoryRow),
-              fresh = { date: today, rows };
+            const variants = await pages(api, 'inventory');
+            const rows = variants.map(inventoryRow);
+            const images = {};
+            variants.forEach((v, i) => {
+              const url = thumbnailURL(v.media?.nodes?.[0]?.preview?.image?.url) ||
+                thumbnailURL(v.product.featuredMedia?.preview?.image?.url);
+              if (url) images[rows[i].variantId] = url;
+            });
+            const fresh = { date: today, rows, images };
             await storage([], [['shopInventory', fresh]]);
             shop.inv = fresh;
             continue;

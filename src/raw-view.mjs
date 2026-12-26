@@ -1,4 +1,6 @@
+import { thumbnail } from './product-images.mjs';
 import { dailyAds } from './live.mjs';
+import { icon as I } from './art.mjs';
 const stamp = (v) =>
   v ? new Date(v).toLocaleString('sv-SE', { timeZone: 'America/Los_Angeles' }).slice(0, 16) : '暂无时间';
 const shift = (d, n) => new Date(Date.parse(d) + 86400000 * n).toISOString().slice(0, 10);
@@ -21,11 +23,11 @@ export function freshness(el, db, local, state, usingShop, selectedEnd) {
     yesterday = shift(target, 3);
   const shop = local.shop,
     { page } = state;
-  if (local.reports?.[page] && !local.shopOnly) {
-    const panel = document.querySelector('.insights');
+  if (local.reports?.[page] && !state.apiFields && !local.shopOnly) {
+    const panel = document.querySelector(`.insights[data-report="${page}"]`);
     return label(
       panel?.dataset.cutoff ||
-        (local.reports[page].snapshot ? '等待平台数据' : `查询至 ${endDate(selectedEnd)}`),
+        (local.reports[page].snapshot ? '' : `查询至 ${endDate(selectedEnd)}`),
     );
   }
   const combined = ['source', 'custom'].includes(page);
@@ -67,22 +69,20 @@ export function freshness(el, db, local, state, usingShop, selectedEnd) {
         !!shop?.meta,
       ],
       ['Google Ads', google && end(google), googleStatus, google],
-      ['GA4', google && end(google), googleStatus, google],
+      ['GA4', google && end(google), local.gaReportsFailed && !local.googleBusy ? '部分未更新' : googleStatus, google],
       ['GSC', google && end(google), googleStatus, google],
       [
         'GMC',
         local.gmc?.date && local.gmc.date + ' 快照',
         local.merchantError
           ? '同步失败'
-          : !local.googleConnected
-            ? local.gmc
-              ? '仅缓存'
-              : '未连接'
-            : local.gmc?.date === today
-              ? '已齐全'
+          : local.gmcReportsFailed && !local.googleBusy
+            ? '部分未更新'
+            : !local.googleConnected
+              ? local.gmc ? '仅缓存' : '未连接'
               : local.googleBusy
                 ? '同步中'
-                : '待更新',
+                : local.gmc?.date === today ? '已齐全' : '待更新',
         local.gmc,
       ],
     ];
@@ -291,20 +291,28 @@ export function rawView(root, db, local, esc, sendCSV, provider) {
   if (!tables.length) return;
   const panel = document.createElement('section');
   panel.className = 'special list raw';
-  panel.innerHTML = `<div class="rawTools"><h2>原始数据</h2><select id="rawTable" aria-label="数据表">${tables.map((t) => `<option value="${t.type}">${esc(t.title)}</option>`).join('')}</select><div class="grow"></div><button id="rawCSV" class="primary">导出 CSV</button></div>
-    <div class="rawTools"><div id="rawDates"><input type="date" aria-label="开始日期" id="rawFrom"> 至 <input type="date" aria-label="结束日期" id="rawTo"> <button id="rawAll">全部日期</button></div><input type="search" id="rawSearch" aria-label="搜索明细" placeholder="搜索 SKU、订单号或关键词"></div>
-    <small id="rawNote"></small><div class="scroller"><table id="rawGrid"></table></div><div class="rawTools"><span id="rawCount" role="status"></span><div class="grow"></div><button id="rawPrev">上一页</button><button id="rawNext">下一页</button></div>`;
+  panel.innerHTML = `<div class="rawTools"><h2>原始数据</h2><select id="rawTable" aria-label="数据表">${tables.map((t) => `<option value="${t.type}">${esc(t.title)}</option>`).join('')}</select>
+    <input type="search" id="rawSearch" aria-label="搜索明细" placeholder="搜索 SKU、订单号或关键词">
+    <div class="grow"></div><button id="rawCSV" class="primary">${I('FileDown', 15)}导出 CSV</button></div>
+    <div class="rawTools"><div id="rawDates"><input type="date" aria-label="开始日期" id="rawFrom"> 至 <input type="date" aria-label="结束日期" id="rawTo"> <button id="rawAll">全部日期</button></div>
+      <div class="rawPages"><span id="rawCount" role="status"></span>
+        <select id="rawSize" aria-label="每页行数">${[10, 25, 50, 100].map(n => `<option value="${n}" ${n === 25 ? 'selected' : ''}>每页 ${n} 条</option>`).join('')}</select>
+        <button id="rawPrev" aria-label="上一页">${I('ArrowLeft', 15)}</button>
+        <label id="rawJump"><input id="rawPage" type="number" min="1" aria-label="跳转页码"> / <span id="rawPages"></span></label>
+        <button id="rawNext" aria-label="下一页">${I('ArrowRight', 15)}</button>
+      </div></div>
+    <small id="rawNote"></small><div class="scroller"><table id="rawGrid"></table></div>`;
   if (local) {
     panel.dataset.provider = provider;
     const back = document.createElement('button');
-    back.textContent = '‹ 返回';
+    back.innerHTML = I('ArrowLeft', 15) + '返回';
     back.onclick = () => rawView(root, db, local, esc, sendCSV);
     panel.querySelector('h2').replaceWith(back);
     root.replaceChildren(panel);
     local.fresh();
   } else root.prepend(panel);
-  const $ = (id) => panel.querySelector('#raw' + id),
-    size = 25;
+  const $ = (id) => panel.querySelector('#raw' + id);
+  let size = Number($('Size').value);
   let rows = [],
     filtered = [],
     fields = [],
@@ -313,25 +321,27 @@ export function rawView(root, db, local, esc, sendCSV, provider) {
     table,
     loading = false;
   const heading = (k) => (k === 'orders' && table.shop ? '订单数' : names[k] || k);
-  function display() {
+  function display(preserveScroll = false) {
     const pages = Math.max(1, Math.ceil(filtered.length / size));
     $('Count').textContent = loading
-      ? '正在读取本机数据…'
-      : `${filtered.length.toLocaleString('zh-CN')} 条` +
-        (pages > 1 ? ` · 第 ${page + 1} / ${pages} 页` : '');
-    $('Prev').hidden = $('Next').hidden = pages === 1;
+      ? ''
+      : `共 ${filtered.length.toLocaleString('zh-CN')} 条`;
+    $('Prev').hidden = $('Jump').hidden = $('Next').hidden = pages === 1;
+    $('Page').max = pages;
+    $('Page').value = page + 1;
+    $('Pages').textContent = pages;
     $('Prev').disabled = page === 0;
     $('Next').disabled = page + 1 >= pages;
     $('CSV').disabled = !filtered.length;
     $('Grid').innerHTML = filtered.length
       ? `<thead><tr>${fields.map((k) => `<th title="${esc(k)}">${esc(heading(k))}</th>`).join('')}</tr></thead><tbody>${filtered
           .slice(size * page, size * (page + 1))
-          .map((r) => `<tr>${fields.map((k) => `<td>${esc(r[k] ?? '')}</td>`).join('')}</tr>`)
+          .map((r) => `<tr>${fields.map((k) => `<td>${k === 'title' ? thumbnail(r.sku, esc, r.variantId) : ''}${esc(r[k] ?? '')}</td>`).join('')}</tr>`)
           .join('')}</tbody>`
       : '';
-    $('Grid').parentNode.scrollTop = 0;
+    if (!preserveScroll) $('Grid').parentNode.scrollTop = 0;
   }
-  function filter() {
+  function filter(keepPage = false) {
     const q = $('Search').value.trim().toLowerCase();
     filtered = q
       ? rows.filter((r) =>
@@ -342,19 +352,25 @@ export function rawView(root, db, local, esc, sendCSV, provider) {
           ),
         )
       : rows;
-    page = 0;
-    display();
+    page = keepPage === true ? Math.min(page, Math.max(0, Math.ceil(filtered.length / size) - 1)) : 0;
+    display(keepPage === true);
   }
-  async function load() {
+  async function load(background = false) {
     const ticket = ++revision,
       { type, dates } = table,
       from = $('From').value,
       to = $('To').value;
-    rows = [];
-    fields = [];
-    loading = true;
-    filter();
-    $('Note').textContent = '';
+    const keep = background === true && rows.length > 0;
+    loading = !keep;
+    if (!keep) {
+      rows = [];
+      fields = [];
+      filter();
+      $('Note').textContent = '';
+    }
+    const timer = setTimeout(() => {
+      if (ticket === revision && loading) $('Count').textContent = '正在读取本机数据…';
+    }, 200);
     try {
       if (dates.length && (!from || !to || from > to || from < dates[0] || to > dates.at(-1)))
         throw Error(`请选择 ${dates[0]} 至 ${dates.at(-1)} 之间的有效日期`);
@@ -369,10 +385,8 @@ export function rawView(root, db, local, esc, sendCSV, provider) {
         result = data.rows;
         if (data.missing.length)
           note += ` 缺 ${data.missing.length} 天，首个缺口 ${data.missing[0]}，可点击立即更新。`;
-        if (type === 'catalog') note = '当前库存 · ' + (local.shop.inv?.date || '未同步');
       } else if (type === 'gmc') {
         result = local.gmc.products;
-        note = '当前商品目录 · ' + local.gmc.date;
       } else {
         result = local
           ? await local.raw(type, from, to)
@@ -390,7 +404,7 @@ export function rawView(root, db, local, esc, sendCSV, provider) {
           type === 'catalog'
             ? '库存快照 ' + (local.shop.inv?.date || '未同步')
             : !dates.length
-              ? ''
+              ? '目录快照 ' + local.gmc.date
               : last
                 ? endDate(to < last ? to : last, ads)
                 : '暂无数据';
@@ -404,9 +418,10 @@ export function rawView(root, db, local, esc, sendCSV, provider) {
     } catch (e) {
       if (ticket === revision) $('Note').textContent = e.message;
     } finally {
+      clearTimeout(timer);
       if (ticket === revision) {
         loading = false;
-        filter();
+        filter(keep);
       }
     }
   }
@@ -426,13 +441,24 @@ export function rawView(root, db, local, esc, sendCSV, provider) {
     load();
   }
   $('Table').onchange = choose;
-  $('From').onchange = $('To').onchange = load;
+  $('From').onchange = $('To').onchange = () => load();
   $('All').onclick = () => {
     $('From').value = table.dates[0];
     $('To').value = table.dates.at(-1);
     load();
   };
-  $('Search').oninput = filter;
+  $('Search').oninput = () => filter();
+  $('Page').onchange = () => {
+    page = Math.max(0, Math.min(Number($('Page').max), Math.trunc(Number($('Page').value))) - 1);
+    display();
+  };
+  $('Page').onkeydown = (e) => { if (e.key === 'Enter') $('Page').blur(); };
+  $('Size').onchange = () => {
+    const first = page * size;
+    size = Number($('Size').value);
+    page = Math.floor(first / size);
+    display();
+  };
   $('Prev').onclick = () => {
     page--;
     display();
@@ -470,7 +496,7 @@ export function rawView(root, db, local, esc, sendCSV, provider) {
           input.max = dates.at(-1);
         }
       }
-      load();
+      load(true);
     };
   choose();
 }

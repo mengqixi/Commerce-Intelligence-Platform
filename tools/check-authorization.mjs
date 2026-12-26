@@ -35,18 +35,21 @@ export async function checkMatchingEditions(p) {
           return result({ accountSummaries: [{ propertySummaries: [{ property: 'properties/1' }] }] });
         if (url.endsWith('/sites')) return result({ siteEntry: [{ siteUrl: 'https://example.invalid/' }] });
         if (url.endsWith('/reports:search')) {
+          if (window.holdMarket) await new Promise((resolve) => { window.resumeMarket = resolve; });
+          if (window.failMarket) throw Error('Failed to fetch');
           const { query } = JSON.parse(options.body);
           const view = query.match(/FROM (\w+)/)[1].replace(/_(.)/g, (_, c) => c.toUpperCase());
           const data = {
             rank: '1',
             reportDate: { year: 2027, month: 1, day: 4 },
             brand: 'Example',
-            title: 'Test <bag>',
+            title: window.marketTitle || 'Test <bag>',
             price: { amountMicros: '11000000', currencyCode: 'USD' },
           };
           return result({ results: query.includes('price_competitiveness') ? [] : [{ [view]: data }] });
         }
         if (url.endsWith(':search')) {
+          if (window.repairQueries) window.repairQueries.push(JSON.parse(options.body).query);
           const customer = { currencyCode: 'USD', timeZone: 'America/New_York' };
           return result({
             results: JSON.parse(options.body).query.includes('FROM customer') ? [{ customer }] : [],
@@ -134,6 +137,32 @@ export async function checkMatchingEditions(p) {
     const view = await dashboard();
     assert(view.code);
     if (!team) {
+      // Simulate a valid local day written before group dates were converted to PT.
+      await p.evaluate(() => new Promise((ok, fail) => {
+        const request = indexedDB.open('mqx-local-v1');
+        request.onerror = () => fail(request.error);
+        request.onsuccess = () => {
+          const tx = request.result.transaction('cache', 'readwrite');
+          const store = tx.objectStore('cache');
+          store.get('manifest').onsuccess = ({ target }) => {
+            const manifest = target.result;
+            delete manifest.index['2026-12-11'].groupsPT;
+            store.put(manifest, 'manifest');
+          };
+          tx.oncomplete = () => {
+            request.result.close();
+            window.repairQueries = [];
+            ok();
+          };
+          tx.onabort = () => fail(tx.error);
+        };
+      }));
+      await p.click('[data-act=sync]');
+      await p.waitForFunction(() => !window.__local.googleBusy && window.repairQueries.length);
+      assert.deepEqual(await dashboard(), view);
+      const repaired = await p.evaluate(() => window.repairQueries.filter(q => !q.includes('FROM customer')));
+      assert.equal(repaired.length, 1);
+      assert.match(repaired[0], /FROM ad_group .*BETWEEN '2026-12-11' AND '2026-12-12'/);
       const beforeDecemberRecovery = view;
       await p.evaluate(
         () =>
@@ -160,6 +189,11 @@ export async function checkMatchingEditions(p) {
     }
     if (team) assert.deepEqual(view, baseline);
     else baseline = view;
+    const beforeTabs = await p.evaluate(() => window.googleCalls.length);
+    const nav = await p.locator('#side .nav').allTextContents();
+    assert.equal(nav.length, 9);
+    assert.equal(new Set(nav).size, nav.length);
+    assert.deepEqual(nav.slice(-2), ['原表格', '数据来源']);
     for (const page of [
       'home',
       'orders',
@@ -202,12 +236,15 @@ export async function checkMatchingEditions(p) {
       );
       assert.equal(await p.locator('#moreActions,[data-act=save],[data-act=help],[data-v=saved],#top [data-act=connection]').count(), 0, page);
       assert.equal(await p.getByRole('button', { name: '导出 CSV', exact: true }).count(), 0, page);
+      for (const action of ['dims', 'cols', 'reset', 'apiFields'])
+        assert((await p.locator(`#content [data-act="${action}"]`).count()) <= 1, page + ':' + action);
       const snapshot = ['best', 'brands', 'benchmark', 'suggested', 'diagnosis'].includes(page);
       if (await p.locator('.insights').count()) {
         await p.waitForSelector('.insights[data-cutoff]');
         if (page === 'benchmark') assert.match(await p.innerText('.insights'), /平台暂未返回数据/);
         if (page === 'best') assert.equal(await p.locator('.insights tbody tr').count(), 1);
       }
+      if (page === 'diagnosis') assert.equal(await p.evaluate(() => window.googleCalls.length), beforeTabs);
       const text = await p.innerText('#freshness');
       const daily = ['product', 'pivot', 'region', 'placement', 'term', 'age'].includes(page);
       assert.match(
@@ -223,8 +260,8 @@ export async function checkMatchingEditions(p) {
       );
       assert.doesNotMatch(await p.innerText('main'), /上次拉取|最近拉取/);
       if (page === 'custom') {
-        assert.equal(await p.locator('#querySource option').count(), 5);
-        await p.click('#configureQuery');
+        assert.equal(await p.locator('.query-row').count(), 5);
+        await p.click('[data-source="Shopify"][data-report="sales"]');
         await p.waitForSelector('#shopFields:not([hidden])');
       }
       if (page === 'organic') {
@@ -233,6 +270,37 @@ export async function checkMatchingEditions(p) {
         await p.locator('#freshness').filter({ hasText: '2027-01-09 23:59:59' }).waitFor();
         assert.equal(await p.getByRole('button', { name: '导出 CSV', exact: true }).count(), 0);
       }
+    }
+    // While a refresh is pending, switching away and back must keep the old rows
+    // and join the original request. A failed retry must not erase the last good data.
+    if (!team) {
+      await p.click('[data-act=nav][data-v=best]');
+      await p.waitForSelector('.insights tbody tr');
+      const requests = () => p.evaluate(() => window.googleCalls.filter((url) => url.endsWith('/reports:search')).length);
+      const before = await requests();
+      await p.evaluate(() => { window.holdMarket = true; window.marketTitle = 'Updated bag'; });
+      await p.click('[data-act=sync]');
+      await p.waitForFunction(() => window.resumeMarket);
+      assert(await p.locator('.insights[data-loading]').count());
+      await p.click('[data-act=nav][data-v=brands]');
+      await p.click('[data-act=nav][data-v=best]');
+      await p.waitForSelector('.insights tbody tr');
+      assert.match(await p.innerText('.insights'), /Test <bag>/);
+      assert.doesNotMatch(await p.innerText('.insights'), /首次同步|正在读取/);
+      await p.fill('#insightSearch', 'bag');
+      await p.evaluate(() => { window.holdMarket = false; window.resumeMarket(); });
+      await p.waitForFunction(() => !window.__local.googleBusy);
+      await p.getByText('Updated bag', { exact: true }).waitFor();
+      assert.equal(await p.inputValue('#insightSearch'), 'bag');
+      assert.equal(await p.locator('.insights[data-loading]').count(), 0);
+      assert.equal(await requests(), before + 1);
+      await p.evaluate(() => { window.failMarket = true; });
+      await p.click('[data-act=sync]');
+      await p.locator('.insights').filter({ hasText: '更新失败' }).waitFor();
+      assert.match(await p.innerText('.insights'), /Updated bag/);
+      await p.evaluate(() => { window.failMarket = false; });
+      await p.click('[data-act=sync]');
+      await p.waitForFunction(() => !window.__local.googleBusy && !window.__local.error);
     }
     await p.click('[data-v=source]');
     await p.click('[data-act=keys]');

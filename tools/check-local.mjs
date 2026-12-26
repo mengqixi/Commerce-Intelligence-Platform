@@ -1,11 +1,66 @@
 import assert from 'node:assert/strict';
-import { days, ranges, pacific, collect, tables } from '../src/google.mjs';
+import { readInsight, syncInsights, reports } from '../src/insights.mjs';
+import { days, ranges, pacific, collect, tables, digest } from '../src/google.mjs';
 import { readFileSync } from 'node:fs';
 import { pathToFileURL } from 'node:url';
 import { chromium, webkit } from 'playwright';
-import { prepare } from '../src/live.mjs';
+import { liveDefaults, prepare } from '../src/live.mjs';
 import { run } from '../src/fields.mjs';
+import { thumbnailURL } from '../src/product-images.mjs';
 
+// A stale snapshot remains visible while two consumers share a single fetch.
+{
+  const pending = new Map(), values = new Map();
+  const storage = async (read, writes = []) => {
+    for (const [key, value] of writes) values.set(key, value);
+    return read.map((key) => values.get(key));
+  };
+  const account = await digest('accounts/1');
+  let calls = 0, cached = 0;
+  const read = (extra = {}) => readInsight('best', '2026-12-01', '2026-12-28', {}, account, null, storage, false, {
+    pending,
+    merchant: () => ({
+      account: 'accounts/1', base: '',
+      get: async () => { calls++; return { results: [{ bestSellersProductClusterView: { title: 'new' } }] }; },
+    }),
+    ...extra,
+  });
+  await read();
+  const key = [...values.keys()][0];
+  values.set(key, { day: '2025-01-01', rows: [['old']] });
+  const onCached = ({ rows }) => { assert.equal(rows[0][0], 'old'); cached++; };
+  const [a, b] = await Promise.all([read({ onCached }), read({ onCached })]);
+  assert.equal(cached, 2);
+  assert.equal(a.rows[0][1], 'new');
+  assert.deepEqual(a, b);
+  assert.equal(pending.size, 0);
+  await read();
+  assert.equal(calls, 2);
+  await read({ fields: Object.keys(reports.best.fields) });
+  assert.equal(values.size, 2);
+  const visited = [];
+  const fake = {
+    dates: ['2026-12-01', '2026-12-28'], from: 0, to: 1, gmc: { account },
+    insight: async (id, from, to, refresh, options) => {
+      visited.push(id);
+      assert.equal(options.fields, undefined);
+      if (id === 'brands') throw Error('no permission');
+    },
+  };
+  assert.deepEqual(await syncInsights(fake, null, false, false), ['brands']);
+  assert.deepEqual(visited.sort(), Object.keys(reports).sort());
+  assert.equal(visited.length, 11);
+  visited.length = 0;
+  delete fake.gmc;
+  await syncInsights(fake, null, false, false);
+  assert.equal(visited.length, 4);
+}
+
+for (const page of ['camp', 'adGroup']) {
+  const state = { page, chartsOpen: false };
+  liveDefaults(state);
+  assert.equal(state.chartsOpen, true);
+}
 const site = ['未标注', '红色', '蓝色', '绿色'].map((color, i) => ({
   sku: i < 3 ? 'a' : 'b',
   color,
@@ -48,6 +103,16 @@ await assert.rejects(
   /字段不兼容/,
 );
 
+global.window = { __local: { insight: async () => ({ rows: [['cached']], problem: 'network' }) } };
+try {
+  await assert.rejects(
+    run({}, 'GMC', 'best', '2026-12-01', '2026-12-28', ['title'], []),
+    /GMC 查询失败/,
+  );
+} finally {
+  delete global.window;
+}
+
 const dates = days('2026-10-26', '2027-01-12');
 assert.equal(dates.length, 79);
 assert.deepEqual(ranges(dates[0], dates.at(-1), new Set(dates)), []);
@@ -78,6 +143,30 @@ const fixture = {
 };
 const [empty] = await collect(fixture, dates[0], dates[0], () => {});
 assert.deepEqual(Object.keys(empty.rows), tables);
+assert.equal(thumbnailURL('https://cdn.shopify.com/a.jpg?v=1'), 'https://cdn.shopify.com/a.jpg?v=1&width=96');
+assert.equal(thumbnailURL('https://cdn.shopify.com.invalid/a.jpg'), '');
+assert.equal(thumbnailURL('http://cdn.shopify.com/a.jpg'), '');
+const sample = {
+  ...fixture,
+  search: async (query) => {
+    if (!query.includes('FROM ad_group')) return [];
+    assert.match(query, /BETWEEN '2026-12-01' AND '2026-12-02'/);
+    return [['2026-12-01', 2], ['2026-12-01', 3], ['2026-12-02', 2], ['2026-12-02', 3]]
+      .map(([date, hour]) => ({
+        campaign: { id: '1', name: 'A' }, adGroup: { id: '2', name: 'B' },
+        segments: { date, hour, device: 'DESKTOP' }, metrics: { costMicros: '1000000' },
+      }));
+  },
+};
+const [pt] = await collect(sample, '2026-12-01', '2026-12-01', () => {});
+assert.deepEqual(pt.rows.adGroup.map(r => r.hour), ['00:00', '23:00']);
+const old = structuredClone(pt);
+old.rows.adGroup = [];
+const replaced = [];
+const [fixed] = await collect(sample, pt.date, pt.date, k => replaced.push(k), new Map([[pt.date, old]]));
+assert.deepEqual(replaced, ['adGroup']);
+assert.equal(fixed.hash, pt.hash);
+assert.equal(old.rows.adGroup.length, 0);
 await assert.rejects(
   collect(
     {

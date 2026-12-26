@@ -1,3 +1,4 @@
+import { thumbnailURL } from './product-images.mjs';
 // All destinations are fixed here. Never use a token URL supplied by a file.
 const tokenURL = 'https://oauth2.googleapis.com/token',
   adsBase = 'https://googleads.googleapis.com/v24/',
@@ -266,13 +267,14 @@ async function advertising(api, start, end, key) {
       (key === 'placement'
         ? ''
         : ', metrics.clicks, metrics.cost_micros, metrics.conversions, metrics.conversions_value');
-  const until = key === 'hour' ? shift(end, 1) : end;
+  const hourly = key === 'hour' || key === 'adGroup';
+  const until = hourly ? shift(end, 1) : end;
   const q = `SELECT segments.date, campaign.id, campaign.name, ${extra}, ${cols} FROM ${from} WHERE segments.date BETWEEN '${start}' AND '${until}'${key === 'region' ? " AND geographic_view.location_type = 'LOCATION_OF_PRESENCE'" : ''}`;
   const out = [];
   for (const e of await api.search(q)) {
     const { segments: s, metrics: m, campaign: c } = e;
     let date = s.date;
-    const hour = key === 'hour' ? pacific(date, Number(s.hour)) : null;
+    const hour = hourly ? pacific(date, Number(s.hour)) : null;
     if (hour) date = hour.slice(0, 10);
     if (date < start || date > end) continue;
     const row = { date, camp: c.name + ' · ' + c.id, imps: Number(m.impressions || 0) };
@@ -335,10 +337,19 @@ async function advertising(api, start, end, key) {
   }
   return out;
 }
-export async function collect(api, start, end, progress) {
+export async function collect(api, start, end, progress, previousDays) {
   const chunks = new Map(
     days(start, end).map((date) => [date, { date, rows: Object.fromEntries(tables.map((k) => [k, []])) }]),
   );
+  // Only replace the group table in an already verified day.
+  if (previousDays) {
+    for (const d of chunks.values()) {
+      const old = previousDays.get(d.date);
+      if (!old) throw Error('缺少待校准的历史数据');
+      for (const k of tables) if (k !== 'adGroup') d.rows[k] = old.rows[k];
+      d.warning = old.warning;
+    }
+  }
   async function load(key) {
     let data;
     if (key === 'site') {
@@ -383,7 +394,7 @@ export async function collect(api, start, end, progress) {
   async function worker(queue) {
     while (queue.length) await load(queue.shift());
   }
-  const results = await Promise.allSettled([
+  const results = await Promise.allSettled(previousDays ? [load('adGroup')] : [
     worker(ads),
     worker(ads),
     worker(ads),
@@ -393,7 +404,7 @@ export async function collect(api, start, end, progress) {
   ]);
   for (const r of results) if (r.status === 'rejected') throw r.reason;
   for (const d of chunks.values()) {
-    for (const k of tables)
+    for (const k of previousDays ? ['adGroup'] : tables)
       d.rows[k] = d.rows[k]
         .map((r) => [JSON.stringify(r), r])
         .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
@@ -417,6 +428,7 @@ export async function verifyMerchant(c, expected) {
 }
 export async function merchant(c) {
   const { get, base, account } = await merchantAccount(c);
+  const images = Object.create(null);
   const products = [],
     seen = new Set();
   let token = '';
@@ -444,6 +456,8 @@ export async function merchant(c) {
               ? '待审核'
               : '未列出';
       };
+      const image = thumbnailURL(a.imageLink);
+      if (image && item.offerId) images[sku(item.offerId, 'GMC')] = image;
       products.push({
         sku: sku(item.offerId, 'GMC'),
         title: text(a.title),
@@ -471,6 +485,7 @@ export async function merchant(c) {
   return {
     date: new Intl.DateTimeFormat('sv-SE', { timeZone: PT }).format(new Date()),
     products,
+    images,
     hash: await digest(JSON.stringify(products)),
     account: await digest(account),
   };
