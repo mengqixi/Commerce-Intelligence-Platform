@@ -184,7 +184,7 @@ function bindFile() {
     const remember = $('#rememberKey').checked;
     try {
       const c = await credentials(file);
-      await sync(false, c, remember);
+      await sync(false, c, remember, input);
     } catch (e) {
       status(e.message, true);
     }
@@ -301,7 +301,7 @@ async function coverage() {
   memory.missing = days(start, cutoff()).filter((d) => !have.has(d) || missingGroups.has(d));
   return have;
 }
-async function sync(force = false, c = identity, remember) {
+async function sync(force = false, c = identity, remember, keyInput) {
   if (working || memory.shop?.busy || memory.tracking?.busy) return;
   const refreshCurrent = ready && !memory.auto && remember === undefined;
   working = true;
@@ -394,7 +394,8 @@ async function sync(force = false, c = identity, remember) {
         changed = true;
         if (!ready && !memory.shop?.busy && to !== end) await show();
       }
-      if (remember !== undefined) $('#connection').close();
+      // A first sync can finish after the user has opened a different form.
+      if (keyInput && $('#connection').contains(keyInput)) $('#connection').close();
     }
   } catch (e) {
     googleError = e.message;
