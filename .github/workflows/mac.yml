@@ -80,8 +80,10 @@ jobs:
           fi
           ln -s /Applications build/mac/Applications
           python3 tools/mac-image.py slot "$folder/.mqx-team"
-          hdiutil makehybrid -hfs -hfs-volume-name '梦柒兮' -o build/template.iso build/mac
-          mv build/template.iso "MQX-$CPU.dmg"
+          hdiutil makehybrid -hfs -hfs-volume-name '梦柒兮' -o build/template build/mac
+          images=(build/template*)
+          test "${#images[@]}" = 1
+          mv "${images[0]}" "MQX-$CPU.dmg"
           python3 tools/mac-image.py test "MQX-$CPU.dmg" build/test.dmg
           mountpoint="$PWD/build/mounted"
           mkdir "$mountpoint"
