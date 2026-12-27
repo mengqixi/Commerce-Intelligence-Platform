@@ -1,4 +1,4 @@
-import { thumbnail } from './product-images.mjs';
+import { thumbnail, productImageButton, prepareProductImage } from './product-images.mjs';
 import { analytics, consoleRows, digest, pacific, shift } from './google.mjs';
 import { icon as I } from './art.mjs';
 const escape = (x) =>
@@ -357,7 +357,8 @@ export async function fields(root, s, dates, login, storage) {
       <div id="fieldList"></div>
     </div>
     <p id="fieldInfo" role="status"></p>
-    <div id="fieldResults"></div>
+      <div id="fieldResults"></div>
+      ${catalog ? '<input id="productImageFile" type="file" accept="image/jpeg,image/png,image/webp" hidden>' : ''}
   </section>`;
   const panel = root.firstElementChild,
     $ = (k) => panel.querySelector('#' + k);
@@ -385,7 +386,13 @@ export async function fields(root, s, dates, login, storage) {
     const metric = d.length + chartKey;
     const peak = Math.max(1, ...chunk.map((r) => Math.abs(Number(r[metric])) || 0));
     $('lines').innerHTML =
-      `<div class="scroller"><table><thead><tr>${headers.map((k, i) => `<th><button data-sortcol="${i}">${fieldPair(k, meta, catalog)}<span class="sort-mark">${i === sort ? (asc ? '↑' : '↓') : I('ArrowUpDown', 12)}</span></button></th>`).join('')}</tr></thead><tbody>${chunk.map((r) => '<tr>' + r.map((v, i) => `<td ${i === metric && Number.isFinite(Number(v)) ? `style="background:linear-gradient(90deg,#cceee3 ${(100 * Math.abs(Number(v))) / peak}%,transparent 0)"` : ''}>${i === headers.indexOf('title') ? thumbnail(r[headers.indexOf(catalog ? 'sku' : 'offerId')], escape) : ''}${escape(v)}</td>`).join('') + '</tr>').join('')}</tbody></table></div><div class="pager">${active.length} 条${active.length > 20 ? ` · 第 ${idx + 1} 页<div class="grow"></div><button id="left" ${idx === 0 ? 'disabled' : ''}>上一页</button><button id="right" ${(idx + 1) * 20 >= active.length ? 'disabled' : ''}>下一页</button>` : ''}</div>`;
+      `<div class="scroller"><table><thead><tr>${catalog ? '<th>图片</th>' : ''}${headers.map((k, i) => `<th><button data-sortcol="${i}">${fieldPair(k, meta, catalog)}<span class="sort-mark">${i === sort ? (asc ? '↑' : '↓') : I('ArrowUpDown', 12)}</span></button></th>`).join('')}</tr></thead><tbody>${chunk.map((r) => {
+        const product = catalog
+          ? Object.fromEntries(headers.map((key, i) => [key, r[i]]))
+          : null;
+        const image = catalog ? `<td class="product-image-cell">${productImageButton(product, escape)}</td>` : '';
+        return '<tr>' + image + r.map((v, i) => `<td ${i === metric && Number.isFinite(Number(v)) ? `style="background:linear-gradient(90deg,#cceee3 ${(100 * Math.abs(Number(v))) / peak}%,transparent 0)"` : ''}>${!catalog && i === headers.indexOf('title') ? thumbnail(r[headers.indexOf('offerId')], escape) : ''}${escape(v)}</td>`).join('') + '</tr>';
+      }).join('')}</tbody></table></div><div class="pager">${active.length} 条${active.length > 20 ? ` · 第 ${idx + 1} 页<div class="grow"></div><button id="left" ${idx === 0 ? 'disabled' : ''}>上一页</button><button id="right" ${(idx + 1) * 20 >= active.length ? 'disabled' : ''}>下一页</button>` : ''}</div>`;
     if ($('left')) $('left').onclick = () => {
       idx--;
       paint();
@@ -565,6 +572,49 @@ export async function fields(root, s, dates, login, storage) {
   }
   $('getFields').onclick = () => load(true);
   $('getFields').disabled = true;
+  let imageTarget = null;
+  if (catalog) {
+    $('productImageFile').onchange = async (event) => {
+      const file = event.target.files[0];
+      event.target.value = '';
+      if (!file || !imageTarget) return;
+      try {
+        const dataUrl = await prepareProductImage(file);
+        await window.__local.saveProductImage(imageTarget.keys, dataUrl, file.name);
+        info('图片已保存到本机，其他商品模块会自动使用。');
+        paint();
+      } catch (e) {
+        info(e.message);
+      } finally {
+        imageTarget = null;
+      }
+    };
+    $('fieldResults').addEventListener('click', (event) => {
+      const button = event.target.closest('[data-product-image]');
+      if (!button) return;
+      try {
+        imageTarget = JSON.parse(button.dataset.productImage);
+        $('productImageFile').click();
+      } catch {
+        info('无法识别商品图片。');
+      }
+    });
+    $('fieldResults').addEventListener('contextmenu', async (event) => {
+      const button = event.target.closest('[data-product-image]');
+      if (!button || !button.classList.contains('has-image')) return;
+      event.preventDefault();
+      try {
+        const target = JSON.parse(button.dataset.productImage);
+        if (confirm(`删除「${target.label || '该商品'}」的本机图片？`)) {
+          await window.__local.removeProductImage(target.keys);
+          info('商品图片已删除。');
+          paint();
+        }
+      } catch {
+        info('无法删除商品图片。');
+      }
+    });
+  }
   try {
     const name = 'meta-v2-' + platform + '-' + resource;
     [meta] = await storage([name]);

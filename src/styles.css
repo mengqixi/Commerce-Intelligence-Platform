@@ -566,8 +566,20 @@ select {
   justify-content: center;
 }
 .center b {
+  pointer-events: auto;
   font-size: clamp(13px, 1.12vw, 20px);
   margin-top: 3px;
+  max-width: 68%;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.chartEmpty {
+  height: 100%;
+  display: grid;
+  place-items: center;
+  color: var(--sub);
+  font-size: 13px;
 }
 .center small {
   font-size: 11px;
@@ -712,7 +724,27 @@ tbody tr[data-act]:hover {
   min-height: 24px;
   border-radius: 4px;
 }
-.heat button:hover {
+.heatKey {
+  display: inline-flex;
+  gap: 6px;
+  align-items: center;
+}
+.heatKey i {
+  width: 68px;
+  height: 9px;
+  border-radius: 3px;
+  background: linear-gradient(to right, #e2f0ed, #0d8165);
+}
+.heat button:disabled,
+.heatKey em {
+  background: repeating-linear-gradient(135deg, #f6f8f8 0 4px, #e9eeed 4px 6px);
+}
+.heatKey em {
+  width: 14px;
+  height: 12px;
+  margin-left: 5px;
+}
+.heat button:enabled:hover {
   outline: 2px solid #164b3e;
 }
 .heat small {
@@ -1634,7 +1666,15 @@ dialog #toast {
   background: #f6fbf9;
 }
 .compact .kpi > div:first-child span {
-  display: none;
+  width: auto;
+  height: auto;
+}
+.kpi[aria-pressed='true'] {
+  background: #edf8f4;
+  box-shadow: inset 0 -2px #42a488;
+}
+.kpi .flat {
+  color: var(--sub);
 }
 .compact .kpi strong {
   font-size: 21px;
@@ -1669,6 +1709,10 @@ dialog #toast {
 }
 .list .boxhead button {
   color: #425c54;
+}
+.pager button:disabled,
+.shopPanel .boxhead button:disabled {
+  opacity: 0.45;
 }
 .matrix .boxhead .select {
   margin-left: 0;
@@ -1891,8 +1935,8 @@ dialog #toast {
 .internal .legend {
   max-height: 186px;
   overflow: auto;
-  gap: 10px;
-  align-content: center;
+  gap: 8px;
+  align-content: start;
 }
 .internal .notice {
   line-height: 1.5;

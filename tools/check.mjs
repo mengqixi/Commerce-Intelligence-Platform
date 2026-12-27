@@ -3,6 +3,24 @@ import { pathToFileURL } from 'node:url';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import { createDemoSource, total, groupBy, dates } from '../src/data.mjs';
+import { trendOptions } from '../src/trend.mjs';
+{
+  const lines = [
+    { name: '本期', labels: ['2026-12'], values: [0] },
+    { name: '上期', labels: ['2026-10', '2026-11'], values: [2, 4] },
+  ];
+  const opts = trendOptions(lines, { format: String, axis: String });
+  assert.deepEqual(opts.xAxis.data, ['2026-12', '上期 2026-11']);
+  assert.match(opts.tooltip.formatter([{ marker: '', seriesIndex: 1, dataIndex: 1 }]), /2026-11.*4/);
+  assert.equal(trendOptions(lines.slice(0, 1), {}).xAxis.boundaryGap, true);
+  const values = [1, 2, null, 0, null, null, 3, 4];
+  const sparse = trendOptions([{ labels: dates.slice(0, 8), values }], { format: String, missing: '未同步' });
+  assert.equal(sparse.series[0].connectNulls, false);
+  assert(sparse.series[0].symbolSize(0, { dataIndex: 3 }) > 0);
+  const tip = (dataIndex) => sparse.tooltip.formatter([{ marker: '', seriesIndex: 0, dataIndex }]);
+  assert.match(tip(2), /未同步/);
+  assert.match(tip(3), /<b>0<\/b>/);
+}
 const db = createDemoSource();
 assert.equal(new Set(db.catalog.map((p) => p.sku)).size, 18);
 assert.equal(dates[0], '2026-09-26');
@@ -68,6 +86,13 @@ for (const engine of [chromium, webkit]) {
     assert.equal(await q('tr[data-act]').count(), 6);
     await act('trendToggle');
     assert.equal(await q('#line svg').count(), 1);
+    await act('level', 'sku');
+    await page.evaluate(() => { window.originalChart = document.querySelector('#line svg'); });
+    await act('sort', 'sales');
+    await act('next');
+    assert.equal(await q('tr[data-act]').count(), 8);
+    await act('prev');
+    assert(await page.evaluate(() => window.originalChart === document.querySelector('#line svg')));
     await nav('keyword');
     assert.equal(await q('.tab[aria-pressed=true]').innerText(), '关键词分组');
     await nav('pivot');

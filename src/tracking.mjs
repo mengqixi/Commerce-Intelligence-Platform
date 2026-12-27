@@ -1,6 +1,7 @@
 import { cutoff, days, shift, ranges, digest } from './google.mjs';
 import { sources, attribution, googleRows, summarize, funnel, periods } from './tracking-data.mjs';
 import { parseBook, exportBook, tabs } from './tracking-xlsx.mjs';
+import { thumbnail } from './product-images.mjs';
 
 const types = Object.keys(sources).map(Number);
 const labels = [
@@ -231,6 +232,7 @@ export function tracking(deps) {
       );
     template = next;
     book = parsed;
+    await deps.importProductImages?.(book.products);
     from = until = null;
     report = await fillTracking(book, end, { ...deps, cacheOnly: true });
     render();
@@ -425,7 +427,7 @@ export function tracking(deps) {
       ? book.products
           .map(
             (p) =>
-              `<tr>${[p.year, p.slug, p.title, p.spu].map(cell).join('')}<td>${p.picture ? `<img alt="商品图" loading="lazy" width="42" height="42" src="${esc(p.picture)}">` : '—'}</td>${cell(p.sort)}${dates.map((range) => numbers(summarize(data, range, p.slug))).join('')}</tr>`,
+              `<tr>${[p.year, p.slug, p.title, p.spu].map(cell).join('')}<td>${thumbnail(p.slug, esc) || (p.picture ? `<img alt="商品图" loading="lazy" width="42" height="42" src="${esc(p.picture)}">` : '')}</td>${cell(p.sort)}${dates.map((range) => numbers(summarize(data, range, p.slug))).join('')}</tr>`,
           )
           .join('')
       : dates

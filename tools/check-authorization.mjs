@@ -280,6 +280,35 @@ export async function checkMatchingEditions(p) {
         assert.equal(await p.getByRole('button', { name: '导出 CSV', exact: true }).count(), 0);
       }
     }
+    if (team) {
+      // Exercise the desktop-only chart controls without changing the persisted fixture.
+      await p.evaluate(() => {
+        const local = window.__local;
+        const snapshot = structuredClone(window.__report);
+        const report = structuredClone(snapshot);
+        report.reports.hour = report.dates.slice(-12).map((date, i) => ({
+          date, camp: 'Sample ' + i, device: '电脑', cost: i + 1, value: 0,
+          clicks: 0, imps: 3, orders: 0,
+        }));
+        local.replaceReport(report);
+        window.restoreFixture = () => local.replaceReport(snapshot);
+      });
+      await p.click('[data-act=nav][data-v=camp]');
+      await p.selectOption('#unit', 'year');
+      await p.selectOption('#trend', 'cost');
+      assert(await p.locator('#line svg path[fill="#107962"]').count() > 0, 'isolated annual point');
+      assert.equal(await p.locator('.legend > div').count(), 11);
+      assert(await p.locator('.legend').evaluate((el) =>
+        el.firstElementChild.getBoundingClientRect().top >= el.getBoundingClientRect().top));
+      await p.selectOption('#share', 'value');
+      assert.equal(await p.locator('#pie svg').count(), 0);
+      assert.match(await p.innerText('.donut'), /暂无可计算的占比/);
+      await p.selectOption('#trend', 'roas');
+      assert.match(await p.innerText('#line'), /×/);
+      await p.selectOption('#unit', 'date');
+      await p.click('[data-act=nav][data-v=source]');
+      await p.evaluate(() => window.restoreFixture());
+    }
     // While a refresh is pending, switching away and back must keep the old rows
     // and join the original request. A failed retry must not erase the last good data.
     if (!team) {

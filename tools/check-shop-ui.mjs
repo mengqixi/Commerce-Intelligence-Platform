@@ -120,6 +120,23 @@ for (const engine of [chromium, webkit]) {
     await p.click('#shopLink');
     await p.waitForSelector('#shopLine svg');
     await p.waitForSelector('[data-act=sync]:enabled');
+    await p.waitForFunction(() => !window.__local.shop.busy);
+    assert.equal(await p.locator('#shopRows tbody td').first().innerText(), '2027-01-11');
+    await p.click('.shopTools summary');
+    await p.locator('.shopTools code').filter({ hasText: /^[A-F0-9]{12}$/ }).waitFor();
+    await p.click('.shopTools summary');
+    await p.evaluate(() => { window.originalChart = document.querySelector('#shopLine svg'); });
+    await p.click('[data-order=date]');
+    assert.equal(await p.locator('#shopRows tbody td').first().innerText(), '2026-12-15');
+    assert(await p.evaluate(() => window.originalChart === document.querySelector('#shopLine svg')));
+    await p.click('[data-order=date]');
+    await p.click('[data-metric=orders]');
+    assert.equal(await p.innerText('#shopTrend'), '订单数趋势');
+    assert.equal(await p.locator('.shopCards [aria-pressed=true]').count(), 1);
+    await p.fill('#shopFind', 'no result');
+    assert.equal(await p.locator('#shopLine').count(), 0);
+    await p.fill('#shopFind', '');
+    await p.waitForSelector('#shopLine svg');
     const checkBrand = async () => {
       const size = await p.locator('.logo .brandIcon').evaluate(async (el) => {
         const image = new Image();
@@ -264,6 +281,10 @@ for (const engine of [chromium, webkit]) {
     await p.waitForSelector('#shopLine svg');
     assert.match(await p.locator('[data-act=dates]').innerText(), /2026\/06\/03.*2027\/01\/11/);
     await p.waitForFunction(() => window.__local.shop.status.includes('已获全量订单权限'));
+    await p.evaluate(() => { window.originalChart = document.querySelector('#shopLine svg'); });
+    await p.click('#shopNext');
+    assert(await p.evaluate(() => window.originalChart === document.querySelector('#shopLine svg')));
+    await p.click('#shopPrev');
     assert.equal(await p.evaluate(() => window.calls.length), 0);
     await p.evaluate(
       () =>

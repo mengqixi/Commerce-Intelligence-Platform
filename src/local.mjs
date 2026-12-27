@@ -18,6 +18,7 @@ import {
   tables,
 } from './google.mjs';
 import { icon } from './art.mjs';
+import { productImageKeys } from './product-images.mjs';
 Object.assign(dims, {
   week: '周（周一）',
   month: '月份',
@@ -44,6 +45,7 @@ function periodForDay(date) {
 const start = '2026-10-26',
   $ = (s) => document.querySelector(s);
 const keyName = 'mqx-local-v1',
+  productImagesKey = 'product-images-v1',
   pendingInsights = new Map(),
   memory = {};
 let db,
@@ -67,7 +69,7 @@ function storage(read = [], writes = [], clear = false) {
     tx.onabort = () => fail(Error('本地存储失败，请检查可用空间和浏览器权限。'));
     try {
       if (clear === 'reports') {
-        const keep = new Set(['credential', 'shopAuth', 'manualOnly', 'skipImport']);
+        const keep = new Set(['credential', 'shopAuth', 'manualOnly', 'skipImport', productImagesKey]);
         const cursor = s.openKeyCursor();
         cursor.onsuccess = () => {
           const row = cursor.result;
@@ -514,6 +516,54 @@ async function report(from, to, rawTable) {
     to,
   };
 }
+
+function imageMap(value) {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return {};
+  return Object.fromEntries(
+    Object.entries(value).filter(
+      ([key, item]) =>
+        key &&
+        ((typeof item === 'string' && item.startsWith('data:image/')) ||
+          (item && typeof item.dataUrl === 'string' && item.dataUrl.startsWith('data:image/'))),
+    ),
+  );
+}
+async function saveProductImages(next) {
+  memory.productImages = imageMap(next);
+  await storage([], [[productImagesKey, memory.productImages]]);
+  memory.refreshImages?.();
+  return memory.productImages;
+}
+function setupProductImages(saved) {
+  memory.productImages = imageMap(saved);
+  memory.saveProductImage = async (keys, dataUrl, name = '') => {
+    const next = { ...memory.productImages };
+    for (const key of keys || []) {
+      const normalized = String(key || '').trim().toLowerCase();
+      if (normalized) next[normalized] = { dataUrl, name, updatedAt: new Date().toISOString() };
+    }
+    return saveProductImages(next);
+  };
+  memory.removeProductImage = async (keys) => {
+    const next = { ...memory.productImages };
+    for (const key of keys || []) delete next[String(key || '').trim().toLowerCase()];
+    return saveProductImages(next);
+  };
+  memory.importProductImages = async (products) => {
+    const next = { ...memory.productImages };
+    let changed = false;
+    for (const product of products || []) {
+      if (!product?.picture) continue;
+      for (const key of productImageKeys(product)) {
+        if (!next[key]) {
+          next[key] = { dataUrl: product.picture, source: '原表格', updatedAt: new Date().toISOString() };
+          changed = true;
+        }
+      }
+    }
+    if (changed) await saveProductImages(next);
+  };
+}
 let rendering = Promise.resolve();
 function show() {
   rendering = rendering.catch(() => {}).then(displayReport);
@@ -647,8 +697,14 @@ export async function boot(launch) {
       throw Error('请使用本机文件或桌面应用。');
     db = await openDB();
     let teamShop;
-    const [userKey, gmc, manualOnly] = await storage(['credential', 'gmc', 'manualOnly']);
+    const [userKey, gmc, manualOnly, productImages] = await storage([
+      'credential',
+      'gmc',
+      'manualOnly',
+      productImagesKey,
+    ]);
     memory.gmc = gmc;
+    setupProductImages(productImages);
     if (window.__team) {
       try {
         teamShop = await teamCredentials();
@@ -697,6 +753,7 @@ export async function boot(launch) {
           (await storage(['shopAuth']))[0] === undefined,
         blocked: () => working || memory.shop.busy,
         google: verifiedGoogle,
+        importProductImages: memory.importProductImages,
       });
     }
     $('#startupKeys').disabled = false;

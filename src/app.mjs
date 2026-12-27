@@ -1,4 +1,5 @@
 import { thumbnail } from './product-images.mjs';
+import { trendOptions } from './trend.mjs';
 import { icon as I, bag } from './art.mjs';
 import { freshness, rawView } from './raw-view.mjs';
 import {
@@ -196,7 +197,7 @@ try {
 const money = ['value', 'cost', 'sales', 'cpc', 'cpa', 'cpm'],
   rates = ['ctr', 'cartRate', 'buyRate', 'cvr'];
 function fmt(k, v, compact = false) {
-  if (v == null) return '—';
+  if (!Number.isFinite(v)) return '—';
   if (rates.includes(k)) return (v * 100).toFixed(2) + '%';
   if (k === 'roas') return v.toFixed(2) + '×';
   let n =
@@ -209,8 +210,11 @@ function fmt(k, v, compact = false) {
     v.toLocaleString('en-US', { maximumFractionDigits: n, minimumFractionDigits: n })
   );
 }
-const b = (act, txt, ic = '', cls = '', v = '') =>
-  `<button type="button" data-act="${act}" data-v="${esc(v)}" class="${cls}" ${act === 'nav' ? `title="${pages[v].title}" aria-label="${pages[v].title}"` : act === 'toggle' ? 'title="切换侧栏" aria-label="切换侧栏"' : ''}>${ic ? I(ic, 16) : ''}${txt}</button>`;
+const buttonNames = { toggle: '切换侧栏', prev: '上一页', next: '下一页', close: '关闭' };
+const b = (act, txt, ic = '', cls = '', v = '', disabled = false) => {
+  const name = act === 'nav' ? pages[v].title : act === 'close' && txt === '取消' ? '' : buttonNames[act];
+  return `<button type="button" data-act="${act}" data-v="${esc(v)}" class="${cls}" ${name ? `title="${name}" aria-label="${name}"` : ''} ${disabled ? 'disabled' : ''}>${ic ? I(ic, 16) : ''}${txt}</button>`;
+};
 const sel = (id, options, v, tip = '') =>
   `<span class="select"><select id="${id}" aria-label="${tip || id}">${options
     .map((o) => {
@@ -226,8 +230,6 @@ const metricSelect = (id, keys, v) =>
     '切换指标',
   );
 const label = (k, v) => (['spu', 'sku'].includes(k) ? cat.find((x) => x[k] === v).name + ' ' + v : v);
-const dateShort = (s) =>
-  (local && dates[state.from].slice(0, 4) !== dates[state.to].slice(0, 4) ? s : s.slice(5)).replace('-', '/');
 function toast(msg) {
   const t = $('#toast');
   ($('dialog').open ? $('dialog') : document.body).append(t);
@@ -419,8 +421,10 @@ function shell() {
     p = pages[s.customOrigin ? 'custom' : s.page],
     insight = local?.reports[s.page],
     extra = ['saved', 'source', 'catalog', 'tracking', 'custom'].includes(s.page) || insight?.snapshot;
-  const link = ([title, ic, tabs]) =>
-    `<button class="nav ${title === p.header ? 'current' : ''}" data-act="nav" data-v="${tabs[0][0]}" aria-label="${title}" ${title === p.header ? 'aria-current="page"' : ''} title="${title}">${I(ic, 18)}<span>${title}</span></button>`;
+  const link = ([title, ic, tabs]) => {
+    const caption = local ? title.replace(/(行为分析|竞争分析|搜索分析|数据查询)$/, '<wbr>$1') : title;
+    return `<button class="nav ${title === p.header ? 'current' : ''}" data-act="nav" data-v="${tabs[0][0]}" aria-label="${title}" ${title === p.header ? 'aria-current="page"' : ''} title="${title}">${I(ic, 18)}<span>${caption}</span></button>`;
+  };
   $('#side').innerHTML =
     `<div class="logo" title="梦柒兮"><span class="brandIcon" aria-hidden="true"></span><div>梦柒兮</div></div><nav aria-label="业务模块">${modules.slice(0, toolsStart).map(link).join('')}</nav><nav class="tools" aria-label="工具">${modules
       .slice(toolsStart)
@@ -509,24 +513,26 @@ function filterBar() {
      : ''
  }`;
 }
-function daily(data, k, from, len) {
-  const map = new Map(groupBy(data, ['date']).map((g) => [g.labels[0], g.a[k]]));
-  return dates.slice(from, from + len).map((d) => map.get(d) ?? null);
+function dailyTotals() {
+  return (ctx.daily ??= new Map(groupBy(ctx.active, ['date']).map((g) => [g.labels[0], g.a])));
 }
 function spark(array, col) {
-  const a = array.filter((v) => v != null);
+  const a = array.filter(Number.isFinite);
   if (a.length < 2) return '';
-  const min = Math.min(...a),
-    max = Math.max(...a),
-    points = a
-      .map((v, i) => `${(i * 84) / (a.length - 1)},${28 - (24 * (v - min)) / (max - min || 1)}`)
-      .join(' ');
-  return `<svg viewBox="-2 0 88 34" class="spark"><defs><linearGradient id="${col.slice(1)}" x2="0" y2="1"><stop stop-color="${col}" stop-opacity=".19"/><stop offset="1" stop-color="${col}" stop-opacity="0"/></linearGradient></defs><polygon points="0,34 ${points} 84,34" fill="url(${col})"/><polyline points="${points}" stroke="${col}" stroke-width="1.8" fill="none" stroke-linejoin="round"/></svg>`;
+  const min = Math.min(...a), span = Math.max(...a) - min || 1;
+  const points = array.map((v, i) => {
+    if (!Number.isFinite(v)) return '';
+    const start = !Number.isFinite(array[i - 1]);
+    const dot = start && !Number.isFinite(array[i + 1]);
+    return `${start ? 'M' : 'L'}${(i * 84) / (array.length - 1)},${28 - (24 * (v - min)) / span}${dot ? 'h0' : ''}`;
+  });
+  return `<svg viewBox="-2 0 88 34" class="spark" aria-hidden="true"><path d="${points.join('')}" stroke="${col}" stroke-width="1.8" fill="none" stroke-linecap="round" stroke-linejoin="round"/></svg>`;
 }
-const palette = ['#15846c', '#537bdf', '#9071cf', '#e49845', '#298da6', '#cc7283', '#8b9889', '#526072'];
+const palette = ['#15846c', '#537bdf', '#9071cf', '#e49845', '#298da6', '#cc7283', '#8b9889', '#526072', '#b7804a', '#65bba6', '#bac6ce'];
 function cards() {
   let x = ctx,
     s = state;
+  const days = x.home ? dates.slice(s.from, s.to + 1).map((d) => dailyTotals().get(d)) : [];
   const keys = x.seo
     ? ['clicks', 'imps', 'ctr', 'position']
     : x.home
@@ -554,9 +560,12 @@ function cards() {
     .map((k, i) => {
       const n = x.a[k],
         o = x.z[k],
-        pct = o && n != null ? (n / o - 1) * 100 : null;
+        pct = o && n != null ? ((n - o) / Math.abs(o)) * 100 : null;
       const col = palette[i];
-      return `<button class="kpi" data-act="trend" data-v="${k}" title="查看${M[k]}趋势"><div><span style="color:${col};background:${col}13">${I(icons[k], 17)}</span>${M[k]}</div><strong>${fmt(k, n)}</strong><div class="foot">${pct == null ? '<small>本期</small>' : `<span class="${(k === 'position' ? pct > 0 : pct < 0) ? 'down' : 'up'}">${I(pct < 0 ? 'ArrowDownRight' : 'ArrowUpRight', 14)}${Math.abs(pct).toFixed(1)}%</span><small>较上期</small>`}${x.home ? spark(daily(x.active, k, s.from, x.len), col) : ''}</div></button>`;
+      const delta = pct == null ? '<small>本期</small>' : Math.abs(pct) < 0.05
+        ? '<span class="flat">持平</span>'
+        : `<span class="${(k === 'position' ? pct > 0 : pct < 0) ? 'down' : 'up'}">${I(pct < 0 ? 'ArrowDownRight' : 'ArrowUpRight', 14)}${Math.abs(pct).toFixed(1)}%</span><small>较上期</small>`;
+      return `<button class="kpi" data-act="trend" data-v="${k}" aria-pressed="${k === s.trend && (x.home || s.chartsOpen || s.page === 'hour')}" title="查看${M[k]}趋势"><div><span style="color:${col}">${I(icons[k], 16)}</span>${M[k]}</div><strong>${fmt(k, n)}</strong><div class="foot">${delta}${x.home ? spark(days.map((d) => d?.[k]), col) : ''}</div></button>`;
     })
     .join('')}</div>`;
 }
@@ -573,103 +582,37 @@ function chart(id, opts) {
   charts.push(c);
   return c;
 }
-const tip = {
-  trigger: 'axis',
-  backgroundColor: '#fff',
-  borderColor: '#e3e9e8',
-  textStyle: { fontSize: 12, color: '#253d38' },
-  confine: true,
-};
 function lineChart() {
-  const { active, prev, len, prevStart } = ctx,
-    s = state,
-    k = s.trend,
-    x = dates.slice(s.from, s.to + 1);
-  const unit = local ? s.unit || 'date' : 'date';
-  const bucket = (a, from) => {
-    if (unit === 'date') return daily(a, k, from, len);
-    const groups = new Map(groupBy(a, [unit]).map((g) => [g.labels[0], g.a[k]]));
-    return uniq(dates.slice(from, from + len).map((d) => local.period(d)[unit])).map(
-      (d) => groups.get(d) ?? null,
-    );
+  const { active, prev, len, prevStart } = ctx;
+  const k = state.trend, unit = local ? state.unit || 'date' : 'date';
+  const bucket = (rows, from, name) => {
+    const range = dates.slice(from, from + len);
+    const labels = unit === 'date' ? range : uniq(range.map((d) => local.period(d)[unit]));
+    const groups = rows === active && unit === 'date'
+      ? dailyTotals()
+      : new Map(groupBy(rows, [unit]).map((g) => [g.labels[0], g.a]));
+    return { name, labels, values: labels.map((d) => groups.get(d)?.[k] ?? null) };
   };
-  const labels = (from) =>
-    unit === 'date'
-      ? dates.slice(from, from + len)
-      : uniq(dates.slice(from, from + len).map((d) => local.period(d)[unit]));
-  const lines = [bucket(active, s.from)];
-  if (prev.length) lines.push(bucket(prev, prevStart));
-  chart('line', {
-    grid: { left: 8, right: 16, bottom: 8, top: 14, containLabel: true },
-    tooltip: {
-      ...tip,
-      formatter: (a) =>
-        a
-          .map(
-            (t) =>
-              `${t.marker} ${t.seriesName} · ${labels(t.seriesIndex ? prevStart : s.from)[t.dataIndex]}　<b>${fmt(k, t.value)}</b>`,
-          )
-          .join('<br>'),
+  const lines = [bucket(active, state.from, '本期')];
+  if (prev.length) lines.push(bucket(prev, prevStart, '上期'));
+  if (!lines.some((line) => line.values.some(Number.isFinite))) {
+    $('#line').innerHTML = '<div class="chartEmpty">所选指标暂无数据</div>';
+    return;
+  }
+  chart('line', trendOptions(lines, {
+    format: (v) => fmt(k, v),
+    integer: ['imps', 'clicks', 'views', 'carts', 'checkout', 'buys'].includes(k),
+    axis: (v) => {
+      if (rates.includes(k)) return +(v * 100).toFixed(2) + '%';
+      if (k === 'roas') return +v.toFixed(2) + '×';
+      return (money.includes(k) ? '$' : '') + v.toLocaleString('en-US', { maximumFractionDigits: 2 });
     },
-    xAxis: {
-      type: 'category',
-      data: unit === 'date' ? x.map(dateShort) : labels(s.from),
-      boundaryGap: len === 1,
-      axisTick: { show: false },
-      axisLine: { show: false },
-      axisLabel: {
-        color: '#849091',
-        fontSize: 11,
-        margin: 14,
-        hideOverlap: true,
-        interval: Math.max(0, Math.ceil(lines[0].length / 8) - 1),
-      },
-    },
-    yAxis: {
-      type: 'value',
-      splitNumber: 4,
-      axisLabel: {
-        color: '#85918f',
-        fontSize: 11,
-        formatter: (v) =>
-          rates.includes(k)
-            ? (v * 100).toFixed(1) + '%'
-            : (money.includes(k) ? '$' : '') +
-              (Math.abs(v) >= 1000 ? +(v / 1000).toFixed(1) + 'k' : +v.toFixed(2)),
-      },
-      splitLine: { lineStyle: { type: 'dashed', color: '#e8eded' } },
-    },
-    series: lines.map((data, i) => ({
-      data,
-      name: i ? '上期' : '本期',
-      type: 'line',
-      showSymbol: len < 3,
-      symbol: 'circle',
-      symbolSize: 6,
-      smooth: 0.24,
-      itemStyle: { color: i ? '#a9b7be' : '#12856c' },
-      lineStyle: { type: i ? 'dashed' : 'solid', width: i ? 1.7 : 2.5 },
-      areaStyle: i
-        ? undefined
-        : {
-            color: {
-              type: 'linear',
-              x: 0,
-              y: 0,
-              x2: 0,
-              y2: 1,
-              colorStops: [
-                { offset: 0, color: '#159c7945' },
-                { offset: 1, color: '#149c7902' },
-              ],
-            },
-          },
-    })),
-  });
+  }));
 }
 function chartArea() {
   const s = state,
     x = ctx;
+  const metric = x.only ? 'imps' : s.share;
   const dim =
       local && s.pieDim && x.dimensions.includes(s.pieDim) && !(x.merged && !x.grouped && s.pieDim === 'adGroup')
         ? s.pieDim
@@ -680,16 +623,18 @@ function chartArea() {
             : x.grouped
               ? 'adGroup'
               : 'camp',
-    list = groupBy(x.active, [dim])
-      .filter((g) => g.a[s.share] != null)
-      .sort((a, b) => b.a[s.share] - a.a[s.share]);
-  const metric = x.only ? 'imps' : s.share;
+    list = x.seo ? [] : groupBy(x.active, [dim])
+      .filter((g) => Number.isFinite(g.a[metric]) && g.a[metric] !== 0)
+      .sort((a, b) => b.a[metric] - a.a[metric]);
   const data = list
     .slice(0, local ? 10 : list.length)
     .map((g) => ({ name: g.labels[0], value: g.a[metric] }));
   if (local && list.length > 10)
     data.push({ name: '其他', value: list.slice(10).reduce((a, g) => a + (g.a[metric] || 0), 0) });
   const sum = x.a[metric];
+  const invalid = list.some((g) => g.a[metric] < 0)
+    ? '含负值，无法计算占比'
+    : !data.length || !(sum > 0) ? '暂无可计算的占比' : '';
   const second = `<section class="pie"><div class="boxhead"><h2>${
     local
       ? sel(
@@ -701,7 +646,9 @@ function chartArea() {
       : dim === 'device'
         ? '设备'
         : '系列'
-  }占比</h2>${metricSelect('share', x.home ? ['sales', 'buys', 'cost', 'value', 'clicks', 'imps', 'orders'] : x.site ? ['views', 'buys', 'sales'] : x.only ? ['imps'] : ['cost', 'value', 'clicks', 'imps', 'orders'], metric)}</div><div class="donut"><div class="ring"><div id="pie"></div><div class="center"><small>${M[metric]}</small><b>${fmt(metric, sum)}</b></div></div><div class="legend">${data.map((t, i) => `<div><i style="background:${palette[i % palette.length]}"></i><span title="${esc(t.name)}">${esc(t.name)}</span><b>${sum ? ((t.value / sum) * 100).toFixed(1) + '%' : '—'}</b></div>`).join('')}</div></div></section>`;
+  }占比</h2>${metricSelect('share', x.home ? ['sales', 'buys', 'cost', 'value', 'clicks', 'imps', 'orders'] : x.site ? ['views', 'buys', 'sales'] : x.only ? ['imps'] : ['cost', 'value', 'clicks', 'imps', 'orders'], metric)}</div><div class="donut">${invalid
+    ? `<div class="chartEmpty">${invalid}</div>`
+    : `<div class="ring"><div id="pie"></div><div class="center"><small>${M[metric]}</small><b title="${fmt(metric, sum)}">${fmt(metric, sum)}</b></div></div><div class="legend">${data.map((t, i) => `<div title="${esc(t.name)} · ${fmt(metric, t.value)}"><i style="background:${palette[i % palette.length]}"></i><span>${esc(t.name)}</span><b>${((t.value / sum) * 100).toFixed(1)}%</b></div>`).join('')}</div>`}</div></section>`;
   const line = `<section><div class="boxhead"><h2>表现趋势</h2>${
     local
       ? sel(
@@ -716,20 +663,21 @@ function chartArea() {
     html: x.seo ? line : `<div class="charts">${line}${second}</div>`,
     paint() {
       lineChart();
-      if (x.seo) return;
+      if (x.seo || invalid) return;
       chart('pie', {
         color: palette,
         tooltip: {
           trigger: 'item',
           confine: true,
-          formatter: (x) => `${x.marker} ${esc(x.name)}　${fmt(metric, x.value)}`,
+          formatter: (x) => `${x.marker} ${esc(x.name)}　${fmt(metric, x.value)} · ${x.percent}%`,
+          extraCssText: 'max-width:100%;white-space:normal;overflow-wrap:anywhere',
         },
         series: [
           {
             type: 'pie',
             radius: ['72%', '94%'],
             startAngle: 90,
-            padAngle: data.length > 1 ? 2 : 0,
+            stillShowZeroSum: false,
             label: { show: false },
             data,
             emphasis: { scaleSize: 2 },
@@ -743,16 +691,20 @@ function special() {
   const x = ctx,
     s = state;
   if (s.page === 'hour') {
-    let a = groupBy(x.active, ['weekday', 'hour']);
-    const max = Math.max(...a.map((g) => g.a[s.trend] || 0));
-    return `<section class="special"><div class="boxhead"><h2>投放热力图</h2><small>星期 × 小时 · 美西时间 · 颜色越深，${M[s.trend]}越高</small>${metricSelect('heat', x.allMetrics, s.trend)}</div><div class="scroller"><div class="heat"><small>PT</small>${Array.from({ length: 24 }, (_, i) => `<small>${i}</small>`).join('')}${weekdays
+    const cells = new Map(groupBy(x.active, ['weekday', 'hour']).map((g) => [g.labels.join('|'), g.a[s.trend]]));
+    const values = [...cells.values()].filter(Number.isFinite);
+    const min = Math.min(0, ...values), max = Math.max(0, ...values);
+    const key = max === min ? '' : `${fmt(s.trend, min)}<i></i>${fmt(s.trend, max)}`;
+    return `<section class="special"><div class="boxhead"><h2>投放热力图</h2><small class="heatKey">美西时间 ${key}${values.length < 168 ? '<em></em>无数据' : ''}</small>${metricSelect('heat', x.allMetrics, s.trend)}</div><div class="scroller"><div class="heat"><small>PT</small>${Array.from({ length: 24 }, (_, i) => `<small>${i}</small>`).join('')}${weekdays
       .map(
         (w) =>
           `<small>${w}</small>` +
           Array.from({ length: 24 }, (_, i) => {
             const h = String(i).padStart(2, '0') + ':00',
-              v = a.find((g) => g.labels[0] === w && g.labels[1] === h)?.a[s.trend];
-            return `<button ${v == null ? 'disabled' : ''} title="${w} ${h} · ${fmt(s.trend, v)}" style="background:${v == null ? '#f3f5f5' : `rgba(13,129,101,${0.09 + (0.91 * v) / (max || 1)})`}" data-act="cell" data-v="${w}|${h}"></button>`;
+              v = cells.get(`${w}|${h}`), valid = Number.isFinite(v);
+            const text = `${w} ${h} PT · ${M[s.trend]} ${valid ? fmt(s.trend, v) : '无数据'}`;
+            const color = valid ? `background:rgba(13,129,101,${0.12 + (0.88 * (v - min)) / (max - min || 1)})` : '';
+            return `<button ${valid ? '' : 'disabled'} title="${text}" aria-label="${text}" style="${color}" data-act="cell" data-v="${w}|${h}"></button>`;
           }).join(''),
       )
       .join('')}</div></div></section>`;
@@ -796,22 +748,36 @@ function matrix() {
     );
   const columns = uniq(ctx.active.map((r) => r[s.mcol])).sort(),
     groups = groupBy(ctx.active, [s.mrow]);
+  let max = 0;
   const cells = groups.map((g) => {
-    const values = groupBy(g.items, [s.mcol]);
-    return columns.map((v) => values.find((t) => t.labels[0] === v)?.a[s.mval]);
+    const values = new Map();
+    for (const item of groupBy(g.items, [s.mcol])) {
+      const v = item.a[s.mval];
+      if (v > max) max = v;
+      values.set(item.labels[0], v);
+    }
+    return columns.map((v) => values.get(v));
   });
-  const max = Math.max(0, ...cells.flat().filter((v) => v != null));
   return `<section class="list matrix"><div class="boxhead"><h2>横向对比</h2><div class="grow"></div><small>行</small>${pick('mrow', s.mrow, s.mcol)}<small>列</small>${pick('mcol', s.mcol, s.mrow)}<small>指标</small>${metricSelect('mval', adKeys, s.mval)}</div><div class="scroller"><table><thead><tr><th>${D[s.mrow]} / ${D[s.mcol]}</th>${columns.map((v) => `<th>${esc(v)}</th>`).join('')}<th>整体</th></tr></thead><tbody>${groups.map((g, i) => `<tr><td>${esc(label(s.mrow, g.labels[0]))}</td>${cells[i].map((v) => `<td style="background:rgba(29,158,119,${v == null ? 0 : 0.02 + (0.23 * v) / (max || 1)})">${fmt(s.mval, v)}</td>`).join('')}<td><b>${fmt(s.mval, g.a[s.mval])}</b></td></tr>`).join('')}</tbody></table></div><div class="pager"><small>颜色越深数值越高 · “—” 表示无数据或分母为零</small></div></section>`;
 }
-function table() {
+function refreshTable(sort) {
+  const list = $('#content > .list:not(.matrix)');
+  if (!list) return draw(true);
+  const left = list.querySelector('.scroller').scrollLeft;
+  list.outerHTML = table(true, sort);
+  $('#content > .list:not(.matrix) .scroller').scrollLeft = left;
+}
+function table(reuse = false, sort = true) {
   let s = state,
     x = ctx;
-  rows = groupBy(x.active, s.dimensions);
+  if (!reuse) rows = groupBy(x.active, s.dimensions);
   const k = s.sort;
-  rows.sort((a, b) => {
+  if (sort) rows.sort((a, b) => {
     const n = s.dimensions.indexOf(k);
+    if (n < 0 && (a.a[k] == null || b.a[k] == null))
+      return Number(a.a[k] == null) - Number(b.a[k] == null);
     return (
-      (n < 0 ? (a.a[k] || 0) - (b.a[k] || 0) : a.labels[n].localeCompare(b.labels[n], 'zh-CN')) *
+      (n < 0 ? a.a[k] - b.a[k] : String(a.labels[n]).localeCompare(String(b.labels[n]), 'zh-CN')) *
       (s.asc ? 1 : -1)
     );
   });
@@ -836,7 +802,7 @@ function table() {
    )
    .join(
      '',
-   )}<tr class="total"><td colspan="${s.dimensions.length}">合计</td>${values(x.a)}<td></td></tr></tbody></table></div><div class="pager"><small>点击行查看明细 · ${x.seo ? 'Google Search Console' : x.home ? '站内销售与广告归因分列统计' : x.site ? '全站商品行为' : x.grouped ? '广告组汇总' : x.series ? '广告系列汇总' : '商品广告表现'}</small><div class="grow"></div>${pages > 1 ? b('prev', I('ArrowLeft', 14), '', 'sm') + ` ${pageNo + 1} / ${pages} ` + b('next', I('ArrowRight', 14), '', 'sm') : ''}</div></section>`;
+   )}<tr class="total"><td colspan="${s.dimensions.length}">合计</td>${values(x.a)}<td></td></tr></tbody></table></div><div class="pager"><small>点击行查看明细 · ${x.seo ? 'Google Search Console' : x.home ? '站内销售与广告归因分列统计' : x.site ? '全站商品行为' : x.grouped ? '广告组汇总' : x.series ? '广告系列汇总' : '商品广告表现'}</small><div class="grow"></div>${pages > 1 ? b('prev', I('ArrowLeft', 14), '', 'sm', '', pageNo === 0) + ` ${pageNo + 1} / ${pages} ` + b('next', I('ArrowRight', 14), '', 'sm', '', pageNo === pages - 1) : ''}</div></section>`;
 }
 function pagesTitle() {
   if (ctx.merged) return ctx.grouped ? '广告组明细' : '系列明细';
@@ -922,6 +888,10 @@ if (local) {
   local.refreshShop = () => {
     if (usingShop()) draw(true);
     else if (state.page === 'source') local.fresh();
+  };
+  local.refreshImages = () => {
+    if (state.page === 'source' || state.page === 'tracking' || state.page === 'saved') local.fresh();
+    else draw(true);
   };
   local.replaceReport = (next, initial) => {
     if (!$('.fields') && (initial || state.to === dates.length - 1)) {
@@ -1530,11 +1500,11 @@ function act(a, v) {
       s.asc = s.sort === v ? !s.asc : v in D;
       s.sort = v;
       pageNo = 0;
-      return draw(true);
+      return refreshTable(true);
     case 'prev':
     case 'next':
       pageNo = Math.max(0, pageNo + (a === 'prev' ? -1 : 1));
-      return draw(true);
+      return refreshTable(false);
     default:
       return;
   }
@@ -1589,12 +1559,15 @@ document.addEventListener('change', (e) => {
   } else return;
   draw();
 });
+let resizeFrame;
 function resize() {
-  requestAnimationFrame(() =>
+  if (resizeFrame) return;
+  resizeFrame = requestAnimationFrame(() => {
+    resizeFrame = undefined;
     charts.forEach((c) => {
       if (!c.isDisposed()) c.resize();
-    }),
-  );
+    });
+  });
 }
 window.addEventListener('resize', resize);
 draw();

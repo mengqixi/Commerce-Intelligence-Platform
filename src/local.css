@@ -113,6 +113,41 @@
   border-radius: 6px;
   margin-right: 9px;
 }
+.product-image-cell {
+  width: 66px;
+  min-width: 66px;
+}
+.product-image-button {
+  width: 48px;
+  height: 48px;
+  display: inline-grid;
+  place-items: center;
+  padding: 2px;
+  border: 1px dashed #a7beb7;
+  border-radius: 8px;
+  color: #4f756b;
+  background: #f8fbfa;
+  cursor: pointer;
+}
+.product-image-button:hover,
+.product-image-button:focus-visible {
+  border-color: var(--g);
+  color: var(--g);
+  background: #eef8f4;
+}
+.product-image-button.has-image {
+  border-style: solid;
+  background: transparent;
+}
+.product-image-button .product-thumb {
+  width: 42px;
+  height: 42px;
+  margin: 0;
+}
+.product-image-empty {
+  font-size: 22px;
+  line-height: 1;
+}
 .item > .product-thumb {
   margin-right: 0;
 }
@@ -164,6 +199,21 @@
 }
 .internal .pie h2 select {
   max-width: 125px;
+}
+@media (min-width: 911px) {
+  .internal .charts {
+    grid-template-columns: minmax(0, 1fr) minmax(320px, 38%);
+  }
+  .internal .donut {
+    margin-inline: 4%;
+    gap: 3%;
+  }
+  .internal .ring {
+    width: 45%;
+  }
+  .internal .legend > div {
+    gap: 6px;
+  }
 }
 @media (max-width: 1240px) {
   .internal #content:has(#localOptions) {
@@ -261,6 +311,13 @@
 }
 .shopTools input {
   width: 200px;
+  padding-block: 6px;
+}
+.shopTools .explain {
+  margin-left: 5px;
+}
+.shopTools .explain[open] {
+  flex-basis: 100%;
 }
 .shopTools,
 #shopFields {
@@ -294,25 +351,68 @@
 }
 .shopCards button {
   display: grid;
+  min-width: 0;
   justify-content: start;
   text-align: left;
-  gap: 6px;
-  padding: 16px;
-  border-radius: 13px;
+  gap: 5px;
+  padding: 12px 15px;
+  border-radius: 11px;
   color: #50675e;
+}
+.shopCards span {
+  display: inline-flex;
+  gap: 7px;
+  align-items: center;
+}
+.shopCards svg {
+  color: var(--g);
 }
 .shopCards strong {
   font-size: clamp(18px, 1.6vw, 27px);
   letter-spacing: -0.5px;
   color: #183b32;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.shopPanel .special {
+  padding: 14px 18px 8px;
 }
 #shopLine {
-  height: 235px;
+  height: clamp(165px, 23vh, 270px);
 }
 .shopPanel td {
   max-width: 300px;
   white-space: normal;
   overflow-wrap: anywhere;
+}
+.shopPanel :is(td, th).text {
+  text-align: left;
+  color: inherit;
+}
+.shopPanel th.text button {
+  margin-left: 0;
+}
+.shopPanel :is(td, th).num {
+  text-align: right;
+  white-space: nowrap;
+  color: inherit;
+}
+.shopPanel th.num button {
+  margin-left: auto;
+}
+.shopPanel th[aria-sort]:not([aria-sort='none']) {
+  color: var(--g);
+}
+.shopPanel tbody tr:hover {
+  background: #f4fbf7;
+}
+.shopPanel .list .scroller {
+  max-height: 60vh;
+}
+.shopPanel thead {
+  position: sticky;
+  top: 0;
+  z-index: 1;
 }
 .shopPanel .shopGap {
   color: #9d501d;
@@ -711,6 +811,9 @@ body[data-page='source'] #freshness {
   gap: 9px;
 }
 @media (max-width: 1120px) {
+  body:not(.expanded) #side .nav span {
+    word-break: keep-all;
+  }
   body:not(.expanded) #side .nav {
     white-space: normal;
     line-height: 1.25;
