@@ -198,6 +198,7 @@ export async function shopView(root, s, { dates, from, to }, { esc, chart, draw,
     const daily = new Map(group(filtered, ['date'], [metric]).map((r) => [r.date, r[metric]]));
     const values = range.map((d) => (gap.has(d) ? null : (daily.get(d) ?? 0)));
     const opts = trendOptions([{ name: labels[metric], labels: range, values }], {
+      panel: $('#shopLine'),
       format: (v) => fmt(metric, v),
       axis: (v) =>
         (money.includes(metric) ? '$' : '') + v.toLocaleString('en-US', { maximumFractionDigits: 2 }),

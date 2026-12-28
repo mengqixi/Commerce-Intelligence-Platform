@@ -711,7 +711,9 @@ function lineChart() {
         return (money.includes(k) ? '$' : '') + v.toLocaleString('en-US', { maximumFractionDigits: 2 });
       },
     }));
-    chart(id, trendOptions(lines, { axes, format: (v, j) => fmt(pair[j], v) }));
+    chart(id, trendOptions(lines, {
+      axes, panel: $('#' + id), paired: keys.length > 1, format: (v, j) => fmt(pair[j], v),
+    }));
   }
 }
 function chartArea() {

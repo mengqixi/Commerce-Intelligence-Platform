@@ -1,27 +1,79 @@
 // Preserve calendar gaps. A lone reading needs a marker even in a long range.
-export function pointStyle(values) {
+export function pointStyle(values, marked = () => true, previous = false) {
   const isolated = (i) =>
     Number.isFinite(values[i]) && !Number.isFinite(values[i - 1]) && !Number.isFinite(values[i + 1]);
-  const short = values.length <= 7;
+  const hasIsolated = values.some((_, i) => isolated(i));
   return {
-    showSymbol: short || values.some((_, i) => isolated(i)),
-    showAllSymbol: true,
+    showSymbol: !previous || hasIsolated,
+    showAllSymbol: hasIsolated,
     symbol: 'circle',
-    symbolSize: short ? 7 : (_, { dataIndex }) => (isolated(dataIndex) ? 7 : 0),
+    symbolSize: hasIsolated
+      ? (_, { dataIndex: i }) => isolated(i) ? 7 : !previous && marked(i) ? 5.5 : 0
+      : 5.5,
     connectNulls: false,
   };
 }
 
-export function trendOptions(lines, { format, axis, integer = false, axes = [{ axis, integer }], missing = '无数据' }) {
+// Two nonnegative metrics use four rows with independent units. Include the
+// comparison period in both scales and never show fractional item counts.
+function pairedScales(lines, axes) {
+  if (axes.length !== 2) return [];
+  const peaks = [0, 0];
+  for (const { values, axisIndex = 0 } of lines) {
+    for (const v of values) {
+      if (!Number.isFinite(v)) continue;
+      if (v < 0) return []; // Let the chart engine place zero for mixed signs.
+      peaks[axisIndex] = Math.max(peaks[axisIndex], v);
+    }
+  }
+  return peaks.map((peak, i) => {
+    const target = (peak || 1) / 4;
+    const base = 10 ** Math.floor(Math.log10(target));
+    const step = [1, 1.2, 1.5, 2, 2.5, 3, 4, 5, 6, 8, 10].find((n) => n * base >= target) * base;
+    const interval = axes[i].integer ? Math.ceil(step) : step;
+    return { min: 0, max: interval * 4, interval };
+  });
+}
+
+// Distribute labels over actual samples, including both endpoints. All panels
+// share the same horizontal insets even if the last one has only one metric.
+export function dateTicks(count, width, spacing) {
+  if (count <= 1) return new Set([0]);
+  const last = count - 1;
+  const step = Math.max(1, Math.ceil(last * spacing / Math.max(1, width)));
+  const intervals = Math.max(1, Math.floor(last / step));
+  return new Set(Array.from({ length: intervals + 1 }, (_, i) => Math.round((i * last) / intervals)));
+}
+
+export function trendOptions(lines, {
+  format, axis, integer = false, axes = [{ axis, integer }], missing = '无数据',
+  panel, paired = axes.length > 1,
+}) {
   const count = Math.max(...lines.map((line) => line.labels.length));
   // Consecutive equal-length periods can span different numbers of calendar months.
   const labels = Array.from({ length: count }, (_, i) => lines[0].labels[i] ?? `上期 ${lines[1].labels[i]}`);
-  const years = new Set(labels.map((s) => s.slice(0, 4)));
+  const years = new Set(labels.map((s) => s.replace(/^上期 /, '').slice(0, 4)));
+  const dateLabel = (s) => s.replace(/\d{4}-\d{2}-\d{2}$/, (date) =>
+    (years.size === 1 ? date.slice(5) : date.slice(2)).replaceAll('-', '/'));
+  const grid = { left: 54, right: paired ? 54 : 40, bottom: 32, top: 15 };
+  const spacing = labels.some((s) => dateLabel(s).length > 5) ? 84 : 62;
+  const scales = pairedScales(lines, axes);
+  let width, ticks;
+  const marked = (i) => {
+    const next = (panel?.clientWidth || 720) - grid.left - grid.right;
+    if (next !== width) {
+      width = next;
+      ticks = dateTicks(count, width, spacing);
+    }
+    return ticks.has(i);
+  };
   return {
-    grid: { left: 8, right: 14, bottom: 8, top: 16, containLabel: true },
+    grid,
     tooltip: {
       trigger: 'axis',
       confine: true,
+      transitionDuration: 0,
+      axisPointer: { type: 'line', snap: true, lineStyle: { color: '#90ada6', width: 1, type: 'solid' } },
       backgroundColor: '#fff',
       borderColor: '#e3e9e8',
       textStyle: { fontSize: 12, color: '#253d38' },
@@ -40,37 +92,44 @@ export function trendOptions(lines, { format, axis, integer = false, axes = [{ a
       type: 'category',
       data: labels,
       boundaryGap: count === 1,
-      axisTick: { show: false },
-      axisLine: { show: false },
+      axisTick: { show: false, alignWithLabel: true },
+      axisLine: { show: false, onZero: false },
+      splitLine: { show: true, interval: marked, lineStyle: { color: '#f0f4f3' } },
       axisLabel: {
+        interval: marked,
+        align: 'center',
         color: '#647b77',
         fontSize: 11,
         margin: 12,
         hideOverlap: true,
         showMinLabel: true,
         showMaxLabel: true,
-        formatter: (s) =>
-          /^\d{4}-\d{2}-\d{2}$/.test(s)
-            ? (years.size === 1 ? s.slice(5) : s.slice(2)).replaceAll('-', '/')
-            : s,
+        formatter: dateLabel,
       },
     },
     yAxis: axes.map(({ axis, integer, color }, j) => ({
       type: 'value',
+      alignTicks: j > 0 && !scales.length,
+      ...scales[j],
       splitNumber: 4,
       minInterval: integer ? 1 : 0,
-      axisLabel: { color: color || '#647b77', fontSize: 11, formatter: axis },
-      splitLine: { show: j === 0, lineStyle: { type: 'dashed', color: '#e4ece9' } },
+      axisLabel: { color: color || '#647b77', fontSize: 11, margin: 10, formatter: axis },
+      splitLine: { show: j === 0, lineStyle: { color: '#e6eeec' } },
     })),
     series: lines.map(({ values, name, previous = false, axisIndex = 0, color = '#107962' }) => ({
       yAxisIndex: axisIndex,
       name,
       type: 'line',
       data: values,
-      ...pointStyle(values),
+      ...pointStyle(values, marked, previous),
+      smooth: 0.3,
+      clip: false,
       z: previous ? 2 : 3,
-      itemStyle: { color },
-      lineStyle: { type: previous ? 'dashed' : 'solid', width: previous ? 1.7 : 2.4, opacity: previous ? 0.7 : 1 },
+      itemStyle: { color, borderColor: '#fff', borderWidth: 1.3 },
+      lineStyle: {
+        type: previous ? [5, 5] : 'solid', cap: 'round', join: 'round',
+        width: previous ? 1.6 : 2.5, opacity: previous ? 0.5 : 1,
+      },
       areaStyle: previous || axes.length > 1
         ? undefined
         : {

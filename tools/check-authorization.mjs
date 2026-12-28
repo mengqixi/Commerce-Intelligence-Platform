@@ -343,6 +343,19 @@ export async function checkMatchingEditions(p) {
       assert.equal(await p.locator('.trend-panel svg').count(), 2);
       assert.equal(await p.locator('.trend-labels span').count(), 3);
       assert.equal(await p.locator('.kpi[aria-pressed=true]').count(), 2);
+      await p.selectOption('#unit', 'date');
+      const panels = await p.locator('.trend-panel svg').evaluateAll((svgs) => svgs.map((svg) => {
+        const texts = [...svg.querySelectorAll('text')];
+        const ticks = texts.filter((t) => t.textContent.includes('/')).map((t) => t.getCTM().e);
+        const rows = (suffix) => texts.filter((t) => t.textContent.includes(suffix)).map((t) => t.getCTM().f);
+        const dots = [...svg.querySelectorAll('path[fill="#107962"]')]
+          .filter((dot) => dot.getCTM().a > 0).map((dot) => dot.getCTM().e);
+        return { ticks, left: rows('$'), right: rows('×'), dots };
+      }));
+      assert(panels[0].ticks.length >= 2 && panels[0].dots.length > 0);
+      assert.deepEqual(panels[0].ticks, panels[1].ticks);
+      assert.deepEqual(panels[0].left, panels[0].right);
+      assert(panels[0].dots.every((x) => panels[0].ticks.some((tick) => Math.abs(tick - x) < 0.1)));
       assert.equal(await p.locator('.tabs [data-v=adGroup]').count(), 0);
       await p.selectOption('#camp', 'Sample 0');
       await p.selectOption('#adGroup', 'Group 0');

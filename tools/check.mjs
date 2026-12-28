@@ -3,7 +3,7 @@ import { pathToFileURL } from 'node:url';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import { createDemoSource, total, groupBy, dates } from '../src/data.mjs';
-import { trendOptions } from '../src/trend.mjs';
+import { dateTicks, trendOptions } from '../src/trend.mjs';
 {
   const lines = [
     { name: '本期', labels: ['2026-12'], values: [0] },
@@ -20,6 +20,26 @@ import { trendOptions } from '../src/trend.mjs';
   const tip = (dataIndex) => sparse.tooltip.formatter([{ marker: '', seriesIndex: 0, dataIndex }]);
   assert.match(tip(2), /未同步/);
   assert.match(tip(3), /<b>0<\/b>/);
+  assert.deepEqual([...dateTicks(28, 633, 62)], [0, 3, 6, 9, 12, 15, 18, 21, 24, 27]);
+  for (const n of [1, 2, 7, 28, 31, 365, 730]) {
+    const ticks = [...dateTicks(n, 388, 62)];
+    assert.equal(ticks[0], 0);
+    assert.equal(ticks.at(-1), n - 1);
+    assert(ticks.every((i, j) => !j || (i - ticks[j - 1]) * 388 / (n - 1) >= 62));
+  }
+  const sample = [
+    { labels: dates.slice(0, 3), values: [30, null, 53] },
+    { labels: dates.slice(0, 3), values: [20, 58, 0], previous: true },
+    { labels: dates.slice(0, 3), values: [0.036, 0.031, 0.027], axisIndex: 1 },
+  ];
+  const dual = trendOptions(sample, { axes: [{}, {}] });
+  assert.deepEqual(dual.yAxis.map(({ max, interval }) => [max, interval]), [[60, 15], [0.04, 0.01]]);
+  assert.deepEqual(dual.series.map((s) => s.data), sample.map((s) => s.values));
+  assert.equal(dual.xAxis.axisLabel.interval, dual.xAxis.splitLine.interval);
+  assert.equal(dual.tooltip.axisPointer.snap, true);
+  const mixed = trendOptions([{ labels: dates.slice(0, 2), values: [-1, 2] }], { axes: [{}, {}] });
+  assert.equal(mixed.yAxis[0].min, undefined);
+  assert(mixed.yAxis[1].alignTicks);
 }
 const db = createDemoSource();
 assert.equal(new Set(db.catalog.map((p) => p.sku)).size, 18);
