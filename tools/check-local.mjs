@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { readInsight, syncInsights, reports } from '../src/insights.mjs';
+import { readInsight, syncInsights, reports, priceRows } from '../src/insights.mjs';
 import { days, ranges, pacific, collect, tables, digest } from '../src/google.mjs';
 import { readFileSync } from 'node:fs';
 import { pathToFileURL } from 'node:url';
@@ -8,6 +8,22 @@ import { liveDefaults, prepare } from '../src/live.mjs';
 import { run } from '../src/fields.mjs';
 import { productImageButton, thumbnail, thumbnailURL } from '../src/product-images.mjs';
 import { dateRange } from '../src/preferences.mjs';
+import { adsRange, endDate } from '../src/pacific.mjs';
+
+{
+  const b = { day: '2026-12-17', ids: ['US:1'], rows: [['1', '托特包', 'USD 19', 'USD 18']] };
+  const s = { day: b.day, ids: ['US:1'], rows: [['1', '托特包', 'USD 19', 'USD 17', '高']] };
+  assert.deepEqual(priceRows(b, s), [['1', '托特包', 'USD 19', 'USD 18', 'USD 17', '高']]);
+  assert.deepEqual(priceRows(undefined, s), [['1', '托特包', 'USD 19', null, 'USD 17', '高']]);
+  assert.deepEqual(priceRows(b, undefined), [[...b.rows[0], null, null]]);
+  for (const different of [
+    { day: '2026-12-18' }, { ids: ['CA:1'] }, { ids: undefined },
+    { rows: [['1', '托特包', 'USD 21', 'USD 17', '高']] },
+  ]) assert.equal(priceRows(b, { ...s, ...different }).length, 2);
+  const duplicate = (r) => ({ ...r, ids: [...r.ids, ...r.ids], rows: [...r.rows, ...r.rows] });
+  assert.equal(priceRows(duplicate(b), s).length, 3);
+  assert.equal(priceRows(b, duplicate(s)).length, 3);
+}
 
 // A stale snapshot remains visible while two consumers share a single fetch.
 {
@@ -134,6 +150,22 @@ assert.equal(pacific('2026-11-01', 1), '2026-10-31 22:00');
 assert.equal(pacific('2026-11-01', 3), '2026-11-01 01:00');
 assert.equal(pacific('2027-03-14', 3), '2027-03-13 23:00');
 assert.equal(pacific('2027-01-01', 2), '2026-12-31 23:00');
+assert.equal(adsRange('2027-01-01', '2027-01-01'), '美西 2026-12-31 21:00 至 2027-01-01 20:59:59');
+for (const day of ['2026-11-01', '2027-03-14', '2026-06-01']) {
+  assert.equal(endDate(day, true), day + ' 20:59:59');
+  assert.equal(endDate(day), day + ' 23:59:59');
+}
+for (const resource of ['campaign', 'ad_group']) {
+  const api = { search: async (q) => {
+    assert.match(q, /segments.hour/);
+    assert.match(q, /BETWEEN '2026-12-31' AND '2027-01-01'/);
+    return [['2026-12-31', 2], ['2026-12-31', 3], ['2027-01-01', 2], ['2027-01-01', 3]]
+      .map(([date, hour]) => ({ segments: { date, hour }, metrics: { clicks: 2, costMicros: '250000' } }));
+  } };
+  const result = await run(api, 'Google Ads', resource, '2026-12-31', '2026-12-31',
+    ['segments.date'], ['metrics.clicks', 'metrics.cost_micros']);
+  assert.deepEqual(result.rows, [['2026-12-31', 4, 0.5]]);
+}
 const recent = ranges(dates[0], dates.at(-1), new Set(missing), true);
 assert.deepEqual(
   recent.flatMap(([a, b]) => days(a, b)).sort(),

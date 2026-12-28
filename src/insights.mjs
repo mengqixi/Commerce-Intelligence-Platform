@@ -165,7 +165,7 @@ export async function marketRows(spec, from, to, { get, base, account }) {
   const query = `SELECT ${cols.join(', ')} FROM ${spec.view}${where ? ' WHERE ' + where : ''}`;
   const name = spec.view.replace(/_(.)/g, (_, c) => c.toUpperCase());
   let pageToken, week;
-  const rows = [],
+  const rows = [], ids = [],
     seen = new Set();
   do {
     if (seen.has(pageToken)) throw Error('GMC 分页重复');
@@ -183,10 +183,35 @@ export async function marketRows(spec, from, to, { get, base, account }) {
         week = [year, month, day].map((x) => String(x).padStart(2, '0')).join('-');
       }
       rows.push(fields.map((k) => value(k, r[k])));
+      if (spec.fields.benchmarkPrice || spec.fields.suggestedPrice)
+        ids.push(r.id || null);
     }
     pageToken = page.nextPageToken;
   } while (pageToken);
-  return { rows, week };
+  return { rows, week, ...(ids.length ? { ids } : {}) };
+}
+const pricing = ['benchmark', 'suggested'];
+// An offer ID can be reused in different feeds. Join only unique full IDs from
+// the same snapshot date. Older cache entries have no IDs and remain separate.
+export function priceRows(benchmark, suggested) {
+  const rows = (benchmark?.rows || []).map((row) => [...row, null, null]);
+  const unique = (ids = []) => {
+    const index = new Map();
+    ids.forEach((id, i) => { if (id) index.set(id, index.has(id) ? null : i); });
+    return index;
+  };
+  const left = unique(benchmark?.ids), right = unique(suggested?.ids);
+  for (const [i, [offer, title, price, suggestion, effect]] of (suggested?.rows || []).entries()) {
+    const id = suggested.ids?.[i], match = rows[left.get(id)];
+    if (match && right.get(id) === i && benchmark.day && benchmark.day === suggested.day &&
+        match[0] === offer && (!match[2] || !price || match[2] === price)) {
+      match[1] ||= title;
+      match[2] ||= price;
+      match[4] = suggestion;
+      match[5] = effect;
+    } else rows.push([offer, title, price, null, suggestion, effect]);
+  }
+  return rows;
 }
 export async function readInsight(page, from, to, credential, account, login, storage, refresh, options = {}) {
   const spec = reports[page];
@@ -257,8 +282,8 @@ export async function syncInsights(local, login, refreshAll, refreshCurrent) {
     for (const page of pages) {
       const active = local.activeInsight;
       try {
-        const result = active?.page === page
-          ? await active.load(refreshAll || active === manualPage, shared)
+        const result = active?.pages.includes(page)
+          ? await active.load(page, refreshAll || active === manualPage, shared)
           : await local.insight(page, from, to, refreshAll, shared);
         if (result?.problem) failed.push(page);
       } catch {
@@ -270,10 +295,10 @@ export async function syncInsights(local, login, refreshAll, refreshCurrent) {
   return failed;
 }
 export function insightView(root, page, from, to, local, esc) {
-  const spec = reports[page],
-    keys = Object.keys(spec.fields),
-    headers = Object.values(spec.fields);
-  root.innerHTML = `<section class="special list insights"><div class="rawTools"><strong>${spec.scope}</strong><div class="grow"></div><button data-act="insightFields">${I('Database', 15)}API 字段</button><input id="insightSearch" type="search" placeholder="搜索当前表" aria-label="搜索当前表"></div><small role="status"></small><div class="scroller"></div><div class="rawTools"></div></section>`;
+  const spec = reports[page], prices = pricing.includes(page), pages = prices ? pricing : [page];
+  const fields = prices ? { ...reports.benchmark.fields, ...reports.suggested.fields } : spec.fields;
+  const keys = Object.keys(fields), headers = Object.values(fields);
+  root.innerHTML = `<section class="special list insights"><div class="rawTools"><strong>${prices ? '商品价格对比' : spec.scope}</strong><div class="grow"></div><button data-act="insightFields">${I('Database', 15)}API 字段</button><input id="insightSearch" type="search" placeholder="搜索当前表" aria-label="搜索当前表"></div><small role="status"></small><div class="scroller"></div><div class="rawTools"></div></section>`;
   const panel = root.firstElementChild,
     search = panel.querySelector('input'),
     note = panel.querySelector('small'),
@@ -338,14 +363,30 @@ export function insightView(root, page, from, to, local, esc) {
     offset = 0;
     paint();
   };
-  let loading;
-  function show(result) {
+  const pending = new Map(), results = new Map();
+  function show(id, result) {
     if (!panel.isConnected) return;
+    results.set(id, result);
+    if (prices) {
+      rows = priceRows(...pricing.map((key) => results.get(key)));
+      const days = [...new Set([...results.values()].map((r) => r.day).filter(Boolean))];
+      panel.dataset.cutoff = days.length === 1 ? '快照 ' + days[0] : pricing.map((key) =>
+        reports[key].title + ' ' + (results.get(key)?.day || '暂无快照')).join(' · ');
+      note.textContent = pricing.map((key) => {
+        const r = results.get(key);
+        if (!r) return '';
+        if (r.problem) return reports[key].title + (r.day ? '更新失败，已保留缓存 · ' : '未能获取 · ') + r.problem;
+        return r.rows.length ? '' : reports[key].title + '暂无数据';
+      }).filter(Boolean).join(' · ');
+      paint();
+      local.fresh();
+      return;
+    }
     rows = result.rows;
     panel.dataset.date = spec.snapshot ? result.week || result.day : to;
     panel.dataset.cutoff = spec.snapshot
       ? (result.week ? '周榜日期 ' : '快照 ') + panel.dataset.date
-      : `数据截至 ${to} 23:59:59`;
+      : `数据截至美西 ${to} 23:59:59`;
     note.textContent = result.problem
       ? '更新失败，已保留缓存 · ' + result.problem
       : !rows.length
@@ -354,37 +395,39 @@ export function insightView(root, page, from, to, local, esc) {
     paint();
     local.fresh();
   }
-  function load(refresh, shared = {}) {
-    if (loading) return loading;
+  function load(id, refresh, shared = {}) {
+    if (pending.has(id)) return pending.get(id);
     panel.dataset.loading = 'true';
     const timer = setTimeout(() => {
       if (!panel.dataset.cutoff && panel.isConnected) note.textContent = '首次同步中…';
     }, 200);
     let cached;
-    loading = local.insight(page, from, to, refresh, {
+    const loading = local.insight(id, from, to, refresh, {
       ...shared,
       onCached(result) {
-        if (!panel.dataset.cutoff) {
+        if (!results.has(id)) {
           cached = result;
-          show(result);
+          show(id, result);
         }
       },
     }).then((result) => {
-      if (result !== cached) show(result);
+      if (result !== cached) show(id, result);
       return result;
     }).catch((error) => {
-      if (panel.isConnected) {
+      if (prices) show(id, { rows: [], ...results.get(id), problem: error.message });
+      else if (panel.isConnected) {
         search.hidden = !rows.length;
         note.textContent = '未能获取报表 · ' + error.message;
       }
       return { problem: error.message };
     }).finally(() => {
       clearTimeout(timer);
-      delete panel.dataset.loading;
-      loading = undefined;
+      pending.delete(id);
+      if (!pending.size) delete panel.dataset.loading;
     });
+    pending.set(id, loading);
     return loading;
   }
-  local.activeInsight = { page, load };
-  load(false);
+  local.activeInsight = { page, pages, load };
+  for (const id of pages) load(id, false);
 }

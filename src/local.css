@@ -204,10 +204,6 @@
 .raw table:has(td:first-child > .product-thumb) td:first-child:not(:has(.product-thumb)) {
   padding-left: 67px;
 }
-.internal[data-page="camp"] .filters #camp,
-.internal[data-page="camp"] .filters #adGroup {
-  width: clamp(152px, calc(50vw - 465px), 280px);
-}
 .fields td {
   max-width: 360px;
   overflow-wrap: anywhere;
@@ -469,17 +465,18 @@
   font-size: 13px;
 }
 
-.internal #heading:has(.shopSource) {
+.internal #heading:has(.shopSource, .report-view) {
   flex-wrap: wrap;
   justify-content: flex-start;
   gap: 8px 24px;
   border-bottom: 1px solid #d8e3df;
 }
-.internal #heading:has(.shopSource) .tabs {
+.internal #heading:has(.shopSource, .report-view) .tabs {
   width: auto;
   border-bottom: 0;
 }
-.shopSource {
+:is(.shopSource, .report-view) {
+  display: flex;
   flex-wrap: nowrap;
   gap: 2px;
   padding: 2px;
@@ -488,7 +485,7 @@
   border-radius: 8px;
   background: #edf2ef;
 }
-.shopSource button {
+:is(.shopSource, .report-view) button {
   height: 26px;
   min-height: 0;
   padding: 0 10px;
@@ -498,10 +495,10 @@
   background: transparent;
   color: #526b65;
 }
-.shopSource button:hover {
+:is(.shopSource, .report-view) button:hover {
   color: var(--g);
 }
-.shopSource button[aria-pressed='true'] {
+:is(.shopSource, .report-view) button[aria-pressed='true'] {
   color: var(--g);
   font-weight: 600;
   background: white;
@@ -880,44 +877,48 @@ body[data-page='source'] #freshness {
 }
 .internal .compact .kpi { min-width: 0; flex-wrap: wrap; }
 .internal .overview .kpi strong { font-size: clamp(18px, 1.65vw, 30px); }
-.internal .metric-tabs { margin-bottom: 12px; }
-.internal .metric-tabs button { gap: 6px; padding: 9px 15px; }
-.internal .metric-tabs + .order-summary { white-space: normal; line-height: 1.6; }
 .internal .filters { flex-wrap: wrap; }
-.internal:is([data-page="adGroup"], [data-page="ad"], [data-page="product"]) .filters :is(#camp, #adGroup, #ad) {
-  width: clamp(145px, 12vw, 240px);
+.internal:is([data-page="camp"], [data-page="adGroup"], [data-page="ad"], [data-page="product"]) .filters :is(#camp, #adGroup, #ad) {
+  width: clamp(134px, calc(25vw - 182px), 238px);
+}
+.internal .filters select.current-level {
+  border-color: #80b8a6;
+  color: var(--g);
+  background-color: #f7fffb;
 }
 .internal .tabs { flex-wrap: wrap; row-gap: 4px; }
 .internal .charts { align-items: start; }
 #line .trend-panel { height: 100%; }
 #line.many { height: auto; }
-#line.many .trend-panel { height: clamp(174px, 20vh, 250px); }
-.trend-labels { display: flex; justify-content: space-between; font-size: 12px; padding: 2px 8px; font-weight: 600; }
-.trend-labels:not(:first-child) { border-top: 1px solid var(--border); padding-top: 14px; margin-top: 10px; }
-.trend-labels span::before { content: ''; background: currentColor; display: inline-block; width: 8px; height: 8px; border-radius: 50%; margin-right: 6px; }
+#line.many .trend-panel { height: clamp(184px, 21vh, 265px); }
+.trend-labels { display: flex; align-items: center; gap: 4px 14px; flex-wrap: wrap; margin: 0 6px 6px; }
+.trend-labels button { padding: 2px 4px; border: none; font-size: 12px; min-height: 24px; gap: 5px; }
+.trend-labels button::before { content: ''; background: currentColor; width: 8px; height: 8px; border-radius: 50%; }
+.trend-labels small { color: var(--sub); margin-left: auto; }
+.trend-guide { display: flex; align-items: center; gap: 6px; color: #57736b; font-size: 12px; margin: 0 0 -10px; }
+.trend-check { display: inline-flex; width: 16px; height: 16px; border: 1px solid #b3c5bf; border-radius: 4px; align-items: center; justify-content: center; margin-left: auto; order: 1; flex: none; }
+.kpi[aria-pressed=true] .trend-check { background: var(--g); color: white; border-color: var(--g); }
+.internal .kpi > div:first-child { display: flex; width: 100%; align-items: center; }
+.internal .kpi > div:first-child > span { height: auto; width: auto; }
+.internal .reveal .levels { margin-right: auto; }
+.internal .reveal .levels button { display: flex; gap: 5px; }
+.internal .date-action { margin: 12px auto 0; }
+.placement-note { display: flex; gap: 12px; align-items: center; flex-wrap: wrap; padding: 14px 18px; }
+.placement-note p { color: #536963; font-size: 13px; margin: 0; }
+.placement-note button { margin-left: auto; }
+.internal #heading .tabs { overflow: visible; }
+.internal #heading .tab { gap: 5px; }
+@media (max-width: 1300px) {
+  .internal #heading .tabs { column-gap: 11px; }
+  .internal #heading .tab { font-size: 13px; }
+}
 .field-bars { flex-wrap: wrap; row-gap: 6px; }
 .field-bars label { display: inline-flex; align-items: center; gap: 5px; cursor: pointer; }
 
-/* Dropdowns share the same report list as the main tabs and saved queries. */
-.internal #heading .tabs:has(.report-group) { overflow: visible; }
-.report-group { position: relative; }
-.report-group summary {
-  list-style: none; display: flex; align-items: center; gap: 6px;
-  white-space: nowrap; cursor: pointer; user-select: none;
-}
-.report-group summary::-webkit-details-marker { display: none; }
-.report-group summary small { font-size: 12px; font-weight: 400; padding: 2px 6px; border-radius: 5px; background: #e3f4ed; color: var(--g); }
-.report-group[open] summary svg:last-child { transform: rotate(180deg); }
-.report-group .tab[aria-current], .report-group summary:hover { color: var(--g); border-color: var(--g); font-weight: 600; }
-.report-group > div {
-  position: absolute; z-index: 15; top: calc(100% + 4px); left: 0; padding: 5px;
-  width: max(154px, 100%); background: white; border: 1px solid var(--border);
-  border-radius: 10px; box-shadow: 0 8px 24px #173f351c;
-}
-.report-group > div button { width: 100%; justify-content: flex-start; border: 0; font-size: 13px; }
-.report-group > div button:is(:hover, [aria-pressed="true"]) { color: var(--g); background: var(--wash); }
-.query-row .report-group summary { font-size: 13px; padding: 0 8px; color: #39554e; height: 36px; border: 1px solid var(--border); border-radius: 7px; }
-.query-row .report-group summary svg:last-child { margin-left: auto; }
-.query-row .report-group summary[aria-current] { color: var(--g); background: var(--wash); }
-.internal .metric-tabs { margin-left: 0; flex-wrap: wrap; }
-.internal .metric-tabs button { flex: 1; padding: 8px 6px; }
+.internal .metric-tabs { margin: 0 0 16px; }
+.internal .metric-tabs button { flex: 1; padding: 9px 6px; gap: 6px; font-size: 13px; }
+.internal .metric-choices { margin: 0; grid-template-columns: repeat(3, minmax(0,1fr)); }
+.metric-choices label { min-height: 46px; padding: 9px; cursor: pointer; gap: 7px; }
+.metric-choices label:is(:hover, :focus-within) { border-color: var(--g); }
+.metric-choices small { color: var(--sub); font-size: 11px; }
+.metric-choices label:has(:checked)::after { content: attr(data-order); margin-left: auto; font-size: 11px; }

@@ -61,22 +61,32 @@ function group(rows, dims, metrics) {
   for (const r of map.values()) for (const k of metrics) r[k] /= 100;
   return [...map.values()];
 }
-export async function shopView(root, s, { dates, from, to }, { esc, chart, draw, period }) {
+export async function shopView(root, s, { dates, from, to }, { esc, chart, draw, period, isCurrent, disposeCharts }) {
   const page = s.page,
     shop = this,
     range = dates.slice(from, to + 1),
     [dims, metrics] = fields[page];
   const panel = document.createElement('div');
   panel.className = 'shopPanel';
-  root.append(panel);
   let result;
   try {
     result = await shop.read(page, range);
   } catch {
-    panel.textContent = '读取失败，请重新同步';
+    if (!isCurrent()) return;
+    const previous = root.querySelector('.shopPanel');
+    if (previous) {
+      const warning = previous.querySelector('.shopNotice') || document.createElement('p');
+      warning.className = 'shopGap shopNotice';
+      warning.setAttribute('role', 'status');
+      warning.textContent = '读取失败，已保留上次结果。请重新同步。';
+      previous.prepend(warning);
+    } else root.textContent = '读取失败，请重新同步';
     return;
   }
-  if (!panel.isConnected) return;
+  // Keep the old table visible during a refresh and ignore late reads after navigation.
+  if (!isCurrent()) return;
+  disposeCharts();
+  root.replaceChildren(panel);
   const { missing } = result,
     stat = metrics.length > 0,
     rows = stat ? result.rows.map((r) => ({ ...r, ...period(r.date) })) : result.rows;

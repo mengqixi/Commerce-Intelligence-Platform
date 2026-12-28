@@ -309,6 +309,7 @@ async function coverage() {
   const set = new Set(keys);
   const have = new Set();
   const repairs = new Map();
+  const placementDays = [];
   for (const date of Object.keys(manifest.index || {})) {
     if (!set.has(date)) continue;
     const raw = await storage([date]);
@@ -322,12 +323,14 @@ async function coverage() {
       .every((k) => Array.isArray(day.rows[k]));
     if (!validRows || (await digest(JSON.stringify(day.rows))) !== manifest.index[date].hash) continue;
     have.add(date);
+    if (day.rows.placement.length) placementDays.push(date);
     const missing = [];
     if (!Array.isArray(day.rows.adGroup) || !manifest.index[date].groupsPT) missing.push('adGroup');
     if (!Array.isArray(day.rows.ad)) missing.push('ad');
     if (missing.length) repairs.set(date, missing.join(','));
   }
   memory.repairs = repairs;
+  memory.placementDays = placementDays.sort();
   memory.missing = days(start, cutoff()).filter((d) => !have.has(d) || repairs.has(d));
   return have;
 }

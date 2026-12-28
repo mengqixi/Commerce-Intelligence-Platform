@@ -35,8 +35,7 @@ function pairedScales(lines, axes) {
   });
 }
 
-// Distribute labels over actual samples, including both endpoints. All panels
-// share the same horizontal insets even if the last one has only one metric.
+// Distribute labels over actual samples, including both endpoints.
 export function dateTicks(count, width, spacing) {
   if (count <= 1) return new Set([0]);
   const last = count - 1;
@@ -47,8 +46,17 @@ export function dateTicks(count, width, spacing) {
 
 export function trendOptions(lines, {
   format, axis, integer = false, axes = [{ axis, integer }], missing = '无数据',
-  panel, paired = axes.length > 1,
+  panel, paired = axes.length > 1, relative = false,
 }) {
+  // Use the same denominator for a metric in both periods. Keep original values for tooltips.
+  const peaks = new Map();
+  if (relative) {
+    for (const { metric, values } of lines) {
+      let peak = peaks.get(metric) || 0;
+      for (const value of values) if (Number.isFinite(value)) peak = Math.max(peak, Math.abs(value));
+      peaks.set(metric, peak);
+    }
+  }
   const count = Math.max(...lines.map((line) => line.labels.length));
   // Consecutive equal-length periods can span different numbers of calendar months.
   const labels = Array.from({ length: count }, (_, i) => lines[0].labels[i] ?? `上期 ${lines[1].labels[i]}`);
@@ -58,6 +66,10 @@ export function trendOptions(lines, {
   const grid = { left: 54, right: paired ? 54 : 40, bottom: 32, top: 15 };
   const spacing = labels.some((s) => dateLabel(s).length > 5) ? 84 : 62;
   const scales = pairedScales(lines, axes);
+  if (relative) {
+    const negative = lines.some(({ values }) => values.some((v) => Number.isFinite(v) && v < 0));
+    scales[0] = { min: negative ? -1 : 0, max: 1, interval: negative ? 0.5 : 0.25 };
+  }
   let width, ticks;
   const marked = (i) => {
     const next = (panel?.clientWidth || 720) - grid.left - grid.right;
@@ -83,7 +95,7 @@ export function trendOptions(lines, {
             const { labels, values, name } = lines[seriesIndex];
             const value = values[dataIndex];
             if (!labels[dataIndex]) return '';
-            return `${marker} ${name} · ${labels[dataIndex]}　<b>${Number.isFinite(value) ? format(value, lines[seriesIndex].axisIndex ?? 0) : missing}</b>`;
+            return `${marker} ${name} · ${labels[dataIndex]}　<b>${Number.isFinite(value) ? format(value, lines[seriesIndex].axisIndex ?? 0, lines[seriesIndex]) : missing}</b>`;
           })
           .filter(Boolean)
           .join('<br>'),
@@ -116,11 +128,11 @@ export function trendOptions(lines, {
       axisLabel: { color: color || '#647b77', fontSize: 11, margin: 10, formatter: axis },
       splitLine: { show: j === 0, lineStyle: { color: '#e6eeec' } },
     })),
-    series: lines.map(({ values, name, previous = false, axisIndex = 0, color = '#107962' }) => ({
+    series: lines.map(({ values, name, metric, previous = false, axisIndex = 0, color = '#107962' }) => ({
       yAxisIndex: axisIndex,
       name,
       type: 'line',
-      data: values,
+      data: relative ? values.map((v) => Number.isFinite(v) ? v / (peaks.get(metric) || 1) : null) : values,
       ...pointStyle(values, marked, previous),
       smooth: 0.3,
       clip: false,
@@ -130,7 +142,7 @@ export function trendOptions(lines, {
         type: previous ? [5, 5] : 'solid', cap: 'round', join: 'round',
         width: previous ? 1.6 : 2.5, opacity: previous ? 0.5 : 1,
       },
-      areaStyle: previous || axes.length > 1
+      areaStyle: previous || axes.length > 1 || relative || lines.some((line) => line.metric !== metric)
         ? undefined
         : {
             color: {

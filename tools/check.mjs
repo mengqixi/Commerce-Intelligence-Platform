@@ -40,6 +40,20 @@ import { dateTicks, trendOptions } from '../src/trend.mjs';
   const mixed = trendOptions([{ labels: dates.slice(0, 2), values: [-1, 2] }], { axes: [{}, {}] });
   assert.equal(mixed.yAxis[0].min, undefined);
   assert(mixed.yAxis[1].alignTicks);
+  const relative = trendOptions([
+    ['cost', [1000, 0, null]], ['cost', [2000, null, 0]],
+    ['ctr', [0.03, 0.06, 0]], ['orders', [0, 0, 0]], ['value', [40, -80, null]],
+  ].map(([metric, values]) => ({ metric, values, labels: dates.slice(0, 3) })), {
+    relative: true, format: (v, axis, line) => `${line.metric}=${v}`,
+  });
+  assert.deepEqual(relative.series.map((s) => s.data), [
+    [0.5, 0, null], [1, null, 0], [0.5, 1, 0], [0, 0, 0], [0.5, -1, null],
+  ]);
+  assert.equal(relative.yAxis.length, 1);
+  assert.equal(relative.yAxis[0].min, -1);
+  assert.match(relative.tooltip.formatter([{ marker: '', seriesIndex: 0, dataIndex: 0 }]), /cost=1000/);
+  assert.match(relative.tooltip.formatter([{ marker: '', seriesIndex: 4, dataIndex: 1 }]), /value=-80/);
+  assert.match(relative.tooltip.formatter([{ marker: '', seriesIndex: 0, dataIndex: 2 }]), /无数据/);
 }
 const db = createDemoSource();
 assert.equal(new Set(db.catalog.map((p) => p.sku)).size, 18);

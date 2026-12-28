@@ -1045,6 +1045,78 @@ dialog::backdrop {
   position: absolute;
   left: 8px;
 }
+.catalog-columns {
+  max-width: min(760px, 94vw);
+  overflow: hidden;
+}
+.catalog-columns[open] {
+  display: grid;
+  grid-template-rows: auto auto minmax(0, 1fr) auto;
+}
+.catalog-columns .mtitle h2 {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  font-size: 17px;
+}
+.catalog-columns .mtitle h2 svg {
+  color: var(--g);
+}
+.catalog-columns #closeColumns {
+  padding: 0 8px;
+  margin-right: -8px;
+}
+.catalog-columns .picker {
+  padding: 0 22px;
+}
+.catalog-columns .field-search {
+  flex: 1;
+}
+.catalog-columns .field-search input[type='search'] {
+  width: 100%;
+}
+.fields .catalog-columns #fieldList {
+  max-height: none;
+  height: min(286px, calc(90vh - 195px));
+  min-height: 0;
+  padding: 0 22px 20px;
+  overscroll-behavior: contain;
+}
+.catalog-columns #fieldList > p {
+  text-align: center;
+  color: var(--sub);
+  padding-top: 68px;
+}
+.catalog-columns .choices {
+  grid-template-columns: repeat(auto-fill, minmax(min(155px, 100%), 1fr));
+  gap: 10px;
+  margin: 0;
+  max-height: none;
+  overflow: visible;
+}
+.catalog-columns .choices label {
+  height: 59px;
+  border: 1px solid var(--border);
+  border-radius: 9px;
+  padding: 6px 24px;
+}
+.catalog-columns .choices label:has(:checked) {
+  background: var(--wash);
+  border-color: #add6c8;
+}
+.catalog-columns .choices label:hover,
+.catalog-columns .choices label:focus-within {
+  border-color: var(--g);
+}
+.catalog-columns .mfoot button {
+  min-width: 80px;
+}
+.catalog-columns #getFields:disabled {
+  opacity: 0.5;
+}
+.catalog-columns #pickedCount {
+  font-size: 13px;
+}
 .fields .field-pair small {
   overflow: hidden;
   white-space: nowrap;

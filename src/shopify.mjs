@@ -2,17 +2,8 @@ import { cutoff, shift, days, ranges, digest } from './google.mjs';
 import { shopView } from './shop-view.mjs';
 import { thumbnailURL } from './product-images.mjs';
 import { dateRange, preference } from './preferences.mjs';
+import { PT as zone, west as pt } from './pacific.mjs';
 
-const zone = 'America/Los_Angeles',
-  pt = new Intl.DateTimeFormat('sv-SE', {
-    timeZone: zone,
-    year: 'numeric',
-    month: '2-digit',
-    day: '2-digit',
-    hour: '2-digit',
-    minute: '2-digit',
-    hourCycle: 'h23',
-  });
 export function midnight(date) {
   // 08:00 UTC is always 00:00 or 01:00 PT, before the DST switch.
   const anchor = Date.parse(date + 'T08:00Z'),

@@ -1,3 +1,4 @@
+import { PT, adsRange } from './pacific.mjs';
 // Daily Ads views do not support segments.hour. A bucket is identified by
 // its Pacific closing date, never merged into a Pacific calendar-day total.
 export const dailyAds = (page) => ['product', 'ad', 'pivot', 'region', 'placement', 'term', 'age'].includes(page);
@@ -85,7 +86,7 @@ export function sourceNote(db, s) {
     page: 'Search Console 按落地页统计，同次搜索可展示多个页面。',
   };
   const range = dailyAds(p)
-    ? `美东账户日（美西 ${span(db, s).join(' 至 ')}，按结束日筛选）`
+    ? adsRange(db.dates[s.from], db.dates[s.to])
     : '美西自然日 PT';
   return `${range} · ${hints[p] || ''}`;
 }
@@ -112,7 +113,7 @@ export function sourcePanel(db, esc) {
     ],
   ];
   const stamp = new Date(db.generated).toLocaleString('zh-CN', {
-    timeZone: 'America/Los_Angeles',
+    timeZone: PT,
     hour12: false,
   });
   const counts = ['双方', 'GA4', 'Ads'].map((source) => db.catalog.filter((p) => p.source === source).length);
@@ -121,7 +122,7 @@ export function sourcePanel(db, esc) {
     ${window.__local ? '<p>下列条数为图表当前载入量。</p>' : ''}
     ${lists.map(([name, info], i) => `<div class="saved"><strong>${name}</strong><small>${info}</small><div class="grow"></div><span class="badge ${i === 3 && !window.__local?.gmc ? '' : 'connected'}">${i === 3 && !window.__local?.gmc ? '未读取' : '已读取'}</span></div>`).join('')}
     <details class="explain"><summary>统计口径与更新方式</summary><h3>商品编号匹配</h3><p>两端相同 ${counts[0]} 个 · 仅 GA4 ${counts[1]} 个 · 仅 Ads ${counts[2]} 个（含未识别项）。Shopify 商品及规格 ID 按原始数字匹配，仅规范平台与国家前缀大小写。款式使用商品 ID，SKU 使用来源商品编号。</p>
-    <h3>统计时间</h3><p>总览、广告系列与热力图按美西自然日统计。GA4 和自然搜索使用美西原始日期。商品广告、地区、位置、广告搜索词与受众只有日汇总，按美西结束日展示，每日区间通常为前晚 21:00 至当晚 21:00，不参加自然日合计。</p>
+    <h3>统计时间</h3><p>总览、广告系列、广告组与热力图按美西自然日统计。GA4 和自然搜索使用美西原始日期。单条广告、商品广告、地区、位置、广告搜索词与受众只有日汇总，按美西结束日展示，每日区间为美西前日 21:00 至当日 20:59:59，不参加自然日合计。</p>
     ${db.notes.map((note) => `<p>${esc(note)}</p>`).join('')}
     <h3>更新方式</h3><p>${window.__local ? '打开时按美西日期补缺，商品目录每日读取一次。GMC 维度是当前资料，不代表历史库存。' : '此文件为离线快照，由采集电脑运行 tools/refresh.ps1 后重新分发。'}文件含内部经营数据，请仅在团队内使用。</p></details></section>`;
 }

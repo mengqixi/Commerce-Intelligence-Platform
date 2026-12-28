@@ -1,10 +1,8 @@
 import { thumbnail } from './product-images.mjs';
 import { dailyAds } from './live.mjs';
 import { icon as I } from './art.mjs';
-const stamp = (v) =>
-  v ? new Date(v).toLocaleString('sv-SE', { timeZone: 'America/Los_Angeles' }).slice(0, 16) : '暂无时间';
-const shift = (d, n) => new Date(Date.parse(d) + 86400000 * n).toISOString().slice(0, 10);
-const endDate = (date, ads = false) => date + (ads ? ' 20:59:59' : ' 23:59:59');
+import { adsRange, endDate, shift, west } from './pacific.mjs';
+const stamp = (v) => v ? west.format(new Date(v)) : '暂无时间';
 export function freshness(el, db, local, state, usingShop, selectedEnd) {
   el.replaceChildren();
   function label(text, warning = false) {
@@ -133,7 +131,8 @@ export function freshness(el, db, local, state, usingShop, selectedEnd) {
   }
   if (state.apiFields && !usingShop && !combined && page !== 'tracking') {
     const mode = document.querySelector('.fields')?.dataset.cutoff;
-    return label(mode ? '查询截至 ' + end(selectedEnd, mode === 'ads') : '自选字段 · 暂无查询结果');
+    return label(mode === 'ads' ? adsRange(db.dates[state.from], selectedEnd)
+      : mode ? '查询截至美西 ' + end(selectedEnd) : '自选字段 · 暂无查询结果');
   }
   const all = combined || page === 'tracking';
   if (!local.shopOnly && (all || !usingShop)) {
@@ -141,7 +140,7 @@ export function freshness(el, db, local, state, usingShop, selectedEnd) {
       missing = local.missing.length;
     const date = (all && usingShop) || page === 'tracking' ? last : through(last);
     label(
-      `${dailyAds(page) ? '美东账户日 · 美西 ' + db.boundaries[state.from] + ' 至' : 'Google 日报至'} ${end(date, dailyAds(page))}` +
+      (dailyAds(page) ? adsRange(db.dates[state.from], date) : 'Google 日报至美西 ' + end(date)) +
         (!local.googleConnected ? ' · 仅缓存' : missing ? ` · 缺 ${missing} 天` : last !== target ? ' · 目标 ' + target : ''),
       !local.googleConnected || last !== target || !!missing,
     );
@@ -160,7 +159,7 @@ export function freshness(el, db, local, state, usingShop, selectedEnd) {
     const thru = sets.every((c) => c.last) ? sets.map((c) => c.last).sort()[0] : null;
     const date = thru && usingShop ? through(thru) : thru;
     label(
-      `Shopify ${date ? '至 ' + end(date) : '未同步'}` +
+      `Shopify ${date ? '至美西 ' + end(date) : '未同步'}` +
         (missing ? ` · 缺 ${missing} 份日报` : thru !== yesterday ? ' · 目标 ' + yesterday : '') +
         (!shop.connected ? ' · 仅缓存' : shop.failed ? ' · 同步失败' : ''),
       !shop.connected || !!missing || thru !== yesterday || shop.failed,
@@ -402,7 +401,7 @@ export function rawView(root, db, local, esc, sendCSV, provider) {
           ? await local.raw(type, from, to)
           : (db[type] || db.reports[type] || []).filter((r) => r.date >= from && r.date <= to);
         if (['ads', 'ad', 'region', 'placement', 'term', 'age', 'gender'].includes(type))
-          note = `广告账户日截至美西 ${to} 20:59:59`;
+          note = adsRange(from, to);
       }
       if (ticket !== revision) return;
       if (local && panel.isConnected) {

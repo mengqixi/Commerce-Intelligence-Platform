@@ -390,7 +390,7 @@ export function tracking(deps) {
     };
     if (!report) return;
     const { coverage, data } = report;
-    const details = `<details class="trackInfo"><summary>原表与同步明细</summary><p>${esc(template.name)}</p><div>${coverage.map((c) => `<span>${c.name}　原表 ${c.manual + c.imported} 天，接口 ${c.api} 天${c.missing.length ? `，缺 ${c.missing.length} 天，首缺 ${c.missing[0]}` : ''}</span>`).join('')}</div><p>原表已有来源日期优先，漏斗单独去重。新补店铺广告按美西小时合并，链接广告按美东账户日（通常美西 21 时结束）。最近 3 天 Google 数据可能修订。销量按下单件数统计。单品销售额取毛销售额，广告销售额取 Google Ads 最后点击的净销售额。库存、排名、评论与运营备注仅显示原表已有值，切换单品后留空。外部链接和已有公式错误需人工核对。</p><button id="trackRecheck" ${disabled}>重新核对接口数据</button></details>`;
+    const details = `<details class="trackInfo"><summary>原表与同步明细</summary><p>${esc(template.name)}</p><div>${coverage.map((c) => `<span>${c.name}　原表 ${c.manual + c.imported} 天，接口 ${c.api} 天${c.missing.length ? `，缺 ${c.missing.length} 天，首缺 ${c.missing[0]}` : ''}</span>`).join('')}</div><p>原表已有来源日期优先，漏斗单独去重。新补店铺广告按美西小时合并，链接广告按美西前日 21:00 至当日 20:59:59 统计。最近 3 天 Google 数据可能修订。销量按下单件数统计。单品销售额取毛销售额，广告销售额取 Google Ads 最后点击的净销售额。库存、排名、评论与运营备注仅显示原表已有值，切换单品后留空。外部链接和已有公式错误需人工核对。</p><button id="trackRecheck" ${disabled}>重新核对接口数据</button></details>`;
     root.insertAdjacentHTML('beforeend', details);
     $('#trackRecheck').onclick = () => {
       if (confirm('重新读取接口补录数据及全部漏斗日期？原表明细保持不变。')) refresh(null, true);
@@ -448,7 +448,7 @@ export function tracking(deps) {
           .join('');
     $('.trackInfo').insertAdjacentHTML(
       'beforeend',
-      `<p>${steps ? '按天、商品链接和事件统计 GA4 去重活跃用户。' : tab === 1 ? '广告订单与销售额取 Shopify 最后点击归因。' : '链接广告按美东账户日统计。广告订单与销售额取 Shopify 最后点击归因。'}　— 表示缺数据或比率无分母。筛选仅用于预览，导出包含全部日期和所有工作表。</p>`,
+      `<p>${steps ? '按天、商品链接和事件统计 GA4 去重活跃用户。' : tab === 1 ? '广告订单与销售额取 Shopify 最后点击归因。' : '链接广告按美西前日 21:00 至当日 20:59:59 统计。广告订单与销售额取 Shopify 最后点击归因。'}　— 表示缺数据或比率无分母。筛选仅用于预览，导出包含全部日期和所有工作表。</p>`,
     );
   }
   return {

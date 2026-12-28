@@ -1,8 +1,9 @@
+import { PT, adsZone, pacific, shift, todayPT } from './pacific.mjs';
+export { pacific, shift };
 import { thumbnailURL } from './product-images.mjs';
 // All destinations are fixed here. Never use a token URL supplied by a file.
 const tokenURL = 'https://oauth2.googleapis.com/token',
-  adsBase = 'https://googleads.googleapis.com/v24/',
-  PT = 'America/Los_Angeles';
+  adsBase = 'https://googleads.googleapis.com/v24/';
 const utf8 = new TextEncoder(),
   b64 = (bytes) =>
     btoa(String.fromCharCode(...bytes))
@@ -147,7 +148,7 @@ export async function connect(c) {
     await search('SELECT customer.currency_code, customer.time_zone, customer.manager FROM customer'),
     'Ads',
   ).customer;
-  if (cfg.manager || cfg.currencyCode !== 'USD' || cfg.timeZone !== 'America/New_York')
+  if (cfg.manager || cfg.currencyCode !== 'USD' || cfg.timeZone !== adsZone)
     throw Error('请核对 Ads 账号、币种与时区');
   return {
     id: await digest(JSON.stringify([account, property, site])),
@@ -159,8 +160,7 @@ export async function connect(c) {
     gscURL: base + '/' + encodeURIComponent(site) + '/searchAnalytics/query',
   };
 }
-export const shift = (day, n) => new Date(Date.parse(day) + n * 86400000).toISOString().slice(0, 10);
-export const cutoff = () => shift(new Intl.DateTimeFormat('sv-SE', { timeZone: PT }).format(new Date()), -4);
+export const cutoff = () => shift(todayPT(), -4);
 export const days = (start, end) =>
   Array.from({ length: 1 + (Date.parse(end) - Date.parse(start)) / 86400000 }, (_, i) => shift(start, i));
 export function ranges(start, end, existing, latestFirst = false) {
@@ -175,22 +175,6 @@ export function ranges(start, end, existing, latestFirst = false) {
     else out.push([d, d]);
   }
   return out;
-}
-const zone = (timeZone) =>
-  new Intl.DateTimeFormat('sv-SE', {
-    timeZone,
-    year: 'numeric',
-    month: '2-digit',
-    day: '2-digit',
-    hour: '2-digit',
-    hourCycle: 'h23',
-    minute: '2-digit',
-  });
-const east = zone('America/New_York'),
-  west = zone(PT);
-export function pacific(day, h) {
-  const ms = Date.parse(day) + (h + 4) * 3600000;
-  return west.format(Number(east.format(ms).slice(11, 13)) === h ? ms : ms + 3600000);
 }
 const dev = (x) =>
   ({ mobile: '手机', desktop: '电脑', tablet: '平板', connected_tv: '电视', 'smart tv': '电视' })[
@@ -490,7 +474,7 @@ export async function merchant(c) {
   } while (token);
   products.sort((a, b) => (a.sku < b.sku ? -1 : a.sku > b.sku ? 1 : 0));
   return {
-    date: new Intl.DateTimeFormat('sv-SE', { timeZone: PT }).format(new Date()),
+    date: todayPT(),
     products,
     images,
     hash: await digest(JSON.stringify(products)),
