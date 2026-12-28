@@ -2,6 +2,7 @@ import { trendOptions } from './trend.mjs';
 import { icon } from './art.mjs';
 import { thumbnail, productImageButton, prepareProductImage } from './product-images.mjs';
 import { digest } from './google.mjs';
+import { preference } from './preferences.mjs';
 const labels = {
   date: '日期',
   week: '周（周一）',
@@ -79,8 +80,13 @@ export async function shopView(root, s, { dates, from, to }, { esc, chart, draw,
   const { missing } = result,
     stat = metrics.length > 0,
     rows = stat ? result.rows.map((r) => ({ ...r, ...period(r.date) })) : result.rows;
-  const options = ((s.shopOptions ??= {})[s.customOrigin ? 'custom-' + page : page] ??= {
-    keys:
+  const viewId = s.customOrigin ? 'custom-' + page : page;
+  const prefKey = `${window.__local.keyName}-shop-view-${viewId}`;
+  const saved = preference(prefKey);
+  const validKeys = (keys) => Array.isArray(keys) && keys.some(k => dims.includes(k)) &&
+    (!stat || keys.some(k => metrics.includes(k)));
+  const options = ((s.shopOptions ??= {})[viewId] ??= {
+    keys: validKeys(saved?.keys) ? saved.keys :
       page === 'sales'
         ? ['sku', 'title', 'net', 'units']
         : page === 'home'
@@ -88,7 +94,12 @@ export async function shopView(root, s, { dates, from, to }, { esc, chart, draw,
           : dims.slice(0, 7),
     sort: page === 'home' ? 'date' : stat ? 'net' : page === 'orders' ? 'time' : 'stock',
     asc: false,
+    trend: saved?.trend,
   });
+  function remember() {
+    try { localStorage.setItem(prefKey, JSON.stringify({ keys: options.keys, trend: options.trend })); }
+    catch { notice('显示设置未保存，请检查本机存储空间。'); }
+  }
   if (s.openShopFields) {
     options.open = true;
     delete s.openShopFields;
@@ -104,6 +115,16 @@ export async function shopView(root, s, { dates, from, to }, { esc, chart, draw,
   };
   panel.innerHTML = `<div class="shopTools"><input type="search" id="shopFind" placeholder="搜索当前报表" aria-label="搜索当前报表" value="${esc(options.search || '')}"><button id="shopPick">${icon('SlidersHorizontal', 15)}${stat ? '选择维度和指标' : '选择字段'}</button><details class="explain"><summary>统计口径与校验码</summary><small>${info[page]}　校验码 <code>计算中…</code></small></details></div><div id="shopFields" hidden>${[...dims, ...metrics].map((k) => `<label><input type="checkbox" value="${k}" ${keys.includes(k) ? 'checked' : ''}>${labels[k]}</label>`).join('')}</div>${missing.length ? `<p class="shopGap">${missing.length} 天未同步（首个缺口 ${missing[0]}），仅展示已读取的日期。${page === 'orders' && !shop.meta.all ? '店铺尚未授予全部历史订单权限。' : ''}</p>` : ''}${page === 'catalog' ? '<input id="shopImageFile" type="file" accept="image/jpeg,image/png,image/webp" hidden>' : ''}<div id="shopRows"></div>`;
   const $ = (q) => panel.querySelector(q);
+  function notice(text) {
+    let el = $('.shopNotice');
+    if (!el) {
+      el = document.createElement('p');
+      el.className = 'shopGap shopNotice';
+      el.setAttribute('role', 'status');
+      $('#shopRows').before(el);
+    }
+    el.textContent = text;
+  }
   // Hash original provider rows only when the user expands the verification details.
   const shopId = shop.meta.id,
     coverage = page === 'catalog' ? shop.inv?.date : range;
@@ -125,12 +146,14 @@ export async function shopView(root, s, { dates, from, to }, { esc, chart, draw,
   };
   $('#shopFields').onchange = (e) => {
     const pick = [...panel.querySelectorAll('#shopFields input:checked')].map((el) => el.value);
-    if (!pick.some((k) => dims.includes(k)) || (stat && !pick.some((k) => metrics.includes(k)))) {
+    if (!validKeys(pick)) {
       e.target.checked = true;
+      notice(stat ? '请至少保留一个分组维度和一个指标。' : '请至少保留一列。');
       return;
     }
     options.keys = pick;
     options.open = true;
+    remember();
     draw();
   };
   $('#shopFields').hidden = !options.open;
@@ -142,9 +165,10 @@ export async function shopView(root, s, { dates, from, to }, { esc, chart, draw,
       if (!file || !imageTarget) return;
       try {
         await window.__local.saveProductImage(imageTarget.keys, await prepareProductImage(file), file.name);
+        $('.shopNotice')?.remove();
         render();
       } catch (e) {
-        panel.querySelector('.shopGap')?.replaceWith(Object.assign(document.createElement('p'), { className: 'shopGap', textContent: e.message }));
+        notice(e.message);
       } finally {
         imageTarget = null;
       }
@@ -155,7 +179,7 @@ export async function shopView(root, s, { dates, from, to }, { esc, chart, draw,
       try {
         imageTarget = JSON.parse(button.dataset.productImage);
         $('#shopImageFile').click();
-      } catch {}
+      } catch { notice('无法识别商品图片。'); }
     });
     panel.addEventListener('contextmenu', async (event) => {
       const button = event.target.closest('[data-product-image]');
@@ -165,9 +189,10 @@ export async function shopView(root, s, { dates, from, to }, { esc, chart, draw,
         const target = JSON.parse(button.dataset.productImage);
         if (confirm(`删除「${target.label || '该商品'}」的本机图片？`)) {
           await window.__local.removeProductImage(target.keys);
+          $('.shopNotice')?.remove();
           render();
         }
-      } catch {}
+      } catch { notice('图片删除失败，请检查本机存储空间。'); }
     });
   }
   const gap = new Set(missing);
@@ -291,6 +316,7 @@ export async function shopView(root, s, { dates, from, to }, { esc, chart, draw,
         b.onclick = () => {
           if (b.getAttribute('aria-pressed') === 'true') return;
           options.trend = b.dataset.metric;
+          remember();
           renderTrend();
         };
       renderTrend();

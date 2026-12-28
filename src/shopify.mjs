@@ -1,6 +1,7 @@
 import { cutoff, shift, days, ranges, digest } from './google.mjs';
 import { shopView } from './shop-view.mjs';
 import { thumbnailURL } from './product-images.mjs';
+import { dateRange, preference } from './preferences.mjs';
 
 const zone = 'America/Los_Angeles',
   pt = new Intl.DateTimeFormat('sv-SE', {
@@ -165,6 +166,10 @@ async function unseal({ key, iv, box }) {
   return JSON.parse(new TextDecoder().decode(await crypto.subtle.decrypt({ name: 'AES-GCM', iv }, key, box)));
 }
 const keyFor = (type, d) => `shop:${type}:${d}`;
+async function validDay(chunk, date) {
+  if (chunk?.date !== date || !Array.isArray(chunk.rows)) return false;
+  return chunk.hash === await digest(JSON.stringify(chunk.rows));
+}
 const periodKey = 'mqx-local-v1-shop-period';
 export function shopDay(instant) {
   if (!instant || !Number.isFinite(Date.parse(instant))) throw Error('无法确定店铺创建时间');
@@ -208,26 +213,18 @@ export async function shopify(storage, legacyStart, notify, teamAuth, onHome) {
       bounds = start + end;
     }
     const dates = cachedDates;
-    const period =
-      selection ||
-      JSON.parse(localStorage.getItem(periodKey) || localStorage.getItem('mqx-local-v1-period') || 'null');
-    const first = dates.indexOf(period?.from),
-      last = dates.indexOf(period?.to);
-    if (first >= 0 && last >= first) return { dates, from: first, to: last };
-    return {
-      dates,
-      from: Math.max(0, dates.length - (period?.all ? dates.length : period?.last || 28)),
-      to: dates.length - 1,
-    };
+    return { dates, ...dateRange(dates, selection || preference(periodKey)) };
   }
+  const damaged = new Set();
   function coverage(keys) {
     const { dates } = calendar();
     shop.coverage = ['home', 'sales', 'orders'].map((type, i) => {
-      const missing = dates.filter((d) => !keys.has(keyFor(type, d)));
+      const available = (d) => keys.has(keyFor(type, d)) && !damaged.has(keyFor(type, d));
+      const missing = dates.filter((d) => !available(d));
       return {
         label: ['销售日报', 'SKU 销售', '订单明细'][i],
         first: missing[0],
-        last: dates.findLast((d) => keys.has(keyFor(type, d))),
+        last: dates.findLast(available),
         through: missing.length ? dates[dates.indexOf(missing[0]) - 1] : dates.at(-1),
         saved: dates.length - missing.length,
         total: dates.length,
@@ -235,23 +232,22 @@ export async function shopify(storage, legacyStart, notify, teamAuth, onHome) {
     });
   }
   if (meta) coverage(new Set((await storage(['*']))[0]));
-  function update(text, busy = false) {
+  function update(text, busy = false, cached = false) {
     shop.busy = busy;
     shop.status = text;
-    notify();
+    notify(cached);
   }
   async function read(type, dates) {
     if (type === 'catalog') return { rows: shop.inv?.rows || [], missing: [] };
     const chunks = await storage(dates.map((d) => keyFor(type, d))),
       rows = [],
       missing = [];
-    const hashes = await Promise.all(
-      chunks.map((chunk) => (Array.isArray(chunk?.rows) ? digest(JSON.stringify(chunk.rows)) : null)),
-    );
+    const valid = await Promise.all(chunks.map((chunk, i) => validDay(chunk, dates[i])));
     for (const [i, chunk] of chunks.entries()) {
-      if (!chunk || chunk.date !== dates[i] || !Array.isArray(chunk.rows) || hashes[i] !== chunk.hash) {
+      if (!valid[i]) {
         missing.push(dates[i]);
-        if (chunk) await storage([], [[keyFor(type, dates[i]), undefined]]);
+        // A background repair may have already written a new copy. Never delete it here.
+        if (chunk && !shop.busy) damaged.add(keyFor(type, dates[i]));
         continue;
       }
       rows.push(...chunk.rows);
@@ -284,7 +280,13 @@ export async function shopify(storage, legacyStart, notify, teamAuth, onHome) {
         };
       return;
     }
-    const form = `<div class="keyForm"><small class="shopStatus"></small><input id="shopDomain" aria-label="原始店铺域名" placeholder="原始域名，如 store.myshopify.com" autocomplete="off"><input id="shopClient" type="password" placeholder="Client ID" autocomplete="new-password"><input id="shopSecret" type="password" placeholder="Client secret" autocomplete="new-password"><label><input type="checkbox" id="shopRemember" checked> 在本机记住 Shopify 授权</label><div class="picker"><button class="primary" id="shopLink">${shop.connected ? '更换 Shopify 密钥' : '连接并同步'}</button>${shop.connected ? '<button id="shopForget">忘记 Shopify 授权</button>' : ''}</div></div>`;
+    const form = `<div class="keyForm">
+      <label for="shopDomain">原始店铺域名</label><input id="shopDomain" placeholder="store.myshopify.com" autocomplete="off" spellcheck="false">
+      <label for="shopClient">客户端 ID · Client ID</label><input id="shopClient" type="password" autocomplete="new-password">
+      <label for="shopSecret">客户端密钥 · Client secret</label><input id="shopSecret" type="password" autocomplete="new-password">
+      <label><input type="checkbox" id="shopRemember" checked> 在本机记住 Shopify 授权</label>
+      <small class="shopStatus" role="status"></small>
+      <div class="picker"><button class="primary" id="shopLink">${shop.connected ? '更换 Shopify 密钥' : '连接并同步'}</button>${shop.connected ? '<button id="shopForget">忘记 Shopify 授权</button>' : ''}</div></div>`;
     el.innerHTML =
       mode === 'shop'
         ? form
@@ -292,16 +294,28 @@ export async function shopify(storage, legacyStart, notify, teamAuth, onHome) {
     $('#shopDomain').value = shop.meta?.domain || '';
     $('#shopLink').onclick = async () => {
       const data = {
-        domain: $('#shopDomain').value.trim().toLowerCase(),
+        domain: $('#shopDomain').value.trim().toLowerCase().replace(/^https?:\/\//, '').replace(/\/$/, ''),
         client: $('#shopClient').value.trim(),
         secret: $('#shopSecret').value.trim(),
       };
-      if (!/^[a-z0-9][a-z0-9-]{0,62}\.myshopify\.com$/.test(data.domain) || !data.client || !data.secret)
-        return update('请填写原始店铺域名、Client ID 和 Client secret');
+      if (shop.busy) return;
+      const invalid = (id, message) => {
+        $(id).focus();
+        $('.shopStatus').classList.add('problem');
+        $('.shopStatus').textContent = message;
+      };
+      if (!/^[a-z0-9][a-z0-9-]{0,62}\.myshopify\.com$/.test(data.domain))
+        return invalid('#shopDomain', '请填写以 .myshopify.com 结尾的原始店铺域名');
+      if (!data.client) return invalid('#shopClient', '请填写客户端 ID（Client ID）');
+      if (!data.secret) return invalid('#shopSecret', '请填写客户端密钥（Client secret）');
+      $('#shopDomain').value = data.domain;
       $('#shopSecret').value = $('#shopClient').value = '';
       const remember = $('#shopRemember').checked;
       await sync({ data, remember, manual: true });
-      if (el.isConnected && shop.connected && !shop.failed) settings(mode);
+      if (el.isConnected && shop.connected && !shop.failed) {
+        if (mode === 'shop') el.closest('dialog')?.close();
+        else settings(mode);
+      }
     };
     if ($('#shopForget'))
       $('#shopForget').onclick = async () => {
@@ -321,9 +335,22 @@ export async function shopify(storage, legacyStart, notify, teamAuth, onHome) {
     shop.failed = false;
     update('正在检查 Shopify…', true);
     let stage = '连接',
-      success = false;
+      success = false, cached = false;
     try {
       const keys = new Set((await storage(['*']))[0]);
+      // Check even dates outside the visible report, without retaining a full order history in memory.
+      const daily = [...keys].filter((key) => /^shop:(home|sales|orders):\d{4}-\d\d-\d\d$/.test(key));
+      damaged.clear();
+      for (let i = 0; i < daily.length; i += 64) {
+        const batch = daily.slice(i, i + 64), chunks = await storage(batch);
+        await Promise.all(batch.map(async (key, j) => {
+          if (!(await validDay(chunks[j], key.slice(-10)))) {
+            damaged.add(key);
+            keys.delete(key);
+          }
+        }));
+      }
+      if (shop.meta) coverage(keys);
       const plan = (type, first = shop.meta.opened) =>
         ranges(
           first,
@@ -346,6 +373,7 @@ export async function shopify(storage, legacyStart, notify, teamAuth, onHome) {
         !plan('orders', eligible()).length
       ) {
         coverage(keys);
+        cached = true;
         success = true;
         return;
       }
@@ -408,7 +436,10 @@ export async function shopify(storage, legacyStart, notify, teamAuth, onHome) {
             }),
           );
           await storage([], writes);
-          for (const [k] of writes) keys.add(k);
+          for (const [k] of writes) {
+            keys.add(k);
+            damaged.delete(k);
+          }
           if (index === 0 && type === 'home' && onHome) {
             coverage(keys);
             await onHome();
@@ -429,14 +460,17 @@ export async function shopify(storage, legacyStart, notify, teamAuth, onHome) {
     } catch (e) {
       shop.failed = true;
       const message = String(e.message || e);
-      update(
-        /连接超时|Failed to fetch|NetworkError|网络|timed out|timeout/i.test(message)
-          ? 'Shopify 连接失败，请先打开 VPN，确认可以访问店铺，再点「立即更新」重试。'
-          : 'Shopify 同步未完成 · ' + message,
-      );
+      const form = data && document.querySelector('#connection[open] #shopLink');
+      if (/连接失败|连接超时|Failed to fetch|NetworkError|网络|timed out|timeout/i.test(message))
+        update(form ? '连接失败，请检查网络或 VPN 后重新填写授权。' :
+          'Shopify 连接失败，请先打开 VPN，确认可以访问店铺，再点「立即更新」重试。');
+      else if (/^HTTP (400|401|403)$/.test(message) && stage === '连接')
+        update(form ? '授权失败，请核对店铺域名、客户端 ID 和密钥，确认应用已安装。' :
+          'Shopify 授权失败，请在「管理密钥」检查店铺和应用授权。');
+      else update('Shopify 同步未完成 · ' + message);
     } finally {
       if (success)
-        update(`Shopify 已同步至 ${end} · ${shop.meta.all ? '已获全量订单权限' : '订单限近 60 天'}`);
+        update(`Shopify 已同步至 ${end} · ${shop.meta.all ? '已获全量订单权限' : '订单限近 60 天'}`, false, cached);
       if (shop.busy) update('Shopify 同步中断');
     }
   }

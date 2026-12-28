@@ -6,7 +6,8 @@ import { pathToFileURL } from 'node:url';
 import { chromium, webkit } from 'playwright';
 import { liveDefaults, prepare } from '../src/live.mjs';
 import { run } from '../src/fields.mjs';
-import { thumbnailURL } from '../src/product-images.mjs';
+import { productImageButton, thumbnail, thumbnailURL } from '../src/product-images.mjs';
+import { dateRange } from '../src/preferences.mjs';
 
 // A stale snapshot remains visible while two consumers share a single fetch.
 {
@@ -114,6 +115,9 @@ try {
 }
 
 const dates = days('2026-10-26', '2027-01-12');
+assert.deepEqual(dateRange(dates, { last: -2 }), { from: 51, to: 78 });
+assert.deepEqual(dateRange(dates, { all: true }), { from: 0, to: 78 });
+assert.deepEqual(dateRange(dates, { from: dates[3], to: dates[6] }), { from: 3, to: 6 });
 assert.equal(dates.length, 79);
 assert.deepEqual(ranges(dates[0], dates.at(-1), new Set(dates)), []);
 const missing = [dates[0], dates[18], dates[19], dates.at(-1)];
@@ -146,6 +150,22 @@ assert.deepEqual(Object.keys(empty.rows), tables);
 assert.equal(thumbnailURL('https://cdn.shopify.com/a.jpg?v=1'), 'https://cdn.shopify.com/a.jpg?v=1&width=96');
 assert.equal(thumbnailURL('https://cdn.shopify.com.invalid/a.jpg'), '');
 assert.equal(thumbnailURL('http://cdn.shopify.com/a.jpg'), '');
+{
+  const item = { sku: '未标注', variantId: '101' };
+  globalThis.window = { __local: {
+    shop: { inv: { rows: [item], images: { 101: 'https://cdn.shopify.com/a.jpg' } } },
+    gmc: { images: { abc: 'https://cdn.shopify.com/b.jpg' } },
+    productImages: { 未标注: 'wrong-image' },
+  } };
+  assert.match(productImageButton(item, String), /a\.jpg\?width=96/);
+  assert.doesNotMatch(productImageButton(item, String), /has-image/);
+  assert.match(productImageButton({ sku: 'abc' }, String), /b\.jpg\?width=96/);
+  assert.equal(thumbnail('未标注', String), '');
+  window.__local.productImages['101'] = 'local-photo';
+  assert.match(productImageButton(item, String), /has-image.*local-photo/);
+  assert.doesNotMatch(productImageButton(item, String), /cdn\.shopify/);
+  delete globalThis.window;
+}
 const sample = {
   ...fixture,
   search: async (query) => {
@@ -213,7 +233,7 @@ for (const engine of [chromium, webkit]) {
       if (r.url().startsWith('http')) errors.push('unexpected network request');
     });
     await p.goto(pathToFileURL(file).href);
-    await p.getByText('请选择本机 JSON 文件。').waitFor();
+    await p.getByRole('button', { name: /导入 Google 服务账号 JSON/ }).waitFor();
     assert(
       await p
         .locator('#welcome .brandIcon')

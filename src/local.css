@@ -54,19 +54,65 @@
   display: grid;
   gap: 14px;
 }
-.providers,
 .syncBar {
   display: flex;
   align-items: center;
   gap: 9px;
   flex-wrap: wrap;
 }
-.providers span {
-  background: #edf7f3;
-  color: #107962;
-  padding: 5px 10px;
+#welcome .setup {
+  width: min(100%, 452px);
+  gap: 12px;
+}
+.setupBrand {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-bottom: 8px;
+  font-size: 15px;
+  font-weight: 600;
+}
+#welcome .setupBrand .brandIcon {
+  width: 38px;
+  height: 38px;
+}
+#welcome .setup .syncStatus:not(.problem) {
+  color: #526965 !important;
+  margin-bottom: 6px;
+}
+#welcome .connectChoice {
+  display: grid;
+  grid-template-columns: auto 1fr auto;
+  gap: 14px;
+  padding: 14px 16px;
+  text-align: left;
+  border-radius: 12px;
+  font-size: 15px;
+  white-space: normal;
+}
+.connectChoice svg {
+  color: var(--g);
+}
+.connectChoice small {
+  display: block;
+  margin-top: 2px;
+  font-weight: 400;
+}
+#welcome .setup label {
+  color: var(--sub);
   font-size: 12px;
-  border-radius: 6px;
+  margin: 0;
+}
+.connectEmpty button {
+  margin-top: 14px;
+}
+#connection .keyForm label[for] {
+  margin: 0 0 -6px;
+  font-weight: 600;
+}
+#connection .keyForm .shopStatus:empty,
+#connection .keyForm .syncStatus:empty {
+  display: none;
 }
 .syncBar {
   font-size: 12px;
@@ -83,7 +129,8 @@
 .syncStatus {
   color: var(--g) !important;
 }
-.syncStatus.problem {
+.syncStatus.problem,
+.shopStatus.problem {
   color: #af3a27 !important;
 }
 #periodDays {

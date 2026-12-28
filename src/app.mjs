@@ -2,6 +2,7 @@ import { thumbnail } from './product-images.mjs';
 import { trendOptions } from './trend.mjs';
 import { icon as I, bag } from './art.mjs';
 import { freshness, rawView } from './raw-view.mjs';
+import { preference } from './preferences.mjs';
 import {
   createDemoSource,
   total,
@@ -1031,10 +1032,7 @@ function customQuery(root) {
   };
   if (!local.shop) delete sources.Shopify;
   const customKey = (local.keyName || 'mqx') + '-custom-query';
-  let savedCustom = {};
-  try {
-    savedCustom = JSON.parse(localStorage.getItem(customKey) || '{}');
-  } catch {}
+  const savedCustom = preference(customKey) || {};
   const providers = { Shopify: 'ShoppingBag', 'Google Ads': 'Megaphone', GA4: 'ChartSpline', GSC: 'Search', GMC: 'Package' };
   const reportTitle = (source, id) => source === 'Shopify'
     ? ({ home: '销售日报', catalog: '商品库存' }[id] || pages[id].title)
@@ -1146,7 +1144,9 @@ function draw(retain = false) {
     const root = $('#content');
     root.innerHTML = '';
     if (!local.shop.meta) {
-      root.innerHTML = `<section class="empty"><h2>连接 Shopify 后查看</h2>请在「数据来源」配置授权</section>`;
+      root.innerHTML = local.shop.busy
+        ? '<section class="empty">正在同步 Shopify 数据…</section>'
+        : `<section class="empty connectEmpty"><h2>连接 Shopify 后查看${pages[state.page].title}</h2>${b('connectShop', '连接 Shopify', 'ShoppingBag', 'primary')}</section>`;
       return;
     }
     local.shop.view(root, state, calendar(), { esc, chart, draw, period: local.period });
@@ -1155,7 +1155,9 @@ function draw(retain = false) {
   if (local?.shopOnly) {
     $('#content').innerHTML = local.googleBusy
       ? '<section class="empty">正在同步 Google 数据…</section>'
-      : `<section class="empty"><h2>连接 Google 后查看</h2>请在「数据来源」配置授权</section>`;
+      : local.googleConnected
+        ? '<section class="empty">Google 日报尚未同步，请点右上角「立即更新」。</section>'
+        : `<section class="empty connectEmpty"><h2>连接 Google 后查看${pages[state.page].title}</h2>${b('connectGoogle', '连接 Google', 'FolderOpen', 'primary')}</section>`;
     return;
   }
   if (local && (state.page === 'catalog' || state.apiFields)) {
@@ -1386,13 +1388,21 @@ function act(a, v) {
   switch (a) {
     case 'sync':
       return local.sync().then(() => {
-        if (!local.error && !local.shop?.failed && !$('#connection').open)
-          toast(
-            (local.missing?.length || local.shop?.coverage?.some((c) => c.saved < c.total))
-              ? '已更新，仍有缺口'
-              : '已更新至可用日期',
-          );
+        if (local.error || local.shop?.failed || $('#connection').open) return;
+        if (local.tracking?.failed) return toast('原表格未更新，请在原表格查看原因');
+        const gaps = (local.googleConnected && local.missing?.length) ||
+          (local.shop?.connected && local.shop.coverage?.some((c) => c.saved < c.total)) ||
+          local.tracking?.hasGaps;
+        if (gaps) return toast('仍有缺口，请到「数据来源」查看');
+        if (!local.googleConnected && !local.shop?.connected) return;
+        if (s.apiFields && s.page !== 'catalog') return toast('常规报表已更新，自选字段请点「查询所选字段」');
+        toast(local.googleConnected && local.shop?.connected ? '已更新至可用日期' :
+          `${local.googleConnected ? 'Google' : 'Shopify'} 已更新至可用日期`);
       });
+    case 'connectShop':
+      return local.settings('shop');
+    case 'connectGoogle':
+      return local.settings('google');
     case 'connection':
       return local.settings();
     case 'keys':
@@ -1499,13 +1509,15 @@ function act(a, v) {
         if ($('#defaultPeriod').checked) {
           const period =
             t === dates.length - 1 ? (f === 0 ? { all: true } : { last: t - f + 1 }) : s.shopRange;
-          localStorage.setItem(local.shop.periodKey, JSON.stringify(period));
+          try { localStorage.setItem(local.shop.periodKey, JSON.stringify(period)); }
+          catch { return toast('默认日期保存失败，请检查本机存储空间'); }
         }
         break;
       }
       if (local && $('#defaultPeriod').checked) {
-        const period = t === dates.length - 1 ? { last: t - f + 1 } : { from: dates[f], to: dates[t] };
-        localStorage.setItem(viewKey + '-period', JSON.stringify(period));
+        const period = t === dates.length - 1 ? (f === 0 ? { all: true } : { last: t - f + 1 }) : { from: dates[f], to: dates[t] };
+        try { localStorage.setItem(viewKey + '-period', JSON.stringify(period)); }
+        catch { return toast('默认日期保存失败，请检查本机存储空间'); }
         local.from = f;
         local.to = t;
       }

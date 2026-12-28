@@ -135,6 +135,18 @@ assert.deepEqual(
 calls.length = 0;
 await fillTracking(book, end, deps);
 assert.equal(calls.length, 0);
+const recent = await fillTracking(book, end, { ...deps, recheckRecent: true });
+assert.equal(recent.failed, false);
+assert.equal(calls.length, 4);
+assert(calls.every((q) => typeof q === 'string'
+  ? q.includes(shift(end, -2))
+  : q.dateRanges[0].startDate === shift(end, -2)));
+const interrupted = await fillTracking(book, end, {
+  ...deps, recheckRecent: true, google: async () => { throw Error('offline'); },
+});
+assert.equal(interrupted.failed, true);
+assert.deepEqual(interrupted.data, recent.data);
+calls.length = 0;
 cache.get('tracking:1:5:' + gap).rows[0].D = 400;
 await fillTracking(book, end, deps);
 assert.deepEqual(calls, [['sales', gap, gap]]);

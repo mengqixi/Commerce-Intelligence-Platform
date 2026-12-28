@@ -39,6 +39,8 @@ for (const engine of [chromium, webkit]) {
       window.calls = [];
       window.allOrders = !!sessionStorage.getItem('fullAccess');
       const mock = ({ shop: id, action, variables }) => {
+        if (action === 'login' && window.loginIssue)
+          return queueMicrotask(() => window.mqxShopReply({ id, error: window.loginIssue }));
         const { q, after } = JSON.parse(variables);
         window.calls.push([action, q]);
         let data = {};
@@ -112,8 +114,26 @@ for (const engine of [chromium, webkit]) {
       });
     });
     await p.goto(file);
+    await p.waitForSelector('#shopOpen');
+    assert.equal(await p.locator('.connectChoice').count(), 2);
+    await p.evaluate(() => {
+      localStorage.setItem('mqx-local-v1-shop-period', '{');
+      localStorage.setItem('mqx-local-v1-period', '{"last":-10}');
+    });
     await p.click('#shopOpen');
-    await p.fill('#shopDomain', 'test-shop.myshopify.com');
+    await p.click('#shopLink');
+    assert.match(await p.innerText('#shopSettings .problem'), /myshopify/);
+    await p.fill('#shopDomain', 'https://test-shop.myshopify.com/');
+    await p.click('#shopLink');
+    assert.match(await p.innerText('#shopSettings .problem'), /Client ID/);
+    for (const [issue, hint] of [['HTTP 401', /应用已安装/], ['连接失败', /VPN/]]) {
+      await p.evaluate((error) => { window.loginIssue = error; }, issue);
+      await p.fill('#shopClient', 'client');
+      await p.fill('#shopSecret', 'test-only');
+      await p.click('#shopLink');
+      await p.locator('#shopSettings .problem').filter({ hasText: hint }).waitFor();
+    }
+    await p.evaluate(() => { delete window.loginIssue; });
     await p.fill('#shopClient', 'client');
     await p.fill('#shopSecret', 'test-only');
     assert(await p.isChecked('#shopRemember'));
@@ -136,6 +156,13 @@ for (const engine of [chromium, webkit]) {
     await p.fill('#shopFind', 'no result');
     assert.equal(await p.locator('#shopLine').count(), 0);
     await p.fill('#shopFind', '');
+    await p.waitForSelector('#shopLine svg');
+    await p.click('[data-act=sourceChoice][data-v=google]');
+    await p.click('[data-act=connectGoogle]');
+    assert(await p.locator('#connection #keyInput').count());
+    assert.equal(await p.locator('#shopSettings').count(), 0);
+    await p.click('#dismiss');
+    await p.click('[data-act=sourceChoice][data-v=shop]');
     await p.waitForSelector('#shopLine svg');
     const checkBrand = async () => {
       const size = await p.locator('.logo .brandIcon').evaluate(async (el) => {
@@ -204,6 +231,11 @@ for (const engine of [chromium, webkit]) {
     await checkSourcePosition();
     await p.setViewportSize({ width: 1190, height: 880 });
     assert.equal(await p.locator('#shopRows tbody tr').count(), 2);
+    await p.locator('#shopRows [data-product-image]').first().evaluate(el => el.click());
+    await p.locator('#shopImageFile').setInputFiles({
+      name: 'broken.png', mimeType: 'image/png', buffer: Buffer.from('broken'),
+    });
+    await p.locator('.shopNotice').filter({hasText: /图片/}).waitFor();
     assert(await p.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
     await p.click('[data-v=home]');
     await p.click('[data-v=orders]');
@@ -220,10 +252,12 @@ for (const engine of [chromium, webkit]) {
     await p.waitForSelector('.shopGap');
     await p.evaluate(() => {
       window.allOrders = true;
+      sessionStorage.setItem('fullAccess', '1');
       window.calls = [];
     });
     await p.click('[data-act=sync]');
     await p.waitForFunction(() => window.__local.shop.status.includes('已获全量订单权限'));
+    await p.locator('#toast').filter({hasText:'Shopify 已更新至可用日期'}).waitFor();
     await p.waitForSelector('.shopGap', { state: 'detached' });
     const oldQueries = await p.evaluate(() => window.calls.filter(([k]) => k === 'orders'));
     assert.equal(oldQueries.length, ranges('2026-06-03', '2026-11-13', new Set()).length);
@@ -264,6 +298,7 @@ for (const engine of [chromium, webkit]) {
     }])));
     await p.reload();
     await p.waitForSelector('#shopLine svg');
+    assert.equal(await p.innerText('#shopTrend'), '净销售件数趋势');
     await p.click('[data-v=custom]');
     await p.click('.saved-queries summary');
     await p.click('[data-act=openView]');
@@ -293,6 +328,7 @@ for (const engine of [chromium, webkit]) {
           r.onsuccess = () => {
             const tx = r.result.transaction('cache', 'readwrite');
             tx.objectStore('cache').delete('shop:sales:2026-11-01');
+            tx.objectStore('cache').put({date:'2026-07-28',rows:[],hash:'broken'},'shop:orders:2026-07-28');
             tx.oncomplete = () => ok();
             tx.onabort = fail;
           };
@@ -304,11 +340,15 @@ for (const engine of [chromium, webkit]) {
     const qs = await p.evaluate(() => window.calls.filter(([k]) => k === 'sales'));
     assert.equal(qs.length, 1);
     assert.match(qs[0][1], /SINCE 2026-11-01 UNTIL 2026-11-01/);
+    const repairedOrders = await p.evaluate(() => window.calls.filter(([k]) => k === 'orders'));
+    assert.equal(repairedOrders.length, 1);
+    assert.match(repairedOrders[0][1], /2026-07-28T07:00:00.*2026-07-29T07:00:00/);
     await p.waitForFunction(() => !window.__local.auto);
      await p.click('[data-v=sales]');
      await p.waitForSelector('#shopRows td');
      await p.click('[data-v=shop]');
      await p.waitForSelector('#shopRows td');
+     assert(await p.locator('[data-order=variant]').isVisible());
      const shopSnapshot = () =>
        p.evaluate(() => ({
          date: document.querySelector('[data-act=dates]')?.innerText,
@@ -387,6 +427,10 @@ for (const engine of [chromium, webkit]) {
     await p.reload();
     await p.waitForSelector('#shopLine svg');
     assert.equal(await p.evaluate(() => window.calls.length), 0);
+    await p.click('[data-act=sync]');
+    await p.waitForSelector('#connection[open] #shopDomain');
+    assert.match(await p.innerText('#freshness'), /仅缓存/);
+    await p.click('#dismiss');
     await p.click('[data-v=source]');
     await p.click('[data-act=keys]');
     p.once('dialog', (d) => d.accept());

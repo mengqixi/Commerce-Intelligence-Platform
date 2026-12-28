@@ -43,7 +43,7 @@ function aliases(value, variantId) {
 
 export function productImageKeys(product = {}) {
   return [
-    product.sku,
+    product.sku === '未标注' ? null : product.sku,
     product.slug,
     product.spu,
     product.productId,
@@ -65,12 +65,13 @@ export function productImageData(value, variantId) {
 }
 
 export function productImageButton(product, esc, options = {}) {
-  const key = product.sku || product.variantId || product.productId || product.title || '';
+  const key = (product.sku !== '未标注' && product.sku) || product.variantId || product.productId || product.title || '';
   const image = productImageData(key, product.variantId);
-  const label = image ? '更换商品图片' : '上传商品图片';
+  const platform = image ? '' : thumbnail(key, esc, product.variantId);
+  const label = image || platform ? '更换商品图片' : '上传商品图片';
   const source = image
     ? `<img class="product-thumb" width="42" height="42" loading="lazy" decoding="async" alt="" src="${esc(image)}">`
-    : '<span class="product-image-empty" aria-hidden="true">＋</span>';
+    : platform || '<span class="product-image-empty" aria-hidden="true">＋</span>';
   return `<button type="button" class="product-image-button${image ? ' has-image' : ''}" data-product-image="${esc(
     JSON.stringify({
       keys: productImageKeys(product),
@@ -90,7 +91,9 @@ export async function prepareProductImage(file) {
       reader.readAsDataURL(file);
     });
   if (!window.createImageBitmap) return read();
-  const bitmap = await createImageBitmap(file);
+  const bitmap = await createImageBitmap(file).catch(() => {
+    throw Error('无法读取这张图片，请更换有效的 JPG、PNG 或 WEBP 文件。');
+  });
   const scale = Math.min(1, 900 / Math.max(bitmap.width, bitmap.height));
   const canvas = document.createElement('canvas');
   canvas.width = Math.max(1, Math.round(bitmap.width * scale));
@@ -114,7 +117,7 @@ export function thumbnail(offer, esc, variantId) {
       if (r.productId && r.variantId) inventoryByProduct.set(r.productId, r.variantId);
     }
   }
-  const key = String(offer || '').replace(/^shopify_us_/i, 'shopify_US_');
+  const key = String(offer === '未标注' ? '' : offer || '').replace(/^shopify_us_/i, 'shopify_US_');
   const id =
     variantId ||
     key.match(/^shopify_US_\d+_(\d+)$/)?.[1] ||

@@ -270,7 +270,7 @@ export async function checkMatchingEditions(p) {
       const daily = ['product', 'ad', 'pivot', 'region', 'placement', 'term', 'age'].includes(page);
       assert.match(
         text,
-        snapshot
+        page === 'tracking' ? /尚未导入原表格/ : snapshot
           ? /快照|周榜日期/
           : page === 'catalog'
             ? /快照 2027-01-13/

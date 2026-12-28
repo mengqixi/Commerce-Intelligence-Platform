@@ -53,11 +53,13 @@ function matchProduct(book, r) {
   return { ...r, A: product?.slug || '未匹配' };
 }
 const key = (type, d) => `tracking:${type === 12 ? 2 : 1}:${type}:${d}`;
-export async function fillTracking(book, end, { storage, google, shop, progress, cacheOnly }, force = false) {
+export async function fillTracking(book, end, { storage, google, shop, progress, cacheOnly, recheckRecent }, force = false) {
   const data = {},
     issues = [],
     coverage = [],
-    warnings = new Set();
+    warnings = new Set(),
+    settledThrough = cutoff();
+  let failed = false;
   let ga, shopApi;
   const earliest = [book.starts[1], book.starts[2]].sort()[0];
   const productStart = [book.starts[2], shift(end, -6), end.slice(0, 8) + '01'].sort()[0];
@@ -89,8 +91,9 @@ export async function fillTracking(book, end, { storage, google, shop, progress,
         if (!Array.isArray(c?.rows) || c.date !== date || c.hash !== (await digest(JSON.stringify(c.rows))))
           return;
         add(date, c.rows, c.warning);
-        // Recheck provisional Google days only when they reach the normal four-day cutoff.
-        if (!force && (!c.provisional || date > cutoff())) settled.add(date);
+        // On startup, leave provisional dates alone until they reach the normal cutoff.
+        // Manual refresh can pick up revisions while retaining the old rows on failure.
+        if (!force && (!c.provisional || (!recheckRecent && date > settledThrough))) settled.add(date);
       }),
     );
     for (const [a, b] of cacheOnly ? [] : ranges(start, end, settled)) {
@@ -122,13 +125,14 @@ export async function fillTracking(book, end, { storage, google, shop, progress,
               rows,
               hash: await digest(JSON.stringify(rows)),
               warning: res.warning,
-              provisional: type >= 7 && date > cutoff(),
+              provisional: type >= 7 && date > settledThrough,
             },
           ]),
         );
         await storage([], writes);
         for (const [date, rows] of grouped) add(date, rows, res.warning);
       } catch (e) {
+        failed = true;
         issues.push(sources[type] + ' · ' + e.message);
         break;
       }
@@ -146,7 +150,7 @@ export async function fillTracking(book, end, { storage, google, shop, progress,
   const unmatched = [...data[6].values()].flat().filter((r) => r.A === '未匹配' && Number(r.Q) > 0).length;
   if (unmatched) issues.push(`${unmatched} 条商品记录未匹配链接，请核对 Base 映射`);
   if (warnings.size) issues.push([...warnings].join('、') + ' 有 GA4 阈值、采样或合并提示');
-  return { data, coverage, issues };
+  return { data, coverage, issues, failed };
 }
 function deliver(bytes, end, partial) {
   const name = `独立站追踪表_${end}_${partial ? '部分数据' : '更新副本'}.xlsx`;
@@ -202,6 +206,7 @@ export function tracking(deps) {
     end,
     message = '',
     error = '',
+    failed = false,
     busy = false,
     loading = false,
     root,
@@ -243,6 +248,7 @@ export function tracking(deps) {
     try {
       await loadBook();
     } catch (e) {
+      failed = true;
       error = e.message || '无法读取原表';
     } finally {
       loading = false;
@@ -250,7 +256,7 @@ export function tracking(deps) {
       deps.lock();
     }
   }
-  async function refresh(file, force = false) {
+  async function refresh(file, force = false, recheckRecent = false) {
     if (busy || deps.blocked() || (!file && !book)) {
       render();
       return;
@@ -263,11 +269,13 @@ export function tracking(deps) {
     try {
       end = shift(cutoff(), 3);
       if (file) await loadBook(file);
-      report = await fillTracking(book, end, { ...deps, progress }, force);
+      report = await fillTracking(book, end, { ...deps, progress, recheckRecent }, force);
+      failed = report.failed;
       const gaps = report.coverage.reduce((s, c) => s + c.missing.length, 0);
       message = gaps ? `还缺 ${gaps} 份日报，已保留可用数据` : '六项来源已齐全';
       error = report.issues.join('　');
     } catch (e) {
+      failed = true;
       message = '';
       error = e.message || '原表无法读取，请选择未加密的 .xlsx 文件。';
     } finally {
@@ -485,6 +493,9 @@ export function tracking(deps) {
     },
     get busy() {
       return busy;
+    },
+    get failed() {
+      return failed;
     },
     get hasGaps() {
       return report?.coverage.some((c) => c.missing.length);

@@ -43,11 +43,13 @@ export function freshness(el, db, local, state, usingShop, selectedEnd) {
         ? google
           ? '仅缓存'
           : '未连接'
-        : !google
-          ? '未同步'
-          : local.missing.length || google !== target
-            ? '待补齐'
-            : '已齐全';
+        : local.googleFailed
+          ? '同步失败'
+          : !google
+            ? '未同步'
+            : local.missing.length || google !== target
+              ? '待补齐'
+              : '已齐全';
     const tracking = local.tracking?.rawTables || [];
     const rows = [
       [
@@ -93,7 +95,7 @@ export function freshness(el, db, local, state, usingShop, selectedEnd) {
       rows.push([
         '原表格',
         last && end(last),
-        local.tracking.busy ? '同步中' : local.tracking.hasGaps ? '待补齐' : '已齐全',
+        local.tracking.busy ? '同步中' : local.tracking.failed ? '部分未更新' : local.tracking.hasGaps ? '待补齐' : '已齐全',
         true,
       ]);
     }
@@ -110,18 +112,23 @@ export function freshness(el, db, local, state, usingShop, selectedEnd) {
   const through = (date) => (!combined && selectedEnd && selectedEnd < date ? selectedEnd : date);
   if (page === 'tracking') {
     const info = local.tracking?.cutoffInfo;
+    if (!info) return label(local.tracking?.failed ? '原表格读取失败' : '尚未导入原表格', local.tracking?.failed);
+    if (local.tracking.failed) label('原表格部分未更新', true);
     if (info?.date) {
       label('原表格截至 ' + end(info.date) + (info.gaps ? ' · 有缺口' : ''), info.gaps);
       if (info.link) label('链接广告截至 ' + end(info.date, true));
       return;
     }
-    if (info) return label('原表格数据不完整', true);
+    return label('原表格数据不完整', true);
   }
   if (page === 'catalog') {
     const date = usingShop ? shop?.inv?.date : local.gmc?.date;
+    const cached = date && !(usingShop ? shop?.connected : local.googleConnected);
+    const failed = usingShop ? shop?.failed : local.merchantError;
     return label(
-      (usingShop ? 'Shopify 库存' : 'GMC 目录') + (date ? '快照 ' + date : '未同步'),
-      date !== today,
+      (usingShop ? 'Shopify 库存' : 'GMC 目录') + (date ? '快照 ' + date : '未同步') +
+        (cached ? ' · 仅缓存' : failed ? ' · 同步失败' : ''),
+      date !== today || cached || failed,
     );
   }
   if (state.apiFields && !usingShop && !combined && page !== 'tracking') {
@@ -135,8 +142,8 @@ export function freshness(el, db, local, state, usingShop, selectedEnd) {
     const date = (all && usingShop) || page === 'tracking' ? last : through(last);
     label(
       `${dailyAds(page) ? '美东账户日 · 美西 ' + db.boundaries[state.from] + ' 至' : 'Google 日报至'} ${end(date, dailyAds(page))}` +
-        (missing ? ` · 缺 ${missing} 天` : last !== target ? ' · 目标 ' + target : ''),
-      last !== target || !!missing,
+        (!local.googleConnected ? ' · 仅缓存' : missing ? ` · 缺 ${missing} 天` : last !== target ? ' · 目标 ' + target : ''),
+      !local.googleConnected || last !== target || !!missing,
     );
     const dimensions = [...state.dimensions, ...Object.keys(state.filters), state.pieDim];
     if (page === 'pivot') dimensions.push(state.mrow, state.mcol);
@@ -155,8 +162,8 @@ export function freshness(el, db, local, state, usingShop, selectedEnd) {
     label(
       `Shopify ${date ? '至 ' + end(date) : '未同步'}` +
         (missing ? ` · 缺 ${missing} 份日报` : thru !== yesterday ? ' · 目标 ' + yesterday : '') +
-        (shop.failed ? ' · 同步失败' : ''),
-      !!missing || thru !== yesterday || shop.failed,
+        (!shop.connected ? ' · 仅缓存' : shop.failed ? ' · 同步失败' : ''),
+      !shop.connected || !!missing || thru !== yesterday || shop.failed,
     );
   } else if (usingShop || (all && shop?.connected))
     label(shop?.busy ? 'Shopify 同步中' : 'Shopify 未同步', true);
@@ -267,7 +274,7 @@ export function rawView(root, db, local, esc, sendCSV, provider) {
     const details = document.createElement('details');
     details.className = 'explain sourceDetails';
     details.innerHTML = `<summary>同步明细</summary><div></div><button data-act="connection">本机同步</button>`;
-    details.ontoggle = () => {
+    local.refreshRaw = details.ontoggle = () => {
       if (!details.open) return;
       details.querySelector('div').innerHTML =
         `<p>${esc(local.shop?.status || '')}</p><div class="shopCoverage">${(local.shop?.coverage || []).map(({ label, first, saved, total }) => `<div><strong>${label}</strong><span>${saved} / ${total} 天</span><progress value="${saved}" max="${total}"></progress><small>${first ? '首个缺口 ' + first : '已齐全'}</small></div>`).join('')}</div><p>${local.code ? 'Google 校验码 ' + local.code : ''}</p>${local.gmc ? `<p>GMC 校验码 ${esc(local.gmc.hash.slice(0, 12))}</p>` : ''}${db.notes.map((n) => `<p>${esc(n)}</p>`).join('')}`;
@@ -419,7 +426,13 @@ export function rawView(root, db, local, esc, sendCSV, provider) {
       fields = [...keys];
       $('Note').textContent = note;
     } catch (e) {
-      if (ticket === revision) $('Note').textContent = e.message;
+      if (ticket === revision) {
+        $('Note').textContent = e.message + (keep ? ' 已保留上次结果。' : '');
+        if (local && panel.isConnected && !keep) {
+          panel.dataset.through = '暂无有效结果';
+          local.fresh();
+        }
+      }
     } finally {
       clearTimeout(timer);
       if (ticket === revision) {
@@ -486,6 +499,10 @@ export function rawView(root, db, local, esc, sendCSV, provider) {
   if (local)
     local.refreshRaw = () => {
       if (!panel.isConnected) return;
+      if (table.read) {
+        const current = local.tracking.rawTables.find((t) => t.type === table.type);
+        if (current) table.read = current.read;
+      }
       const dates = table.shop
         ? local.shop.calendar().dates
         : table.read

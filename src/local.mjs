@@ -19,6 +19,7 @@ import {
 } from './google.mjs';
 import { icon } from './art.mjs';
 import { productImageKeys } from './product-images.mjs';
+import { dateRange, preference } from './preferences.mjs';
 Object.assign(dims, {
   week: '周（周一）',
   month: '月份',
@@ -123,6 +124,11 @@ function networkFailure(message = '') {
 }
 function guidedFailure(provider, message = '') {
   const text = String(message);
+  if ($('#welcome .setup') || $('#connection[open] #keyInput')) {
+    if (networkFailure(text)) return `${provider} 连接失败，请检查网络或 VPN，重新选择 JSON 文件。`;
+    if (/账号不同|账号异常|资源发生变化|账号已更改/.test(text)) return text;
+    return `${provider} 连接失败，请检查服务账号权限，重新选择 Google 服务账号 JSON 文件。`;
+  }
   if (networkFailure(text))
     return `${provider} 连接失败，请先打开 VPN，确认可以访问 ${provider === 'Shopify' ? '店铺' : 'Google'}，再点「立即更新」重试。`;
   if (/账号不同|账号异常|店铺编号不同|店铺不同/.test(text)) return text;
@@ -167,15 +173,25 @@ function welcome() {
   return `<div id="welcome"><section><span class="brandIcon" aria-hidden="true"></span><small>梦柒兮　/　美国站</small><h1>正在同步本机数据</h1><p class="shopStatus"></p><p class="syncStatus" role="status"></p><button id="retryTeam" hidden>重新连接</button><button id="startupKeys" hidden>管理密钥</button></section></div>`;
 }
 function firstSetup() {
-  $('#welcome section').innerHTML =
-    `<span class="brandIcon" aria-hidden="true"></span><small>梦柒兮　/　美国站</small><h1>连接经营数据</h1><div class="providers"><span>Google Ads</span><span>GA4</span><span>Search Console</span><span>GMC</span></div>${fileBox()}${memory.shop ? '<button id="shopOpen">连接 Shopify</button>' : ''}<p class="syncStatus" role="status"></p>${memory.team ? '<button id="restoreTeam">恢复内置授权</button>' : ''}`;
+  const choice = (id, image, title, detail) =>
+    `<button class="connectChoice" id="${id}">${icon(image, 22)}<span><strong>${title}</strong><small>${detail}</small></span>${icon('ChevronRight', 16)}</button>`;
+  const card = $('#welcome section');
+  card.classList.add('setup');
+  card.innerHTML = `<div class="setupBrand"><span class="brandIcon" aria-hidden="true"></span>梦柒兮 · 美国站</div>
+    <h1>连接数据来源</h1>
+    <p class="syncStatus" role="status"></p>
+    ${memory.shop ? choice('shopOpen', 'ShoppingBag', '连接 Shopify', '销售额、订单和商品库存') : ''}
+    <input id="keyInput" type="file" accept=".json,application/json" hidden>
+    ${choice('startSync', 'ChartSpline', '导入 Google 服务账号 JSON', '广告投放、网站流量、自然搜索和商品目录')}
+    <label><input id="rememberKey" type="checkbox" checked>在本机记住 Google 授权</label>
+    ${memory.team ? '<button id="restoreTeam">恢复内置授权</button>' : ''}`;
   bindFile();
   if ($('#shopOpen')) $('#shopOpen').onclick = () => settings('shop');
   if ($('#restoreTeam')) $('#restoreTeam').onclick = () => reset('restore');
-  status('请选择本机 JSON 文件。');
+  status(memory.shop ? '请选择一个平台开始，另一个可稍后添加。' : '请选择 Google 服务账号的 JSON 文件。');
 }
 function fileBox() {
-  return `<input id="keyInput" type="file" accept=".json,application/json" hidden><button id="startSync" class="primary">${icon('RefreshCcw', 16)} ${identity ? '更换 Google JSON' : '选择 JSON 并同步'}</button><label><input id="rememberKey" type="checkbox" checked> 在本机记住授权</label><small>仅在可信电脑上保存。</small>`;
+  return `<input id="keyInput" type="file" accept=".json,application/json" hidden><button id="startSync" class="primary">${icon('FolderOpen', 16)} ${identity ? '更换 Google JSON' : '导入 Google 服务账号 JSON'}</button><label><input id="rememberKey" type="checkbox" checked> 在本机记住 Google 授权</label><small>仅在可信电脑上保存。</small>`;
 }
 function bindFile() {
   const input = $('#keyInput');
@@ -202,6 +218,7 @@ function shopStatus() {
   if (memory.shop)
     for (const el of document.querySelectorAll('.shopStatus')) {
       el.textContent = memory.shop.status;
+      el.classList.toggle('problem', !!memory.shop.failed);
       if (el.closest('#syncBar')) el.hidden = !memory.shop.failed;
     }
   updateButtons();
@@ -233,6 +250,7 @@ async function reset(mode) {
       if (
         [keyName, keyName + '-period', memory.shop?.periodKey].includes(name) ||
         name.startsWith(keyName + '-charts-') ||
+        name.startsWith(keyName + '-shop-view-') ||
         name.startsWith('mqx-fields-') ||
         name === keyName + '-custom-query' ||
         name === keyName + '-custom-profiles'
@@ -248,15 +266,18 @@ async function reset(mode) {
 function settings(mode = 'sync') {
   const dlg = $('#connection'),
     keys = mode === 'keys',
-    onlyShop = mode === 'shop';
-  const title = onlyShop ? '连接 Shopify' : keys ? '管理密钥' : '本机同步';
-  dlg.innerHTML = `<div class="mtitle"><h2>${title}</h2><button id="dismiss">关闭</button></div><div class="mbody">${memory.shop ? '<div id="shopSettings"></div>' : ''}</div>`;
+    onlyShop = mode === 'shop',
+    onlyGoogle = mode === 'google';
+  const title = onlyShop ? '连接 Shopify' : onlyGoogle ? '连接 Google' : keys ? '管理密钥' : '本机同步';
+  dlg.innerHTML = `<div class="mtitle"><h2>${title}</h2><button id="dismiss">关闭</button></div><div class="mbody">${memory.shop && !onlyGoogle ? '<div id="shopSettings"></div>' : ''}</div>`;
   $('#dismiss').onclick = () => dlg.close();
   dlg.onclose = () => {
     if (!dlg.open) dlg.innerHTML = '';
   };
   if (!onlyShop) {
-    const controls = keys
+    const controls = onlyGoogle
+      ? `<div class="keyForm"><p class="syncStatus" role="status"></p>${fileBox()}</div>`
+      : keys
       ? `<details class="keyGroup" id="googleKeys" ${identity ? '' : 'open'}><summary>Google <span>${identity ? '已配置' : '未配置'}</span></summary><div class="keyForm"><p class="syncStatus" role="status"></p>${fileBox()}${identity ? '<button id="forget">忘记 Google 授权</button>' : ''}</div></details><div class="picker"><button id="switchStore">切换店铺</button>${memory.team ? '<button id="restoreTeam">恢复内置授权</button>' : ''}</div>`
       : `<div class="providerLine"><h3>Google</h3>${identity ? '<button id="calibrate">校准 Google</button>' : '<small>未配置</small>'}</div><p class="syncStatus" role="status"></p><div class="picker"><button id="purge">清除本机数据</button></div>`;
     dlg.querySelector('.mbody').insertAdjacentHTML('beforeend', controls);
@@ -312,6 +333,10 @@ async function coverage() {
 }
 async function sync(force = false, c = identity, remember, keyInput) {
   if (working || memory.shop?.busy || memory.tracking?.busy) return;
+  if (ready && !c && !memory.shop?.connected && remember === undefined) {
+    if (!memory.auto) settings('keys');
+    return;
+  }
   if (remember === undefined) memory.reconnectPending = false;
   const refreshCurrent = ready && !memory.auto && remember === undefined;
   working = true;
@@ -409,8 +434,10 @@ async function sync(force = false, c = identity, remember, keyInput) {
     }
   } catch (e) {
     googleError = e.message;
+    memory.googleFailed = true;
   }
   try {
+    if (c && !googleError) memory.googleFailed = false;
     await directory;
     if (changed) await show();
     else if (ready && memory.shopOnly) memory.refreshGoogle?.();
@@ -447,7 +474,7 @@ async function sync(force = false, c = identity, remember, keyInput) {
       working = false;
       if (ready) {
         await memory.preview;
-        await memory.tracking?.refresh();
+        await memory.tracking?.refresh(null, false, refreshCurrent);
 
         memory.refreshRaw?.();
       }
@@ -536,8 +563,9 @@ function imageMap(value) {
   );
 }
 async function saveProductImages(next) {
-  memory.productImages = imageMap(next);
-  await storage([], [[productImagesKey, memory.productImages]]);
+  const images = imageMap(next);
+  await storage([], [[productImagesKey, images]]);
+  memory.productImages = images;
   memory.refreshImages?.();
   return memory.productImages;
 }
@@ -599,12 +627,7 @@ async function displayReport() {
     : (await digest(manifest.id + dates.map((d) => d + manifest.index[d].hash).join('')))
         .slice(0, 12)
         .toUpperCase();
-  const period = JSON.parse(localStorage.getItem(keyName + '-period') || 'null');
-  const n = Math.min(dates.length, period?.last || 28);
-  const f = dates.indexOf(period?.from),
-    t = dates.indexOf(period?.to);
-  const from = f >= 0 && t >= f ? f : dates.length - n,
-    to = f >= 0 && t >= f ? t : dates.length - 1;
+  const { from, to } = dateRange(dates, preference(keyName + '-period'));
   window.__report = await report(Math.max(0, from - (to - from + 1)), to);
   if (ready) {
     Object.assign(memory, { from, to });
@@ -726,13 +749,13 @@ export async function boot(launch) {
     memory.shop = await shopify(
       storage,
       start,
-      () => {
+      (cached) => {
         const finished = syncingShop && !memory.shop.busy;
         syncingShop = memory.shop.busy;
         shopStatus();
 
         if (ready && !memory.shop.busy) {
-          memory.refreshShop?.();
+          if (!cached) memory.refreshShop?.();
           if (finished && !working && memory.shop.connected)
             memory.preview?.then(() => memory.tracking.refresh());
         }

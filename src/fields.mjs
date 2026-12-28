@@ -1,6 +1,7 @@
 import { thumbnail, productImageButton, prepareProductImage } from './product-images.mjs';
 import { analytics, consoleRows, digest, pacific, shift } from './google.mjs';
 import { icon as I } from './art.mjs';
+import { preference } from './preferences.mjs';
 const escape = (x) =>
   String(x ?? '—').replace(
     /[&<>"']/g,
@@ -306,11 +307,10 @@ export async function fields(root, s, dates, login, storage) {
   const from = dates[s.from],
     to = dates[s.to];
   const id = (s.customOrigin ? 'custom-' : '') + [report, platform, resource].join('-');
-  const prefs = JSON.parse(
-    JSON.stringify(
-      s.customFields || s.picks?.[id] || JSON.parse(localStorage.getItem('mqx-fields-' + id) || 'null'),
-    ),
-  );
+  const saved = s.customFields || s.picks?.[id] || preference('mqx-fields-' + id);
+  const prefs = Array.isArray(saved?.d) && Array.isArray(saved?.m) &&
+    [...saved.d, ...saved.m].every((k) => typeof k === 'string')
+    ? { d: [...saved.d], m: [...saved.m] } : null;
   let d =
     prefs?.d ||
     (catalog
@@ -409,10 +409,7 @@ export async function fields(root, s, dates, login, storage) {
     });
     $('lines').innerHTML =
       `<div class="scroller"><table><thead><tr>${catalog ? '<th>图片</th>' : ''}${headers.map((k, i) => `<th><button data-sortcol="${i}">${fieldPair(k, meta, catalog)}<span class="sort-mark">${i === sort ? (asc ? '↑' : '↓') : I('ArrowUpDown', 12)}</span></button></th>`).join('')}</tr></thead><tbody>${chunk.map((r) => {
-        const product = catalog
-          ? Object.fromEntries(headers.map((key, i) => [key, r[i]]))
-          : null;
-        const image = catalog ? `<td class="product-image-cell">${productImageButton(product, escape)}</td>` : '';
+        const image = catalog ? `<td class="product-image-cell">${productImageButton(r.product, escape)}</td>` : '';
         return '<tr>' + image + r.map((v, i) => `<td ${peaks.get(i) && v != null && Number.isFinite(Number(v)) ? `style="background:linear-gradient(90deg,#cceee3 ${(100 * Math.abs(Number(v))) / peaks.get(i)}%,transparent 0)"` : ''}>${!catalog && i === headers.indexOf('title') ? thumbnail(r[headers.indexOf('offerId')], escape) : ''}${escape(v)}</td>`).join('') + '</tr>';
       }).join('')}</tbody></table></div><div class="pager">${active.length} 条${active.length > 20 ? ` · 第 ${idx + 1} 页<div class="grow"></div><button id="left" ${idx === 0 ? 'disabled' : ''}>上一页</button><button id="right" ${(idx + 1) * 20 >= active.length ? 'disabled' : ''}>下一页</button>` : ''}</div>`;
     if ($('left')) $('left').onclick = () => {
@@ -571,7 +568,8 @@ export async function fields(root, s, dates, login, storage) {
         const items = window.__local.gmc?.products;
         if (!items) throw Error('目录未同步，请点击「立即更新」。');
         remember();
-        return display({ rows: items.map((p) => d.map((k) => p[k])) }, '本机商品目录');
+        // Retain the product identity when the user hides the ID or title column.
+        return display({ rows: items.map((p) => Object.assign(d.map((k) => p[k]), { product: p })) }, '本机商品目录');
       }
       const k = await key();
       if (!explicit) {
