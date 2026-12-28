@@ -45,6 +45,10 @@ const labels = {
   'campaign.id': '系列 ID',
   'ad_group.name': '广告组',
   'ad_group.id': '广告组 ID',
+  'ad_group_ad.ad.id': '广告 ID',
+  'ad_group_ad.ad.name': '广告名称',
+  'ad_group_ad.ad.type': '广告类型',
+  'ad_group_ad.status': '广告状态',
   'segments.date': '日期',
   'segments.device': '设备',
   'segments.hour': '时段',
@@ -95,6 +99,7 @@ const plans = {
   camp: ['campaign', 'campaign.name'],
   hour: ['campaign', 'segments.hour'],
   adGroup: ['ad_group', 'ad_group.name'],
+  ad: ['ad_group_ad', 'ad_group_ad.ad.id'],
   region: ['geographic_view', 'segments.geo_target_region'],
   term: ['search_term_view', 'search_term_view.search_term'],
   placement: ['performance_max_placement_view', 'performance_max_placement_view.placement'],
@@ -190,7 +195,7 @@ async function metadata(platform, resource, api) {
   }
   const data = await api.ads('https://googleads.googleapis.com/v24/googleAdsFields/' + resource);
   const related =
-    resource === 'ad_group' || resource === 'shopping_performance_view'
+    ['ad_group', 'ad_group_ad', 'shopping_performance_view'].includes(resource)
       ? ['ad_group.name', 'ad_group.id']
       : [];
   const attributes = Array.isArray(data.attributes) ? data.attributes : [];
@@ -200,6 +205,7 @@ async function metadata(platform, resource, api) {
         'campaign.name',
         'campaign.id',
         ...related,
+        ...(resource === 'ad_group_ad' ? ['ad_group_ad.ad.name', 'ad_group_ad.ad.type', 'ad_group_ad.status'] : []),
         ...attributes,
         ...Object.values(plans)
           .filter(([v]) => v === resource)
@@ -290,14 +296,16 @@ export async function fields(root, s, dates, login, storage) {
         ? 'GSC'
         : 'Google Ads';
   const platform = catalog || gmcInsight ? 'GMC' : s.page === 'home' ? s.apiSource || 'GA4' : source;
+  const merged = ['camp', 'adGroup'].includes(s.page);
+  const report = merged ? s.fieldLevel || s.page : s.page;
   const [resource, base] = gaInsight
     ? ['', insight.dimension]
     : gmcInsight
       ? [s.page, '']
-    : plans[s.page === 'age' ? s.aud : s.page] || plans[s.page === 'home' ? 'camp' : 'product'];
+    : plans[s.page === 'age' ? s.aud : report] || plans[s.page === 'home' ? 'camp' : 'product'];
   const from = dates[s.from],
     to = dates[s.to];
-  const id = (s.customOrigin ? 'custom-' : '') + [s.page, platform, resource].join('-');
+  const id = (s.customOrigin ? 'custom-' : '') + [report, platform, resource].join('-');
   const prefs = JSON.parse(
     JSON.stringify(
       s.customFields || s.picks?.[id] || JSON.parse(localStorage.getItem('mqx-fields-' + id) || 'null'),
@@ -340,7 +348,7 @@ export async function fields(root, s, dates, login, storage) {
     : `<span class="field-source">${I(platformIcons[platform], 15)}${platform}</span>`;
   root.innerHTML = `<section class="special fields">
     <div class="boxhead">
-      <h2>${catalog ? '商品目录' : escape(s.customReportTitle || 'API 字段')}</h2>${sourceBadge}
+      ${merged ? `<select id="adLevel" aria-label="广告数据层级"><option value="camp">广告系列</option><option value="adGroup">广告组</option></select>` : `<h2>${catalog ? '商品目录' : escape(s.customReportTitle || 'API 字段')}</h2>`}${sourceBadge}
       <div class="grow"></div>
       <div id="resultSearch" hidden>${searchBox('searchRows', catalog ? '搜索商品' : '搜索结果')}</div>
       <button id="selectFields" aria-controls="fieldEditor" hidden>${I('SlidersHorizontal', 15)}<span></span></button>
@@ -367,10 +375,20 @@ export async function fields(root, s, dates, login, storage) {
     api,
     raw = [],
     idx = 0,
-    chartKey = 0,
+    chartKeys = new Set(),
     query = '',
     sort = -1,
     asc = false;
+  if (merged) {
+    $('adLevel').value = report;
+    $('adLevel').onchange = (e) => {
+      s.fieldLevel = e.target.value;
+      s.customFields = null;
+      s.customReportTitle = s.fieldLevel === 'adGroup' ? '广告组' : '广告系列';
+      s.openFields = true;
+      fields(root, s, dates, login, storage);
+    };
+  }
   if ($('chooseSource'))
     $('chooseSource').onchange = (e) => {
       s.apiSource = e.target.value;
@@ -383,15 +401,19 @@ export async function fields(root, s, dates, login, storage) {
     if (sort >= 0)
       active.sort((a, b) => (a[sort] < b[sort] ? -1 : a[sort] > b[sort] ? 1 : 0) * (asc ? 1 : -1));
     const chunk = active.slice(idx * 20, idx * 20 + 20);
-    const metric = d.length + chartKey;
-    const peak = Math.max(1, ...chunk.map((r) => Math.abs(Number(r[metric])) || 0));
+    const peaks = new Map();
+    m.forEach((k, i) => {
+      if (!chartKeys.has(k)) return;
+      const col = d.length + i;
+      peaks.set(col, Math.max(0, ...chunk.map((r) => Math.abs(Number(r[col])) || 0)));
+    });
     $('lines').innerHTML =
       `<div class="scroller"><table><thead><tr>${catalog ? '<th>图片</th>' : ''}${headers.map((k, i) => `<th><button data-sortcol="${i}">${fieldPair(k, meta, catalog)}<span class="sort-mark">${i === sort ? (asc ? '↑' : '↓') : I('ArrowUpDown', 12)}</span></button></th>`).join('')}</tr></thead><tbody>${chunk.map((r) => {
         const product = catalog
           ? Object.fromEntries(headers.map((key, i) => [key, r[i]]))
           : null;
         const image = catalog ? `<td class="product-image-cell">${productImageButton(product, escape)}</td>` : '';
-        return '<tr>' + image + r.map((v, i) => `<td ${i === metric && Number.isFinite(Number(v)) ? `style="background:linear-gradient(90deg,#cceee3 ${(100 * Math.abs(Number(v))) / peak}%,transparent 0)"` : ''}>${!catalog && i === headers.indexOf('title') ? thumbnail(r[headers.indexOf('offerId')], escape) : ''}${escape(v)}</td>`).join('') + '</tr>';
+        return '<tr>' + image + r.map((v, i) => `<td ${peaks.get(i) && v != null && Number.isFinite(Number(v)) ? `style="background:linear-gradient(90deg,#cceee3 ${(100 * Math.abs(Number(v))) / peaks.get(i)}%,transparent 0)"` : ''}>${!catalog && i === headers.indexOf('title') ? thumbnail(r[headers.indexOf('offerId')], escape) : ''}${escape(v)}</td>`).join('') + '</tr>';
       }).join('')}</tbody></table></div><div class="pager">${active.length} 条${active.length > 20 ? ` · 第 ${idx + 1} 页<div class="grow"></div><button id="left" ${idx === 0 ? 'disabled' : ''}>上一页</button><button id="right" ${(idx + 1) * 20 >= active.length ? 'disabled' : ''}>下一页</button>` : ''}</div>`;
     if ($('left')) $('left').onclick = () => {
       idx--;
@@ -417,23 +439,27 @@ export async function fields(root, s, dates, login, storage) {
     }
     raw = result.rows;
     idx = 0;
-    chartKey = 0;
+    const barsKey = 'mqx-fields-bars-' + id;
+    let saved;
+    try { saved = JSON.parse(localStorage.getItem(barsKey)); } catch {}
+    chartKeys = new Set(Array.isArray(saved) ? m.filter((k) => saved.includes(k)) : m.slice(0, 1));
     query = '';
     sort = -1;
     info(catalog ? '' : [where, result.note].filter(Boolean).join(' · '));
     $('searchRows').value = '';
     $('fieldResults').innerHTML =
-      `${m.length > 1 ? `<div class="picker">${I('ChartBar', 15)}本页条形图 <select id="chartMetric">${m.map((k, i) => `<option value="${i}">${escape(fieldName(k, meta))}（${escape(k)}）</option>`).join('')}</select></div>` : ''}<div id="lines"></div>`;
+      `${m.length ? `<div class="picker field-bars">${I('ChartBar', 15)}本页条形图 ${m.map((k) =>
+        `<label title="${escape(k)}"><input type="checkbox" data-bar="${escape(k)}" ${chartKeys.has(k) ? 'checked' : ''}>${escape(fieldName(k, meta))}</label>`).join('')}</div>` : ''}<div id="lines"></div>`;
     $('searchRows').oninput = (e) => {
       query = e.target.value.toLowerCase();
       idx = 0;
       paint();
     };
-    if ($('chartMetric'))
-      $('chartMetric').onchange = (e) => {
-        chartKey = +e.target.value;
-        paint();
-      };
+    for (const input of panel.querySelectorAll('[data-bar]')) input.onchange = () => {
+      chartKeys[input.checked ? 'add' : 'delete'](input.dataset.bar);
+      try { localStorage.setItem(barsKey, JSON.stringify([...chartKeys])); } catch { info('条形图选择未能保存'); }
+      paint();
+    };
     paint();
     edit(false);
   }
@@ -499,7 +525,7 @@ export async function fields(root, s, dates, login, storage) {
       id: list[existing]?.id || `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
       name,
       source: profileSource,
-      report: s.page,
+      report,
       reportTitle: s.customReportTitle || resource,
       fields: { d: [...d], m: [...m] },
       updatedAt: new Date().toISOString(),

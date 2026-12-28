@@ -249,6 +249,7 @@ export async function consoleRows(api, start, end, dims) {
 const plans = {
   hour: ['campaign', 'segments.hour, segments.device'],
   adGroup: ['ad_group', 'ad_group.id, ad_group.name, segments.hour, segments.device'],
+  ad: ['ad_group_ad', 'ad_group.id, ad_group.name, ad_group_ad.ad.id, ad_group_ad.ad.name, ad_group_ad.ad.type, segments.device'],
   ads: [
     'shopping_performance_view',
     'segments.device, segments.product_item_id, segments.product_title, segments.ad_network_type, ad_group.id, ad_group.name',
@@ -285,11 +286,17 @@ async function advertising(api, start, end, key) {
         orders: Number(m.conversions || 0),
         value: Number(m.conversionsValue || 0),
       });
-    if (key === 'hour' || key === 'adGroup' || key === 'ads') row.device = dev(s.device);
-    if (key === 'adGroup' || key === 'ads') {
+    if (key === 'hour' || key === 'adGroup' || key === 'ad' || key === 'ads') row.device = dev(s.device);
+    if (key === 'adGroup' || key === 'ad' || key === 'ads') {
       const g = e.adGroup;
       row.adGroup =
         g?.name && g?.id ? `${g.name} · ${g.id}` : g?.name || g?.id || '未提供广告组';
+    }
+    if (key === 'ad') {
+      const ad = e.adGroupAd?.ad;
+      if (!ad?.id) throw Error('Google Ads 未返回广告 ID');
+      row.ad = `${ad.name || ad.type || '广告'} · ${ad.id}`;
+      row.adType = text(ad.type, '未提供类型');
     }
     if (key === 'ads')
       Object.assign(row, {
@@ -337,16 +344,16 @@ async function advertising(api, start, end, key) {
   }
   return out;
 }
-export async function collect(api, start, end, progress, previousDays) {
+export async function collect(api, start, end, progress, previousDays, repair = ['adGroup']) {
   const chunks = new Map(
     days(start, end).map((date) => [date, { date, rows: Object.fromEntries(tables.map((k) => [k, []])) }]),
   );
-  // Only replace the group table in an already verified day.
+  // Preserve the original tables on verified days. New and upgraded rows share the same key order.
   if (previousDays) {
     for (const d of chunks.values()) {
       const old = previousDays.get(d.date);
       if (!old) throw Error('缺少待校准的历史数据');
-      for (const k of tables) if (k !== 'adGroup') d.rows[k] = old.rows[k];
+      for (const k of tables) if (!repair.includes(k)) d.rows[k] = old.rows[k];
       d.warning = old.warning;
     }
   }
@@ -394,7 +401,7 @@ export async function collect(api, start, end, progress, previousDays) {
   async function worker(queue) {
     while (queue.length) await load(queue.shift());
   }
-  const results = await Promise.allSettled(previousDays ? [load('adGroup')] : [
+  const results = await Promise.allSettled(previousDays ? repair.map(load) : [
     worker(ads),
     worker(ads),
     worker(ads),
@@ -404,7 +411,7 @@ export async function collect(api, start, end, progress, previousDays) {
   ]);
   for (const r of results) if (r.status === 'rejected') throw r.reason;
   for (const d of chunks.values()) {
-    for (const k of previousDays ? ['adGroup'] : tables)
+    for (const k of previousDays ? repair : tables)
       d.rows[k] = d.rows[k]
         .map((r) => [JSON.stringify(r), r])
         .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))

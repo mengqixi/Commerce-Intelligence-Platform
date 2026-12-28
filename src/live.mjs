@@ -1,6 +1,6 @@
 // Daily Ads views do not support segments.hour. A bucket is identified by
 // its Pacific closing date, never merged into a Pacific calendar-day total.
-export const dailyAds = (page) => ['product', 'pivot', 'region', 'placement', 'term', 'age'].includes(page);
+export const dailyAds = (page) => ['product', 'ad', 'pivot', 'region', 'placement', 'term', 'age'].includes(page);
 export const organic = (page) => ['organic', 'query', 'page'].includes(page);
 export const span = (db, s) =>
   dailyAds(s.page)
@@ -50,7 +50,7 @@ export function prepare(db) {
 
 export function liveDefaults(s) {
   const p = s.page;
-  if (p === 'camp' || p === 'adGroup') s.chartsOpen = true;
+  if (['camp', 'adGroup', 'ad', 'product'].includes(p)) s.chartsOpen = true;
   if (p === 'home') {
     s.dimensions = ['date'];
     s.sort = 'date';
@@ -71,6 +71,7 @@ export function sourceNote(db, s) {
     sales: 'GA4 商品收入与购买件数。商品规格来自 GA4，未用商品名称推断。',
     site: 'GA4 商品件数漏斗，同一用户可多次操作，比例可能超过 100%。',
     camp: 'Google Ads 全账户广告系列，按美西日期和设备汇总。',
+    ad: '仅统计 Google Ads 提供单条广告明细的记录。',
     adGroup: 'Google Ads 广告组，按美西日期和设备汇总。广告组名称与 ID 一起展示。',
     hour: '广告系列按实际小时换算。点击方格查看对应星期与小时的系列明细。',
     product: '仅含商品广告，可归到商品的花费与全账户花费有差异。',

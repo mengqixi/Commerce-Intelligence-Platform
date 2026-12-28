@@ -99,6 +99,37 @@ jobs:
           fi
           hdiutil detach "$mountpoint"
           shasum -a 256 "MQX-$CPU.dmg"
+      - name: Build and check the public app without a team resource
+        env:
+          CPU: ${{ matrix.cpu }}
+        run: |
+          set -eu
+          mkdir build/public
+          app="build/public/梦柒兮.app"
+          ditto "build/mac/独立站运营/梦柒兮.app" "$app"
+          plutil -replace CFBundleIdentifier -string com.mengqixi.commerce.public "$app/Contents/Info.plist"
+          codesign --force --sign - --identifier com.mengqixi.commerce.public "$app"
+          ln -s /Applications build/public/Applications
+          hdiutil create -fs HFS+ -format UDZO -volname '梦柒兮公开版' -srcfolder build/public "Public-$CPU.dmg"
+          mountpoint="$PWD/build/mounted"
+          mkdir -p "$mountpoint"
+          hdiutil attach -readonly -nobrowse -mountpoint "$mountpoint" "Public-$CPU.dmg"
+          mounted="$mountpoint/梦柒兮.app"
+          test ! -e "$mountpoint/.mqx-team"
+          test "$(plutil -extract CFBundleIdentifier raw "$mounted/Contents/Info.plist")" = com.mengqixi.commerce.public
+          codesign --verify --deep --strict "$mounted"
+          cmp "$mounted/Contents/Resources/index.html" 'build/client/梦柒兮工作台.html'
+          if test "$(uname -m)" = "$CPU"; then
+            "$mounted/Contents/MacOS/MQX" --self-test --test-public
+          fi
+          hdiutil detach "$mountpoint"
+          shasum -a 256 "Public-$CPU.dmg"
+        shell: bash
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Public-${{ matrix.cpu }}
+          path: Public-${{ matrix.cpu }}.dmg
+          retention-days: 5
       - uses: actions/upload-artifact@v4
         with:
           name: MQX-${{ matrix.cpu }}

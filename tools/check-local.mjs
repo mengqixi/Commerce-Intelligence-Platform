@@ -149,7 +149,16 @@ assert.equal(thumbnailURL('http://cdn.shopify.com/a.jpg'), '');
 const sample = {
   ...fixture,
   search: async (query) => {
-    if (!query.includes('FROM ad_group')) return [];
+    if (query.includes('FROM ad_group_ad ')) {
+      assert.doesNotMatch(query, /segments.hour/);
+      assert.match(query, /BETWEEN '2026-12-01' AND '2026-12-01'/);
+      return ['10', '11'].map((id) => ({
+        campaign: { id: '1', name: 'A' }, adGroup: { id: '2', name: 'B' },
+        adGroupAd: { ad: { id, type: 'SHOPPING_PRODUCT_AD' } },
+        segments: { date: '2026-12-01', device: 'DESKTOP' }, metrics: { costMicros: '500000' },
+      }));
+    }
+    if (!query.includes('FROM ad_group ')) return [];
     assert.match(query, /BETWEEN '2026-12-01' AND '2026-12-02'/);
     return [['2026-12-01', 2], ['2026-12-01', 3], ['2026-12-02', 2], ['2026-12-02', 3]]
       .map(([date, hour]) => ({
@@ -160,6 +169,14 @@ const sample = {
 };
 const [pt] = await collect(sample, '2026-12-01', '2026-12-01', () => {});
 assert.deepEqual(pt.rows.adGroup.map(r => r.hour), ['00:00', '23:00']);
+assert.deepEqual(pt.rows.ad.map(r => r.ad), ['SHOPPING_PRODUCT_AD · 10', 'SHOPPING_PRODUCT_AD · 11']);
+const legacy = structuredClone(pt);
+delete legacy.rows.ad;
+const requests = [];
+const [upgraded] = await collect(sample, pt.date, pt.date, k => requests.push(k), new Map([[pt.date, legacy]]), ['ad']);
+assert.deepEqual(requests, ['ad']);
+assert.equal(upgraded.hash, pt.hash);
+assert.equal(upgraded.rows.ad[0].cost, 0.5);
 const old = structuredClone(pt);
 old.rows.adGroup = [];
 const replaced = [];

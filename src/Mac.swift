@@ -58,6 +58,7 @@ final class App: NSObject, NSApplicationDelegate, WKUIDelegate, WKNavigationDele
     var web: WKWebView!
     let testing = CommandLine.arguments.contains("--self-test")
     let fixture = CommandLine.arguments.contains("--test-package")
+    let publicEdition = Bundle.main.bundleIdentifier == "com.mengqixi.commerce.public"
     let page = Bundle.main.url(forResource: "index", withExtension: "html")!
     var resources = [String:[String:String]]()
     let xlsx = UTType(filenameExtension:"xlsx")!
@@ -118,7 +119,8 @@ final class App: NSObject, NSApplicationDelegate, WKUIDelegate, WKNavigationDele
         config.userContentController.add(self, name: "saveCSV")
         config.userContentController.add(self, name: "saveXLSX")
         config.userContentController.add(self, name: "shopify")
-        if !testing || fixture {
+        if testing && CommandLine.arguments.contains("--test-public") && !publicEdition { exit(7) }
+        if !publicEdition && (!testing || fixture) {
             guard loadTeam() else {
                 if testing { exit(3) }
                 let warning = NSAlert()
@@ -164,6 +166,7 @@ final class App: NSObject, NSApplicationDelegate, WKUIDelegate, WKNavigationDele
               h.shopify.postMessage({shop:'probe',action:'logout',variables:'{}'});
             });
             if (!logout || typeof callback !== 'function') return false;
+            if (!fixture && (h.teamResource || window.__team)) return false;
             if (fixture) {
               const t = await h.teamResource.postMessage('teamPackage');
               const w = await h.teamResource.postMessage('trackingImport');
@@ -174,7 +177,10 @@ final class App: NSObject, NSApplicationDelegate, WKUIDelegate, WKNavigationDele
               window.indexedDB && h.saveCSV && h.saveXLSX && h.shopify);
             """
             webView.callAsyncJavaScript(check, arguments:["fixture":self.fixture], in:nil, in:.page) { result in
-                if case .success(let value) = result, value as? Bool == true { print("PASS: WebKit, crypto, cache, file import, native bridges"); exit(0) }
+                if case .success(let value) = result, value as? Bool == true {
+                    print(self.publicEdition ? "PASS: Public WebKit, no team resource" : "PASS: WebKit, crypto, cache, file import, native bridges")
+                    exit(0)
+                }
                 exit(1)
             }
         } }
@@ -183,7 +189,9 @@ final class App: NSObject, NSApplicationDelegate, WKUIDelegate, WKNavigationDele
         decisionHandler(action.request.url?.standardizedFileURL == page.standardizedFileURL ? .allow : .cancel)
     }
     func webView(_ webView: WKWebView, runOpenPanelWith parameters: WKOpenPanelParameters, initiatedByFrame frame: WKFrameInfo, completionHandler: @escaping ([URL]?) -> Void) {
-        let panel = NSOpenPanel(); panel.allowedContentTypes = [.json, xlsx]; panel.allowsMultipleSelection = false
+        let panel = NSOpenPanel()
+        panel.allowedContentTypes = [.json, xlsx, .jpeg, .png, .webP]
+        panel.allowsMultipleSelection = false
         completionHandler(panel.runModal() == .OK ? panel.urls : nil)
     }
     func webView(_ webView: WKWebView, runJavaScriptTextInputPanelWithPrompt prompt: String, defaultText: String?, initiatedByFrame frame: WKFrameInfo, completionHandler: @escaping (String?) -> Void) {

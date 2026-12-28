@@ -30,6 +30,8 @@ Object.assign(dims, {
   shopping: '当前购物广告审核',
   category: '商品类目',
   adGroup: '广告组',
+  ad: '广告',
+  adType: '广告类型',
 });
 function periodForDay(date) {
   const d = new Date(date).getUTCDay(),
@@ -230,6 +232,7 @@ async function reset(mode) {
     for (const name of Object.keys(localStorage))
       if (
         [keyName, keyName + '-period', memory.shop?.periodKey].includes(name) ||
+        name.startsWith(keyName + '-charts-') ||
         name.startsWith('mqx-fields-') ||
         name === keyName + '-custom-query' ||
         name === keyName + '-custom-profiles'
@@ -284,7 +287,7 @@ async function coverage() {
   manifest = m || {};
   const set = new Set(keys);
   const have = new Set();
-  const missingGroups = new Set();
+  const repairs = new Map();
   for (const date of Object.keys(manifest.index || {})) {
     if (!set.has(date)) continue;
     const raw = await storage([date]);
@@ -294,14 +297,17 @@ async function coverage() {
     } catch {}
     if (!day?.date || day.date !== date || !day.rows) continue;
     const validRows = tables
-      .filter((k) => k !== 'adGroup')
+      .filter((k) => !['adGroup', 'ad'].includes(k))
       .every((k) => Array.isArray(day.rows[k]));
     if (!validRows || (await digest(JSON.stringify(day.rows))) !== manifest.index[date].hash) continue;
     have.add(date);
-    if (!Array.isArray(day.rows.adGroup) || !manifest.index[date].groupsPT) missingGroups.add(date);
+    const missing = [];
+    if (!Array.isArray(day.rows.adGroup) || !manifest.index[date].groupsPT) missing.push('adGroup');
+    if (!Array.isArray(day.rows.ad)) missing.push('ad');
+    if (missing.length) repairs.set(date, missing.join(','));
   }
-  memory.adGroupMissing = missingGroups;
-  memory.missing = days(start, cutoff()).filter((d) => !have.has(d) || missingGroups.has(d));
+  memory.repairs = repairs;
+  memory.missing = days(start, cutoff()).filter((d) => !have.has(d) || repairs.has(d));
   return have;
 }
 async function sync(force = false, c = identity, remember, keyInput) {
@@ -326,9 +332,9 @@ async function sync(force = false, c = identity, remember, keyInput) {
       const have = await coverage(),
         end = cutoff(),
         plan = ranges(start, end, force ? new Set() : have);
-      if (!force && memory.adGroupMissing.size) {
-        const skip = new Set(days(start, end).filter((date) => !memory.adGroupMissing.has(date)));
-        for (const [from, to] of ranges(start, end, skip, true)) plan.push([from, to, true]);
+      if (!force) for (const key of new Set(memory.repairs.values())) {
+        const skip = new Set(days(start, end).filter((date) => memory.repairs.get(date) !== key));
+        for (const [from, to] of ranges(start, end, skip, true)) plan.push([from, to, key.split(',')]);
       }
       if (plan.length || remember !== undefined) {
         status('正在连接 Google…');
@@ -357,10 +363,10 @@ async function sync(force = false, c = identity, remember, keyInput) {
           memory.merchantError = merchantError;
         })();
       }
-      for (const [from, to, repairGroups] of plan) {
+      for (const [from, to, repair] of plan) {
         let previous;
-        if (repairGroups) {
-          status(`校准广告组美西日期 · ${from} 至 ${to}`);
+        if (repair) {
+          status(`补齐广告明细 · ${from} 至 ${to}`);
           previous = new Map();
           const dates = days(from, to);
           const entries = await storage(dates);
@@ -374,11 +380,11 @@ async function sync(force = false, c = identity, remember, keyInput) {
         let n = 0;
         const report = () =>
           status(`同步 ${from}${from !== to ? ' 至 ' + to : ''} · ${n}/${tables.length} 张表`);
-        if (!repairGroups) report();
+        if (!repair) report();
         const chunks = await collect(api, from, to, () => {
           n++;
-          if (!repairGroups) report();
-        }, previous);
+          if (!repair) report();
+        }, previous, repair);
         const m = { ...manifest, id: api.id, email: c.email, index: { ...manifest.index } };
         const writes = [];
         for (let i = 0; i < chunks.length; i += 5) {
@@ -467,7 +473,7 @@ async function report(from, to, rawTable) {
         if (
           !day ||
           day.date !== date ||
-          tables.filter((k) => k !== 'adGroup').some((k) => !Array.isArray(day.rows[k])) ||
+          tables.filter((k) => !['adGroup', 'ad'].includes(k)).some((k) => !Array.isArray(day.rows[k])) ||
           (await digest(JSON.stringify(day.rows))) !== index.index[date].hash
         )
           throw Error();
@@ -480,6 +486,7 @@ async function report(from, to, rawTable) {
       // 0.5.7 snapshots do not have the adGroup table. Their original hash
       // remains valid, so show the existing data while the next sync fills it.
       if (!index.index[date].groupsPT || !Array.isArray(day.rows.adGroup)) day.rows.adGroup = [];
+      if (!Array.isArray(day.rows.ad)) day.rows.ad = [];
       if (rawTable) {
         for (const r of day.rows[rawTable]) data[rawTable].push(r);
         continue;

@@ -3,6 +3,11 @@ import { generateKeyPairSync, randomBytes, createCipheriv } from 'node:crypto';
 
 // The browser fixture already supplies the Shopify bridge. No platform traffic is allowed.
 export async function checkMatchingEditions(p) {
+  const navigate = async (id) => {
+    const link = p.locator(`[data-act=nav][data-v="${id}"]`).first();
+    if (!await link.isVisible()) await link.locator('xpath=ancestor::details/summary').click();
+    await link.click();
+  };
   const google = {
     type: 'service_account',
     token_uri: 'https://oauth2.googleapis.com/token',
@@ -48,6 +53,9 @@ export async function checkMatchingEditions(p) {
           };
           return result({ results: query.includes('price_competitiveness') ? [] : [{ [view]: data }] });
         }
+        if (url.includes('/googleAdsFields/')) return result({
+          segments: ['segments.date', 'segments.device'], metrics: ['metrics.cost_micros', 'metrics.clicks'],
+        });
         if (url.endsWith(':search')) {
           if (window.repairQueries) window.repairQueries.push(JSON.parse(options.body).query);
           const customer = { currencyCode: 'USD', timeZone: 'America/New_York' };
@@ -223,6 +231,7 @@ export async function checkMatchingEditions(p) {
       'diagnosis',
       'custom',
       'camp',
+      'ad',
       'hour',
       'region',
       'placement',
@@ -235,7 +244,10 @@ export async function checkMatchingEditions(p) {
       'tracking',
       'source',
     ]) {
-      await p.click(`[data-act=nav][data-v="${page}"]`);
+      await navigate(page);
+      assert((await p.locator('#heading .tabs > *').count()) <= 4, page);
+      assert.equal(await p.locator('#heading .tabs [data-v=adGroup]').count(), 0);
+      assert.equal(await p.locator('#localOptions [data-act=dims]').count(), 0);
       await p.waitForSelector(`body[data-page="${page}"] #freshness`);
       assert.equal(await p.getByRole('button', { name: '立即更新', exact: true }).count(), 1, page);
       assert.equal(
@@ -255,7 +267,7 @@ export async function checkMatchingEditions(p) {
       }
       if (page === 'diagnosis') assert.equal(await p.evaluate(() => window.googleCalls.length), beforeTabs);
       const text = await p.innerText('#freshness');
-      const daily = ['product', 'pivot', 'region', 'placement', 'term', 'age'].includes(page);
+      const daily = ['product', 'ad', 'pivot', 'region', 'placement', 'term', 'age'].includes(page);
       assert.match(
         text,
         snapshot
@@ -270,6 +282,17 @@ export async function checkMatchingEditions(p) {
       assert.doesNotMatch(await p.innerText('main'), /上次拉取|最近拉取/);
       if (page === 'custom') {
         assert.equal(await p.locator('.query-row').count(), 5);
+        const group = p.locator('.report-group:has([data-report="ad"])');
+        await group.locator('summary').click();
+        assert(await group.locator('[data-report="ad"]').isVisible());
+        await p.keyboard.press('Escape');
+        assert(await group.locator('[data-report="ad"]').isHidden());
+        await group.locator('summary').click();
+        await group.locator('[data-report="camp"]').click();
+        await p.waitForSelector('#adLevel');
+        await p.selectOption('#adLevel', 'adGroup');
+        await p.waitForSelector('[data-pick="ad_group.name"]');
+        await p.click('[data-act=backCustom]');
         await p.click('[data-source="Shopify"][data-report="sales"]');
         await p.waitForSelector('#shopFields:not([hidden])');
       }
@@ -290,12 +313,19 @@ export async function checkMatchingEditions(p) {
           date, camp: 'Sample ' + i, device: '电脑', cost: i + 1, value: 0,
           clicks: 0, imps: 3, orders: 0,
         }));
+        report.reports.adGroup = report.reports.hour.map((r, i) => ({ ...r, adGroup: 'Group ' + i }));
+        report.reports.ad = report.reports.adGroup.slice(0, 2).map((r, i) => ({ ...r, ad: 'Ad ' + i, adType: 'Test' }));
         local.replaceReport(report);
         window.restoreFixture = () => local.replaceReport(snapshot);
       });
-      await p.click('[data-act=nav][data-v=camp]');
+      await navigate('camp');
       await p.selectOption('#unit', 'year');
-      await p.selectOption('#trend', 'cost');
+      const tick = (key) => p.click(`dialog [data-field="${key}"]`);
+      await p.click('[data-act=cols]');
+      await p.click('[data-act=metricTab][data-v=trends]');
+      await tick('value');
+      await tick('cost');
+      await p.click('[data-act=metricApply]');
       assert(await p.locator('#line svg path[fill="#107962"]').count() > 0, 'isolated annual point');
       assert.equal(await p.locator('.legend > div').count(), 11);
       assert(await p.locator('.legend').evaluate((el) =>
@@ -303,16 +333,70 @@ export async function checkMatchingEditions(p) {
       await p.selectOption('#share', 'value');
       assert.equal(await p.locator('#pie svg').count(), 0);
       assert.match(await p.innerText('.donut'), /暂无可计算的占比/);
-      await p.selectOption('#trend', 'roas');
+      await p.click('[data-act=cols]');
+      await tick('clicks');
+      await p.click('[data-act=metricTab][data-v=trends]');
+      await tick('roas');
+      await tick('ctr');
+      await p.click('[data-act=metricApply]');
+      assert.equal(await p.locator('.kpi').count(), 5);
+      assert.equal(await p.locator('.trend-panel svg').count(), 2);
+      assert.equal(await p.locator('.trend-labels span').count(), 3);
+      assert.equal(await p.locator('.kpi[aria-pressed=true]').count(), 2);
+      assert.equal(await p.locator('.tabs [data-v=adGroup]').count(), 0);
+      await p.selectOption('#camp', 'Sample 0');
+      await p.selectOption('#adGroup', 'Group 0');
+      assert.match(await p.innerText('.list h2'), /广告组明细/);
+      assert.match(await p.innerText('.list tbody'), /Group 0/);
+      await p.click('[data-act=apiFields]');
+      await p.waitForSelector('[data-pick="ad_group.name"]');
+      assert.equal(await p.inputValue('#adLevel'), 'adGroup');
+      await p.selectOption('#adLevel', 'camp');
+      await p.waitForSelector('[data-pick="campaign.name"]');
+      assert.equal(await p.locator('[data-pick="ad_group.name"]').count(), 0);
+      await p.click('[data-act=apiFields]');
+      await navigate('ad');
+      assert.equal(await p.locator('#ad option').count(), 2);
+      await p.click('[data-act=apiFields]');
+      await p.waitForSelector('[data-pick="ad_group_ad.ad.id"]');
+      await p.click('#getFields');
+      await p.waitForSelector('[data-bar]');
+      await p.check('[data-bar="metrics.clicks"]');
+      assert.equal(await p.locator('[data-bar]:checked').count(), 2);
+      await p.click('[data-act=apiFields]');
+      await p.selectOption('#ad', 'Ad 0');
+      assert.equal(await p.innerText('.kpi[data-v=cost] strong'), '$1.00');
+      await p.selectOption('#camp', 'Sample 1');
+      assert.equal(await p.inputValue('#adGroup'), '');
+      assert.equal(await p.inputValue('#ad'), '');
+      assert.equal(await p.innerText('.kpi[data-v=cost] strong'), '$2.00');
+      await p.selectOption('#camp', 'Sample 2');
+      assert.equal(await p.locator('.kpi').count(), 0);
+      await p.selectOption('#camp', '');
+      await navigate('camp');
+      assert.equal(await p.locator('.kpi').count(), 5);
+      assert.equal(await p.locator('.trend-panel svg').count(), 2);
+      await p.click('.kpi[data-v=cost]');
+      assert.equal(await p.locator('.trend-panel svg').count(), 1);
       assert.match(await p.innerText('#line'), /×/);
       await p.selectOption('#unit', 'date');
+      await p.click('[data-act=cols]');
+      await p.click('[data-act=metricTab][data-v=dims]');
+      await tick('adGroup');
+      await p.click('[data-act=metricApply]');
+      await p.click('.kpi[data-v=cost]');
+      await navigate('hour');
+      await navigate('camp');
+      assert.match(await p.innerText('.dimrow'), /广告系列.*广告组/s);
+      await p.click('[data-act=reset]');
+      assert.equal(await p.locator('.dimrow').count(), 0);
       await p.click('[data-act=nav][data-v=source]');
       await p.evaluate(() => window.restoreFixture());
     }
     // While a refresh is pending, switching away and back must keep the old rows
     // and join the original request. A failed retry must not erase the last good data.
     if (!team) {
-      await p.click('[data-act=nav][data-v=best]');
+      await navigate('best');
       await p.waitForSelector('.insights tbody tr');
       const requests = () => p.evaluate(() => window.googleCalls.filter((url) => url.endsWith('/reports:search')).length);
       const before = await requests();
@@ -320,8 +404,8 @@ export async function checkMatchingEditions(p) {
       await p.click('[data-act=sync]');
       await p.waitForFunction(() => window.resumeMarket);
       assert(await p.locator('.insights[data-loading]').count());
-      await p.click('[data-act=nav][data-v=brands]');
-      await p.click('[data-act=nav][data-v=best]');
+      await navigate('brands');
+      await navigate('best');
       await p.waitForSelector('.insights tbody tr');
       assert.match(await p.innerText('.insights'), /Test <bag>/);
       assert.doesNotMatch(await p.innerText('.insights'), /首次同步|正在读取/);

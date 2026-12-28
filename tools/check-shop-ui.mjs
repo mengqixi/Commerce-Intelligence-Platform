@@ -265,7 +265,7 @@ for (const engine of [chromium, webkit]) {
     await p.reload();
     await p.waitForSelector('#shopLine svg');
     await p.click('[data-v=custom]');
-    await p.click('#content details summary');
+    await p.click('.saved-queries summary');
     await p.click('[data-act=openView]');
     assert.match(await p.locator('[data-act=dates]').innerText(), /2026\/10\/01.*10\/10/);
     await p.evaluate(() => localStorage.setItem('mqx-local-v1-custom-profiles', JSON.stringify([

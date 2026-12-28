@@ -134,7 +134,7 @@ export function freshness(el, db, local, state, usingShop, selectedEnd) {
       missing = local.missing.length;
     const date = (all && usingShop) || page === 'tracking' ? last : through(last);
     label(
-      `${dailyAds(page) ? '美东账户日 · 美西截至' : 'Google 日报至'} ${end(date, dailyAds(page))}` +
+      `${dailyAds(page) ? '美东账户日 · 美西 ' + db.boundaries[state.from] + ' 至' : 'Google 日报至'} ${end(date, dailyAds(page))}` +
         (missing ? ` · 缺 ${missing} 天` : last !== target ? ' · 目标 ' + target : ''),
       last !== target || !!missing,
     );
@@ -166,6 +166,7 @@ export function freshness(el, db, local, state, usingShop, selectedEnd) {
 const googleTables = [
   ['hour', 'Google Ads · 投放小时'],
   ['adGroup', 'Google Ads · 广告组'],
+  ['ad', 'Google Ads · 单条广告'],
   ['ads', 'Google Ads · 商品广告'],
   ['region', 'Google Ads · 地区'],
   ['placement', 'Google Ads · 展示位置'],
@@ -209,6 +210,8 @@ const names = {
   variantId: '规格 ID',
   camp: '广告系列',
   adGroup: '广告组',
+  ad: '广告',
+  adType: '广告类型',
   imps: '曝光',
   clicks: '点击',
   cost: '广告花费',
@@ -391,12 +394,12 @@ export function rawView(root, db, local, esc, sendCSV, provider) {
         result = local
           ? await local.raw(type, from, to)
           : (db[type] || db.reports[type] || []).filter((r) => r.date >= from && r.date <= to);
-        if (['ads', 'region', 'placement', 'term', 'age', 'gender'].includes(type))
+        if (['ads', 'ad', 'region', 'placement', 'term', 'age', 'gender'].includes(type))
           note = `广告账户日截至美西 ${to} 20:59:59`;
       }
       if (ticket !== revision) return;
       if (local && panel.isConnected) {
-        const ads = ['ads', 'region', 'placement', 'term', 'age', 'gender', 'tracking8'].includes(type);
+        const ads = ['ads', 'ad', 'region', 'placement', 'term', 'age', 'gender', 'tracking8'].includes(type);
         const last = table.shop
           ? local.shop.coverage?.[shopTables.findIndex((t) => t[0] === type)]?.last
           : dates.at(-1);
