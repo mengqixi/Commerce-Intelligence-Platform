@@ -9,8 +9,8 @@ using System.Web.Script.Serialization;
 using System.Collections.Generic;
 using Microsoft.Web.WebView2.WinForms;
 using Microsoft.Web.WebView2.Core;
-[assembly: AssemblyVersion("0.6.3.0")]
-[assembly: AssemblyFileVersion("0.6.3.0")]
+[assembly: AssemblyVersion("0.6.4.0")]
+[assembly: AssemblyFileVersion("0.6.4.0")]
 
 static class Launcher {
   [DllImport("user32.dll")] static extern bool SetProcessDpiAwarenessContext(IntPtr value);
@@ -148,7 +148,7 @@ class Dashboard:Form{
                 string gaps=await core.ExecuteScriptAsync("!!__local.tracking.hasGaps");
                 if(File.Exists(binding) && tables!="4")throw new Exception("Missing tracking sheets");
                 if(Environment.GetEnvironmentVariable("MQX_TEST_INSIGHTS")=="1"){
-                  foreach(var name in new[]{"site","channels","origins","arrivals","devices","best","brands","rivals","benchmark","suggested","exposure","diagnosis"}){
+                  foreach(var name in new[]{"site","channels","arrivals","best","brands","rivals","benchmark","exposure","diagnosis"}){
                     await core.ExecuteScriptAsync("document.querySelector('[data-v="+name+"]').click()");
                     if(name=="site")continue;
                     for(int k=0;k<250;k++){

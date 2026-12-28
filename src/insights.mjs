@@ -1,5 +1,6 @@
+import { pagination } from './pagination.mjs';
 import { thumbnail } from './product-images.mjs';
-import { analytics, merchantAccount, digest, shift, cutoff } from './google.mjs';
+import { analytics, deviceLabel, merchantAccount, digest, shift, cutoff } from './google.mjs';
 import { icon as I } from './art.mjs';
 
 // US Google product taxonomy 3032 = Handbags. Only these fixed read-only views are allowed.
@@ -20,12 +21,13 @@ const weekly = (brand) => ({
     relativeDemandChange: '需求变化',
   },
 });
-const traffic = (dimension, title) => ({
+const traffic = (title, dimensions, customOnly = false) => ({
   title,
-  dimension,
+  dimensions: Object.keys(dimensions),
+  customOnly,
   scope: 'GA4',
   fields: {
-    [dimension]: title,
+    ...dimensions,
     activeUsers: '活跃用户',
     newUsers: '新用户',
     sessions: '会话',
@@ -38,10 +40,11 @@ const traffic = (dimension, title) => ({
   },
 });
 export const reports = {
-  channels: traffic('sessionDefaultChannelGroup', '流量渠道'),
-  origins: traffic('sessionSourceMedium', '来源与媒介'),
-  arrivals: traffic('landingPage', '着陆页'),
-  devices: traffic('deviceCategory', '设备'),
+  channels: traffic('流量来源', { sessionDefaultChannelGroup: '流量渠道', sessionSourceMedium: '来源与媒介' }),
+  arrivals: traffic('访问分析', { landingPage: '着陆页', deviceCategory: '设备' }),
+  // Keep the original IDs for existing custom queries, outside the regular sync queue.
+  origins: traffic('来源与媒介', { sessionSourceMedium: '来源与媒介' }, true),
+  devices: traffic('设备', { deviceCategory: '设备' }, true),
   best: weekly(false),
   brands: weekly(true),
   rivals: {
@@ -237,11 +240,16 @@ export async function readInsight(page, from, to, credential, account, login, st
   if (!refresh && saved && (!spec.snapshot || saved.day === day)) return saved;
   async function request() {
     let result;
-    if (spec.dimension) {
+    if (spec.dimensions) {
       const api = await login();
-      const metrics = chosen.filter((k) => k !== spec.dimension);
-      result = await analytics(api, from, to, [spec.dimension], metrics);
-      result.rows.sort((a, b) => Number(b.at(-1) || 0) - Number(a.at(-1) || 0));
+      const dimensions = chosen.filter((k) => spec.dimensions.includes(k));
+      const metrics = chosen.filter((k) => !spec.dimensions.includes(k));
+      result = await analytics(api, from, to, dimensions, metrics);
+      const revenue = metrics.indexOf('purchaseRevenue');
+      if (revenue >= 0) {
+        const index = dimensions.length + revenue;
+        result.rows.sort((a, b) => b[index] - a[index]);
+      }
     } else {
       if (!account || !credential) throw Error('请先连接 GMC 并同步商品目录');
       const service = await (options.merchant || merchantAccount)(credential);
@@ -276,7 +284,8 @@ export async function syncInsights(local, login, refreshAll, refreshCurrent) {
     merchant: (credential) => (merchant ??= merchantAccount(credential)),
   };
   async function run(analytics) {
-    const pages = Object.keys(reports).filter((key) => Boolean(reports[key].dimension) === analytics);
+    const pages = Object.keys(reports).filter((key) =>
+      !reports[key].customOnly && Boolean(reports[key].dimensions) === analytics);
     const current = local.activeInsight?.page;
     if (pages.includes(current)) pages.unshift(...pages.splice(pages.indexOf(current), 1));
     for (const page of pages) {
@@ -298,7 +307,7 @@ export function insightView(root, page, from, to, local, esc) {
   const spec = reports[page], prices = pricing.includes(page), pages = prices ? pricing : [page];
   const fields = prices ? { ...reports.benchmark.fields, ...reports.suggested.fields } : spec.fields;
   const keys = Object.keys(fields), headers = Object.values(fields);
-  root.innerHTML = `<section class="special list insights"><div class="rawTools"><strong>${prices ? '商品价格对比' : spec.scope}</strong><div class="grow"></div><button data-act="insightFields">${I('Database', 15)}API 字段</button><input id="insightSearch" type="search" placeholder="搜索当前表" aria-label="搜索当前表"></div><small role="status"></small><div class="scroller"></div><div class="rawTools"></div></section>`;
+  root.innerHTML = `<section class="special list insights"><div class="rawTools"><strong>${prices ? '商品价格对比' : spec.scope}</strong><div class="grow"></div><input id="insightSearch" type="search" placeholder="搜索当前表" aria-label="搜索当前表"><button data-act="insightFields">${I('Database', 15)}API 字段</button></div><small role="status"></small><div class="scroller"></div><div class="pager"></div></section>`;
   const panel = root.firstElementChild,
     search = panel.querySelector('input'),
     note = panel.querySelector('small'),
@@ -307,42 +316,46 @@ export function insightView(root, page, from, to, local, esc) {
   panel.dataset.report = page;
   panel.dataset.range = from + '|' + to;
   local.fresh();
+  const deviceColumn = keys.indexOf('deviceCategory');
   let rows = [],
-    offset = 0,
+    index = 0,
+    pageSize = 25,
     sort = -1,
     direction = 1;
-  const format = (v, i) =>
-    v == null
-      ? '—'
-      : percent.has(keys[i])
-        ? (100 * v).toFixed(2) + '%'
-        : typeof v === 'number'
-          ? v.toLocaleString('zh-CN', { maximumFractionDigits: 2 })
-          : v;
-  function paint() {
+  function format(v, i) {
+    if (v == null) return '—';
+    if (i === deviceColumn) return deviceLabel(v, v);
+    if (percent.has(keys[i])) return (100 * v).toFixed(2) + '%';
+    return typeof v === 'number' ? v.toLocaleString('zh-CN', { maximumFractionDigits: 2 }) : v;
+  }
+  function paint(preserve = false) {
     grid.hidden = pager.hidden = search.hidden = !rows.length;
     if (!rows.length) {
+      grid.onscroll = grid.onwheel = null;
       grid.replaceChildren();
       pager.replaceChildren();
       return;
     }
     const q = search.value.trim().toLowerCase();
-    const active = rows.filter((r) => !q || r.join(' ').toLowerCase().includes(q));
-    if (offset >= active.length) offset = 0;
+    const active = rows.filter((r) => !q || r.join(' ').toLowerCase().includes(q) ||
+      (deviceColumn >= 0 && deviceLabel(r[deviceColumn], '').includes(q)));
+    const range = pagination(active.length, index, pageSize, preserve && grid);
+    index = range.page;
     if (sort >= 0)
-      active.sort(
-        (a, b) =>
-          String(a[sort] ?? '').localeCompare(String(b[sort] ?? ''), 'zh-CN', { numeric: true }) * direction,
-      );
-    grid.innerHTML = `<table><thead><tr>${headers.map((h, i) => `<th><button data-column="${i}">${h}${sort === i ? (direction === 1 ? ' ↑' : ' ↓') : ''}</button></th>`).join('')}</tr></thead><tbody>${active
-      .slice(offset, offset + 25)
+      active.sort((a, b) => {
+        const x = a[sort], y = b[sort];
+        if (typeof x === 'number' && typeof y === 'number') return (x - y) * direction;
+        return String(format(x, sort)).localeCompare(String(format(y, sort)), 'zh-CN', { numeric: true }) * direction;
+      });
+    const renderRows = (start, end) => active.slice(start, end)
       .map((row) => `<tr>${row.map((v, i) => `<td>${keys[i] === 'title' ? thumbnail(row[keys.indexOf('offerId')], esc) : ''}${esc(format(v, i))}</td>`).join('')}</tr>`)
-      .join('')}</tbody></table>`;
-    pager.innerHTML =
-      `${active.length} 条` +
-      (active.length > 25
-        ? `<div class="grow"></div><button ${offset ? '' : 'disabled'}>上一页</button>${offset / 25 + 1} / ${Math.ceil(active.length / 25)}<button ${offset + 25 >= active.length ? 'disabled' : ''}>下一页</button>`
-        : '');
+      .join('');
+    grid.innerHTML = `<table><thead><tr>${headers.map((h, i) => `<th aria-sort="${sort !== i ? 'none' : direction === 1 ? 'ascending' : 'descending'}"><button data-column="${i}">${h}${sort === i ? (direction === 1 ? ' ↑' : ' ↓') : ''}</button></th>`).join('')}</tr></thead><tbody>${renderRows(range.start, range.end)}</tbody></table>`;
+    range.mount(pager, (page, size) => {
+      index = page;
+      pageSize = size;
+      paint();
+    }, renderRows, page => { index = page; });
   }
   grid.onclick = (e) => {
     const b = e.target.closest('button');
@@ -350,17 +363,11 @@ export function insightView(root, page, from, to, local, esc) {
     const i = +b.dataset.column;
     direction = sort === i ? -direction : 1;
     sort = i;
-    offset = 0;
+    index = 0;
     paint();
   };
-  pager.onclick = (e) => {
-    if (e.target.tagName === 'BUTTON') {
-      offset += e.target === pager.lastElementChild ? 25 : -25;
-      paint();
-    }
-  };
   search.oninput = () => {
-    offset = 0;
+    index = 0;
     paint();
   };
   const pending = new Map(), results = new Map();
@@ -378,7 +385,7 @@ export function insightView(root, page, from, to, local, esc) {
         if (r.problem) return reports[key].title + (r.day ? '更新失败，已保留缓存 · ' : '未能获取 · ') + r.problem;
         return r.rows.length ? '' : reports[key].title + '暂无数据';
       }).filter(Boolean).join(' · ');
-      paint();
+      paint(true);
       local.fresh();
       return;
     }
@@ -392,7 +399,7 @@ export function insightView(root, page, from, to, local, esc) {
       : !rows.length
         ? '平台暂未返回数据'
         : result.warning ? 'GA4 提示阈值、采样或合并。' : '';
-    paint();
+    paint(true);
     local.fresh();
   }
   function load(id, refresh, shared = {}) {

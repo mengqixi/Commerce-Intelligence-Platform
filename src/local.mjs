@@ -16,6 +16,8 @@ import {
   ranges,
   shift,
   tables,
+  baseTables,
+  missingAdTables,
 } from './google.mjs';
 import { icon } from './art.mjs';
 import { productImageKeys } from './product-images.mjs';
@@ -318,15 +320,11 @@ async function coverage() {
       day = await unpack(raw[0]);
     } catch {}
     if (!day?.date || day.date !== date || !day.rows) continue;
-    const validRows = tables
-      .filter((k) => !['adGroup', 'ad'].includes(k))
-      .every((k) => Array.isArray(day.rows[k]));
+    const validRows = baseTables.every((k) => Array.isArray(day.rows[k]));
     if (!validRows || (await digest(JSON.stringify(day.rows))) !== manifest.index[date].hash) continue;
     have.add(date);
     if (day.rows.placement.length) placementDays.push(date);
-    const missing = [];
-    if (!Array.isArray(day.rows.adGroup) || !manifest.index[date].groupsPT) missing.push('adGroup');
-    if (!Array.isArray(day.rows.ad)) missing.push('ad');
+    const missing = missingAdTables(day.rows, manifest.index[date]);
     if (missing.length) repairs.set(date, missing.join(','));
   }
   memory.repairs = repairs;
@@ -446,8 +444,8 @@ async function sync(force = false, c = identity, remember, keyInput) {
     else if (ready && memory.shopOnly) memory.refreshGoogle?.();
     if (ready && !memory.shopOnly && identity && !googleError) {
       failedReports = await syncInsights(memory, () => api || verifiedGoogle(), force, refreshCurrent);
-      memory.gaReportsFailed = failedReports.some((page) => reports[page].dimension);
-      memory.gmcReportsFailed = failedReports.some((page) => !reports[page].dimension);
+      memory.gaReportsFailed = failedReports.some((page) => reports[page].dimensions);
+      memory.gmcReportsFailed = failedReports.some((page) => !reports[page].dimensions);
     }
   } catch (e) {
     googleError = e.message;
@@ -503,7 +501,7 @@ async function report(from, to, rawTable) {
         if (
           !day ||
           day.date !== date ||
-          tables.filter((k) => !['adGroup', 'ad'].includes(k)).some((k) => !Array.isArray(day.rows[k])) ||
+          baseTables.some((k) => !Array.isArray(day.rows[k])) ||
           (await digest(JSON.stringify(day.rows))) !== index.index[date].hash
         )
           throw Error();
@@ -517,6 +515,7 @@ async function report(from, to, rawTable) {
       // remains valid, so show the existing data while the next sync fills it.
       if (!index.index[date].groupsPT || !Array.isArray(day.rows.adGroup)) day.rows.adGroup = [];
       if (!Array.isArray(day.rows.ad)) day.rows.ad = [];
+      if (!Array.isArray(day.rows.groupRegion)) day.rows.groupRegion = [];
       if (rawTable) {
         for (const r of day.rows[rawTable]) data[rawTable].push(r);
         continue;

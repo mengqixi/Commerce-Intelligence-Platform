@@ -698,6 +698,45 @@ tbody tr[data-act]:hover {
 .pager {
   padding: 12px 20px;
 }
+.report-grid {
+  max-height: clamp(280px, 54vh, 650px);
+  overflow-anchor: none;
+  border-radius: 8px 8px 0 0;
+}
+.list .report-grid.paged.short-page { max-height: min(48vh, 360px); }
+.report-grid th { position: sticky; top: 0; z-index: 2; }
+.report-grid th[aria-sort='none'] button > svg { order: -1; }
+.report-grid th[aria-sort='none']:is(:first-child, .text) button > svg { order: 1; }
+.report-grid th[aria-sort='none']:not(:hover, :focus-within) button > svg { opacity: 0; }
+.report-grid th[aria-sort]:not([aria-sort='none']) button { color: var(--g); }
+.report-grid tbody tr:not(.total):hover { background: #f5faf8; }
+.report-pager {
+  font-size: 12px;
+  color: var(--sub);
+  gap: 8px;
+  flex-wrap: wrap;
+  flex-shrink: 0;
+}
+.report-pager[hidden], .report-grid[hidden] { display: none; }
+:is(.raw, .insights) .report-pager { padding: 12px 0 0; }
+.report-pager :is(button, select, input) {
+  min-height: 30px;
+  height: 30px;
+  min-width: 0;
+  padding: 0 9px;
+  font-size: 12px;
+  color: #38574e;
+}
+.report-pager select { appearance: auto; padding-right: 4px; }
+.report-pager input {
+  padding: 0;
+  min-width: 34px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  text-align: center;
+}
+.report-pager label { cursor: text; gap: 6px; white-space: nowrap; }
+.report-pager button:disabled { background: #f7f9f8; color: #849791; border-color: var(--border); opacity: 1; }
 .special,
 .empty {
   padding: 20px;
@@ -1210,6 +1249,76 @@ dialog::backdrop {
 .fields th {
   color: #37514a;
 }
+.fields.show-results .scroller {
+  max-height: clamp(300px, 52vh, 680px);
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+  border-radius: 8px 8px 0 0;
+}
+.fields.show-results th {
+  position: sticky;
+  top: 0;
+  z-index: 2;
+}
+.fields.show-results :is(th, td) { padding-inline: 10px; }
+.fields.show-results td { color: #29443d; line-height: 1.65; }
+.fields.show-results tr:hover td { background-color: #f8fbfa; }
+.fields.show-results #lines .field-pair small { display: none; }
+.fields.show-results .field-pair b { text-wrap: balance; }
+.fields.show-results .field-heading { display: flex; align-items: center; justify-content: center; gap: 4px; }
+.fields.show-results th button { position: relative; min-width: 0; margin: 0; }
+.fields.show-results th .sort-mark { position: absolute; left: 100%; padding-left: 2px; }
+.fields.show-results th { padding-inline: 16px; }
+.fields.show-results .field-heading:has(.bar-toggle) { padding-right: 18px; }
+.fields.show-results th[aria-sort="none"] .sort-mark { opacity: 0; }
+.fields.show-results th:is(:hover, :focus-within) .sort-mark { opacity: 1; }
+.fields.show-results #fieldInfo { margin: 0; font-size: 12px; color: var(--sub); }
+.fields.show-results .pager { font-size: 12px; color: var(--sub); }
+.fields.show-results .bar-toggle {
+  position: relative;
+  display: grid;
+  place-items: center;
+  width: 22px;
+  height: 22px;
+  flex: none;
+  border-radius: 5px;
+  color: #80958e;
+}
+.fields .bar-toggle input {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  margin: 0;
+  opacity: 0;
+  cursor: pointer;
+}
+.fields .bar-toggle svg { color: inherit; }
+.fields .bar-toggle:has(:checked), .fields .bar-toggle:hover { background: #dcf2ea; color: var(--g); }
+.fields .bar-toggle:focus-within { outline: 2px solid var(--g); }
+.fields .value-bar { position: relative; }
+.fields .value-bar::after {
+  content: "";
+  position: absolute;
+  bottom: 4px;
+  left: 12%;
+  width: 76%;
+  height: 3px;
+  border-radius: 4px;
+  background: linear-gradient(90deg, #52b397 var(--amount), #eaf3ef var(--amount));
+}
+.fields .product-fields td:first-child { white-space: nowrap; }
+.fields .product-fields .pinned-id {
+  position: sticky;
+  left: 0;
+  box-shadow: 1px 0 #eaf0ed;
+}
+.fields .product-fields td.pinned-id {
+  background: white;
+  z-index: 1;
+}
+.fields .product-fields th.pinned-id { z-index: 3; }
+.fields .product-fields td { max-width: 300px; min-width: 90px; overflow-wrap: anywhere; }
 .fields th button {
   max-width: 235px;
   display: inline-flex;
@@ -2082,33 +2191,6 @@ dialog #toast {
   overflow: auto;
   min-height: 130px;
 }
-.rawPages {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-}
-.rawPages select {
-  min-width: 0;
-  appearance: auto;
-  padding: 0 6px;
-}
-.rawPages input {
-  width: 60px;
-  height: 34px;
-  border: 1px solid var(--border);
-  border-radius: 7px;
-  text-align: center;
-}
-.rawPages button {
-  padding: 0 9px;
-}
-.rawPages [hidden] {
-  display: none;
-}
-.raw #rawCount {
-  margin-right: 6px;
-  font-size: 13px;
-}
 .raw #rawNote:not(:empty) {
   margin-bottom: 10px;
 }
@@ -2132,6 +2214,7 @@ dialog #toast {
   min-width: 220px;
 }
 .raw #rawDates:not([hidden]) {
+  margin-bottom: 12px;
   display: flex;
   align-items: center;
   gap: 8px;

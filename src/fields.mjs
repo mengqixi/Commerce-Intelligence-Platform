@@ -1,3 +1,6 @@
+import { pagination } from './pagination.mjs';
+import { fieldLabels } from './field-labels.mjs';
+import { productConflict, productNames, productValue } from './product-fields.mjs';
 import { thumbnail, productImageButton, prepareProductImage } from './product-images.mjs';
 import { analytics, consoleRows, digest, pacific, shift } from './google.mjs';
 import { icon as I } from './art.mjs';
@@ -22,80 +25,6 @@ const gmc = {
   language: '语言',
   feed: 'Feed 标签',
 };
-const labels = {
-  date: '日期',
-  itemId: '商品 ID',
-  itemName: '商品名称',
-  itemVariant: '规格',
-  itemRevenue: '商品收入',
-  itemsViewed: '商品浏览',
-  itemsPurchased: '购买件数',
-  itemsCheckedOut: '结账件数',
-  itemsAddedToCart: '加购件数',
-  deviceCategory: '设备类别',
-  country: '国家',
-  query: '搜索词',
-  page: '落地页',
-  device: '设备',
-  searchAppearance: '搜索外观',
-  impressions: '展示量',
-  clicks: '点击量',
-  ctr: '点击率',
-  position: '平均排名',
-  'campaign.name': '广告系列',
-  'campaign.id': '系列 ID',
-  'ad_group.name': '广告组',
-  'ad_group.id': '广告组 ID',
-  'ad_group_ad.ad.id': '广告 ID',
-  'ad_group_ad.ad.name': '广告名称',
-  'ad_group_ad.ad.type': '广告类型',
-  'ad_group_ad.status': '广告状态',
-  'segments.date': '日期',
-  'segments.device': '设备',
-  'segments.hour': '时段',
-  'segments.product_item_id': '商品 ID',
-  'segments.product_title': '商品名称',
-  'metrics.clicks': '点击量',
-  'metrics.cost_micros': '广告花费（美元）',
-  'metrics.impressions': '展示量',
-  'metrics.conversions': '转化次数',
-  'metrics.conversions_value': '转化价值',
-  'metrics.ctr': '点击率',
-  'segments.ad_network_type': '广告网络',
-  'segments.geo_target_region': '地区',
-  'search_term_view.search_term': '付费搜索词',
-  'performance_max_placement_view.placement': '展示位置',
-  'ad_group_criterion.age_range.type': '年龄段',
-  'ad_group_criterion.gender.type': '性别',
-  activeUsers: '活跃用户数',
-  totalUsers: '总用户数',
-  newUsers: '新用户数',
-  sessions: '会话数',
-  engagedSessions: '互动会话数',
-  engagementRate: '互动率',
-  bounceRate: '跳出率',
-  eventCount: '事件数',
-  conversions: '转化次数',
-  purchaseRevenue: '购买收入',
-  ecommercePurchases: '电商购买次数',
-  screenPageViews: '页面浏览量',
-  pagePath: '页面路径',
-  pageTitle: '页面标题',
-  landingPage: '落地页',
-  sessionDefaultChannelGroup: '会话默认渠道组',
-  sessionSource: '会话来源',
-  sessionMedium: '会话媒介',
-  firstUserDefaultChannelGroup: '首位用户默认渠道组',
-  firstUserSource: '首位用户来源',
-  firstUserMedium: '首位用户媒介',
-  averageSessionDuration: '平均会话时长',
-  userEngagementDuration: '用户互动时长',
-  costPerClick: '每次点击费用',
-  averageCpc: '平均点击费用',
-  averageCpm: '平均千次展示费用',
-  transactionRevenue: '交易收入',
-  transactions: '交易次数',
-};
 const plans = {
   camp: ['campaign', 'campaign.name'],
   hour: ['campaign', 'segments.hour'],
@@ -108,54 +37,30 @@ const plans = {
   gender: ['gender_view', 'ad_group_criterion.gender.type'],
   product: ['shopping_performance_view', 'segments.product_item_id'],
 };
-const tokenNames = {
-  active: '活跃',
-  average: '平均',
-  bounce: '跳出',
-  channel: '渠道',
-  click: '点击',
-  count: '数',
-  default: '默认',
-  device: '设备',
-  duration: '时长',
-  engaged: '互动',
-  engagement: '互动',
-  event: '事件',
-  first: '首位',
-  group: '组',
-  impression: '展示',
-  item: '商品',
-  landing: '落地',
-  medium: '媒介',
-  new: '新',
-  page: '页面',
-  path: '路径',
-  purchase: '购买',
-  rate: '率',
-  revenue: '收入',
-  screen: '屏幕',
-  session: '会话',
-  source: '来源',
-  total: '总',
-  transaction: '交易',
-  user: '用户',
-  users: '用户数',
-  view: '浏览',
-  views: '浏览量',
+// Account-defined fields can include a merchant's own property or event name.
+const scopes = {
+  customEvent: '事件', customUser: '用户属性', customItem: '商品属性',
+  sessionKeyEventRate: '会话关键事件率', userKeyEventRate: '用户关键事件率', keyEvents: '关键事件次数',
+  sessionConversionRate: '会话转化率', userConversionRate: '用户转化率', conversions: '转化次数',
 };
-const autoChinese = (k) => {
-  const last = k.split('.').at(-1).replace(/([a-z])([A-Z])/g, '$1 $2');
-  const parts = last.split(/[_\s]+/).filter(Boolean);
-  const translated = parts.map((part) => tokenNames[part.toLowerCase()]);
-  return translated.length && translated.every(Boolean) ? translated.join('') : '';
-};
-const fieldName = (k, meta) => {
-  const metaName = meta.names?.[k];
-  return labels[k] || autoChinese(k) || (/[\u4e00-\u9fff]/.test(metaName || '') ? metaName : '') || '自定义字段';
-};
+export function fieldName(k, meta = {}) {
+  if (Object.hasOwn(fieldLabels, k)) return fieldLabels[k];
+  const name = meta.names?.[k];
+  if (typeof name === 'string' && /[\u4e00-\u9fff]/.test(name)) return name;
+  const [scope, ...parts] = k.split(':');
+  const readable = (v) => v.replace(/([a-z])([A-Z])/g, '$1 $2').replaceAll('_', ' ');
+  const custom = parts.join(':');
+  if (custom && Object.hasOwn(scopes, scope)) {
+    const title = Object.hasOwn(fieldLabels, custom) ? fieldLabels[custom] : name && name !== k ? name : readable(custom);
+    return scopes[scope] + '·' + title;
+  }
+  if (name && name !== k) return name;
+  const type = k.startsWith('metrics.') ? '指标' : k.startsWith('segments.') ? '维度' : '字段';
+  return type + '·' + readable(k.split('.').at(-1));
+}
 const fieldPair = (k, meta, catalog = false) => {
-  const zh = catalog ? gmc[k] || '自定义字段' : fieldName(k, meta);
-  return `<span class="field-pair" title="${escape(k)}"><b>${escape(zh)}</b><small>${escape(k)}</small></span>`;
+  const zh = (catalog && gmc[k]) || fieldName(k, meta);
+  return `<span class="field-pair" title="${escape(zh)} · ${escape(k)}"><b>${escape(zh)}</b><small>${escape(k)}</small></span>`;
 };
 const platformIcons = { GA4: 'ChartSpline', GSC: 'Search', 'Google Ads': 'Megaphone', GMC: 'Package' };
 const gmcMetricKeys = new Set([
@@ -195,17 +100,12 @@ async function metadata(platform, resource, api) {
     };
   }
   const data = await api.ads('https://googleads.googleapis.com/v24/googleAdsFields/' + resource);
-  const related =
-    ['ad_group', 'ad_group_ad', 'shopping_performance_view'].includes(resource)
-      ? ['ad_group.name', 'ad_group.id']
-      : [];
   const attributes = Array.isArray(data.attributes) ? data.attributes : [];
   return {
     dims: [
       ...new Set([
         'campaign.name',
         'campaign.id',
-        ...related,
         ...(resource === 'ad_group_ad' ? ['ad_group_ad.ad.name', 'ad_group_ad.ad.type', 'ad_group_ad.status'] : []),
         ...attributes,
         ...Object.values(plans)
@@ -252,6 +152,9 @@ export async function run(api, platform, resource, from, to, d, m) {
     if (result.problem) throw Error('GMC 查询失败 · ' + result.problem);
     return { rows: result.rows };
   }
+  const product = resource === 'shopping_performance_view';
+  const conflict = product && productConflict(d, m);
+  if (conflict) throw Error(conflict);
   const regroup = groupPacificDays(resource, d, m);
   const hourly = regroup || d.includes('segments.hour');
   const cols = [...new Set([...d, ...m, ...(hourly ? ['segments.date', 'segments.hour'] : [])])];
@@ -300,6 +203,7 @@ export async function run(api, platform, resource, from, to, d, m) {
   }
   return {
     rows,
+    ...(product ? { names: await productNames(api, d, rows) } : {}),
     note: regroup ? '按美西自然日汇总。' : hourly
       ? '小时已换算为美西时间。'
       : '按美西结束日选取，日汇总无法拆分到小时。花费已转换为美元，其他 micros 字段保留原单位。',
@@ -307,8 +211,8 @@ export async function run(api, platform, resource, from, to, d, m) {
 }
 export async function fields(root, s, dates, login, storage) {
   const insight = window.__local?.reports?.[s.page],
-    gaInsight = insight?.dimension ? 'GA4' : '',
-    gmcInsight = insight && !insight.dimension && s.page !== 'catalog' ? insight : null,
+    gaInsight = insight?.dimensions,
+    gmcInsight = insight && !gaInsight && s.page !== 'catalog' ? insight : null,
     catalog = s.page === 'catalog',
     source = gaInsight || ['sales', 'site'].includes(s.page)
       ? 'GA4'
@@ -319,7 +223,7 @@ export async function fields(root, s, dates, login, storage) {
   const merged = !s.customOrigin && ['camp', 'adGroup'].includes(s.page);
   const report = merged ? s.fieldLevel || s.page : s.page;
   const [resource, base] = gaInsight
-    ? ['', insight.dimension]
+    ? ['', gaInsight[0]]
     : gmcInsight
       ? [s.page, '']
     : plans[s.page === 'age' ? s.aud : report] || plans[s.page === 'home' ? 'camp' : 'product'];
@@ -334,7 +238,7 @@ export async function fields(root, s, dates, login, storage) {
   let d = catalog
     ? savedColumns.length ? savedColumns : ['sku', 'title', 'gcolor', 'price', 'sale', 'availability', 'shopping']
     : prefs?.d || (gaInsight
-        ? [insight.dimension]
+        ? [...gaInsight]
       : gmcInsight
         ? Object.keys(insight.fields).filter((k) => !gmcMetricKeys.has(k)).slice(0, 1)
       : platform === 'GA4'
@@ -343,7 +247,7 @@ export async function fields(root, s, dates, login, storage) {
           ? [s.page === 'organic' ? 'date' : s.page]
           : ['segments.date', base]);
   const m = catalog ? [] : prefs?.m || (gaInsight
-        ? Object.keys(insight.fields).filter((k) => k !== insight.dimension)
+        ? Object.keys(insight.fields).filter((k) => !gaInsight.includes(k))
       : gmcInsight
         ? Object.keys(insight.fields).filter((k) => gmcMetricKeys.has(k))
       : platform === 'GA4'
@@ -399,8 +303,10 @@ export async function fields(root, s, dates, login, storage) {
   window.__local.fresh();
   let meta = {},
     api, columnDraft,
+    names = {},
     raw = [],
     idx = 0,
+    pageSize = 20,
     chartKeys = new Set(),
     query = '',
     sort = -1,
@@ -420,33 +326,67 @@ export async function fields(root, s, dates, login, storage) {
       s.apiSource = e.target.value;
       fields(root, s, dates, login, storage);
     };
-  const info = (t) => ($('fieldInfo').textContent = t);
-  function paint() {
+  const statusLine = $('fieldInfo');
+  const info = (text) => {
+    statusLine.textContent = text;
+    statusLine.title = '';
+  };
+  const product = platform === 'Google Ads' && resource === 'shopping_performance_view';
+  const cell = (value, i) => product && i < d.length ? productValue(d[i], value, names) : value;
+  const missing = v => v == null || v === '—' || v === '';
+  function column(k, i) {
+    const label = fieldName(k, meta);
+    const toggle = i < d.length || raw.length < 2 ? '' : `<label class="bar-toggle" title="${escape(label)} · 显示数据条（按全部筛选结果比较）">
+      <input type="checkbox" data-bar="${escape(k)}" aria-label="${escape(label)}数据条" ${chartKeys.has(k) ? 'checked' : ''}>${I('ChartBar', 14)}</label>`;
+    const sortMark = i === sort ? (asc ? '↑' : '↓') : I('ArrowUpDown', 12);
+    return `<th aria-sort="${i !== sort ? 'none' : asc ? 'ascending' : 'descending'}"><div class="field-heading">${toggle}<button data-sortcol="${i}">${fieldPair(k, meta, catalog)}<span class="sort-mark">${sortMark}</span></button></div></th>`;
+  }
+  function paint(preserve = false) {
     const headers = [...d, ...m];
-    const active = raw.filter((r) => !query || r.join(' ').toLowerCase().includes(query));
-    idx = Math.min(idx, Math.max(0, Math.ceil(active.length / 20) - 1));
+    const active = raw.filter((r) => !query || r.join(' ').toLowerCase().includes(query) ||
+      (product && d.some((_, i) => String(cell(r[i], i)).toLowerCase().includes(query))));
+    const range = pagination(active.length, idx, pageSize, preserve && $('lines').querySelector('.scroller'));
+    idx = range.page;
     if (sort >= 0)
-      active.sort((a, b) => (a[sort] < b[sort] ? -1 : a[sort] > b[sort] ? 1 : 0) * (asc ? 1 : -1));
-    const chunk = active.slice(idx * 20, idx * 20 + 20);
+      active.sort((a, b) => {
+        const x = cell(a[sort], sort), y = cell(b[sort], sort);
+        if (missing(x) || missing(y)) return Number(missing(x)) - Number(missing(y));
+        return (x < y ? -1 : x > y ? 1 : 0) * (asc ? 1 : -1);
+      });
     const peaks = new Map();
     m.forEach((k, i) => {
-      if (!chartKeys.has(k)) return;
+      if (active.length < 2 || !chartKeys.has(k)) return;
       const col = d.length + i;
-      peaks.set(col, Math.max(0, ...chunk.map((r) => Math.abs(Number(r[col])) || 0)));
+      peaks.set(col, active.reduce((max, r) => Math.max(max, Math.abs(Number(r[col])) || 0), 0));
     });
-    $('lines').innerHTML =
-      `<div class="scroller"><table><thead><tr>${catalog ? '<th>图片</th>' : ''}${headers.map((k, i) => `<th><button data-sortcol="${i}">${fieldPair(k, meta, catalog)}<span class="sort-mark">${i === sort ? (asc ? '↑' : '↓') : I('ArrowUpDown', 12)}</span></button></th>`).join('')}</tr></thead><tbody>${chunk.map((r) => {
+    const scrollLeft = $('lines').querySelector('.scroller')?.scrollLeft || 0;
+    const idColumn = product ? d.indexOf('segments.product_item_id') : -1;
+    const renderRows = (start, end) => active.slice(start, end).map((r) => {
         const image = catalog ? `<td class="product-image-cell">${productImageButton(r.product, escape)}</td>` : '';
-        return '<tr>' + image + r.map((v, i) => `<td ${peaks.get(i) && v != null && Number.isFinite(Number(v)) ? `style="background:linear-gradient(90deg,#cceee3 ${(100 * Math.abs(Number(v))) / peaks.get(i)}%,transparent 0)"` : ''}>${!catalog && i === headers.indexOf('title') ? thumbnail(r[headers.indexOf('offerId')], escape) : ''}${escape(v)}</td>`).join('') + '</tr>';
-      }).join('')}</tbody></table></div><div class="pager">${active.length} 条${active.length > 20 ? ` · 第 ${idx + 1} 页<div class="grow"></div><button id="left" ${idx === 0 ? 'disabled' : ''}>上一页</button><button id="right" ${(idx + 1) * 20 >= active.length ? 'disabled' : ''}>下一页</button>` : ''}</div>`;
-    if ($('left')) $('left').onclick = () => {
-      idx--;
+        return '<tr>' + image + r.map((v, i) => {
+          const text = cell(v, i);
+          const title = text !== v ? `title="${escape(v)}"` : '';
+          const bar = peaks.get(i) && v != null && Number.isFinite(Number(v))
+            ? `class="value-bar" style="--amount:${100 * Math.abs(Number(v)) / peaks.get(i)}%"` : '';
+          const thumb = !catalog && i === headers.indexOf('title') ? thumbnail(r[headers.indexOf('offerId')], escape) : '';
+          const pin = i === idColumn ? 'class="pinned-id"' : '';
+          return `<td ${pin} ${title} ${bar}>${thumb}${escape(product && text === '' ? null : text)}</td>`;
+        }).join('') + '</tr>';
+      }).join('');
+    $('lines').innerHTML =
+      `<div class="scroller"><table><thead><tr>${catalog ? '<th>图片</th>' : ''}${headers.map(column).join('')}</tr></thead><tbody>${renderRows(range.start, range.end)}</tbody></table></div><div class="pager"></div>`;
+    range.mount($('lines').querySelector('.pager'), (page, size) => {
+      idx = page;
+      pageSize = size;
       paint();
-    };
-    if ($('right')) $('right').onclick = () => {
-      idx++;
-      paint();
-    };
+    }, renderRows, page => { idx = page; });
+    if (!catalog) $('lines').querySelector('.pager .grow').before(statusLine);
+    const scroller = $('lines').querySelector('.scroller');
+    if (product) {
+      scroller.classList.add('product-fields');
+      if (idColumn >= 0) scroller.querySelector('thead tr').cells[idColumn].classList.add('pinned-id');
+    }
+    scroller.scrollLeft = scrollLeft;
     for (const b of panel.querySelectorAll('[data-sortcol]'))
       b.onclick = () => {
         const k = +b.dataset.sortcol;
@@ -461,7 +401,9 @@ export async function fields(root, s, dates, login, storage) {
       panel.dataset.cutoff = panel.dataset.period;
       window.__local.fresh();
     }
+    if (catalog) panel.classList.add('show-results');
     raw = result.rows;
+    names = result.names || {};
     idx = 0;
     const barsKey = 'mqx-fields-bars-' + id;
     let saved;
@@ -469,20 +411,23 @@ export async function fields(root, s, dates, login, storage) {
     chartKeys = new Set(Array.isArray(saved) ? m.filter((k) => saved.includes(k)) : m.slice(0, 1));
     query = '';
     sort = -1;
-    info(catalog ? '' : [where, result.note].filter(Boolean).join(' · '));
+    const empty = product && raw.length ? [...d, ...m].filter((_, i) =>
+      raw.every(r => missing(r[i]))) : [];
+    const status = !raw.length ? '当前日期没有记录' : empty.length ? `${empty.length} 列无返回值` : '';
+    info(catalog ? '' : [where, status, product ? '' : result.note].filter(Boolean).join(' · '));
+    statusLine.title = [empty.map(k => fieldName(k, meta)).join('、'), product && result.note].filter(Boolean).join(' · ');
     $('searchRows').value = '';
-    $('fieldResults').innerHTML =
-      `${m.length ? `<div class="picker field-bars">${I('ChartBar', 15)}本页条形图 ${m.map((k) =>
-        `<label title="${escape(k)}"><input type="checkbox" data-bar="${escape(k)}" ${chartKeys.has(k) ? 'checked' : ''}>${escape(fieldName(k, meta))}</label>`).join('')}</div>` : ''}<div id="lines"></div>`;
+    $('fieldResults').innerHTML = '<div id="lines"></div>';
     $('searchRows').oninput = (e) => {
       query = e.target.value.toLowerCase();
       idx = 0;
       paint();
     };
-    for (const input of panel.querySelectorAll('[data-bar]')) input.onchange = () => {
+    $('lines').onchange = ({ target: input }) => {
+      if (!input.dataset.bar) return;
       chartKeys[input.checked ? 'add' : 'delete'](input.dataset.bar);
       try { localStorage.setItem(barsKey, JSON.stringify([...chartKeys])); } catch { info('条形图选择未能保存'); }
-      paint();
+      paint(true);
     };
     paint();
     if (!catalog) edit(false);
@@ -508,6 +453,12 @@ export async function fields(root, s, dates, login, storage) {
       show();
     }
     const results = !!$('lines');
+    panel.classList.toggle('show-results', !open);
+
+    const heading = panel.querySelector('.boxhead h2');
+    if (heading && !s.customReportTitle) heading.textContent = open ? 'API 字段' : product ? '商品广告明细' : '查询结果';
+    if (open) $('fieldResults').before(statusLine);
+    else $('lines').querySelector('.pager .grow').before(statusLine);
     $('fieldEditor').hidden = !open;
     $('fieldResults').hidden = open;
     $('resultSearch').hidden = open || !results;
@@ -532,8 +483,12 @@ export async function fields(root, s, dates, login, storage) {
       ['维度', meta.dims, catalog ? columnDraft : d],
       ['指标', meta.metrics, m],
     ].map(([title, keys, selected]) => {
-      const visible = keys.filter((k) => (!only || selected.includes(k)) &&
-        (k + ' ' + (catalog ? gmc[k] : fieldName(k, meta))).toLowerCase().includes(q));
+      const visible = keys.filter((k) => {
+        if (only && !selected.includes(k)) return false;
+        const label = catalog ? gmc[k] : fieldName(k, meta);
+        return !q || k.toLowerCase().includes(q) || label.toLowerCase().includes(q) ||
+          label.replace(/[一二三四五]级(?=类目|类型)/g, '').includes(q);
+      });
       if (!visible.length) return '';
       return `${catalog ? '' : `<h3>${I(title === '指标' ? 'ChartBar' : 'Grid2X2', 15)}${title}<small>${selected.length} / ${keys.length}</small></h3>`}
         <div class="choices">${visible.map((k) =>
@@ -602,7 +557,7 @@ export async function fields(root, s, dates, login, storage) {
     $('fieldResults').innerHTML = '';
     delete panel.dataset.cutoff;
     window.__local.fresh();
-    info('');
+    info(product ? productConflict(d, m) : '');
     edit(true);
     show();
   };
@@ -619,6 +574,8 @@ export async function fields(root, s, dates, login, storage) {
         throw Error(platform === 'GMC' ? '请至少选择一个维度。' : '至少选择一个维度和一个指标。');
       if (!d.every((k) => meta.dims.includes(k)) || !m.every((k) => meta.metrics.includes(k)))
         throw Error('当前数据源不支持部分字段，请重新选择。');
+      const conflict = product && productConflict(d, m);
+      if (conflict) throw Error(conflict);
       const args = { d: [...d], m: [...m] };
       const k = await key();
       if (!explicit) {
@@ -670,7 +627,7 @@ export async function fields(root, s, dates, login, storage) {
       const rows = items.map((p) => Object.assign(d.map((k) => p[k]), { product: p }));
       if (!$('lines')) return display({ rows });
       raw = rows;
-      paint();
+      paint(true);
     }
     panel.addEventListener('catalogrefresh', refreshCatalog);
     $('getFields').onclick = () => {
@@ -689,7 +646,7 @@ export async function fields(root, s, dates, login, storage) {
         const dataUrl = await prepareProductImage(file);
         await window.__local.saveProductImage(imageTarget.keys, dataUrl, file.name);
         info('图片已保存到本机，其他商品模块会自动使用。');
-        paint();
+        paint(true);
       } catch (e) {
         info(e.message);
       } finally {
@@ -715,7 +672,7 @@ export async function fields(root, s, dates, login, storage) {
         if (confirm(`删除「${target.label || '该商品'}」的本机图片？`)) {
           await window.__local.removeProductImage(target.keys);
           info('商品图片已删除。');
-          paint();
+          paint(true);
         }
       } catch {
         info('无法删除商品图片。');
@@ -736,6 +693,13 @@ export async function fields(root, s, dates, login, storage) {
       if (platform === 'GA4' || platform === 'Google Ads') api = await login();
       meta = await metadata(platform, resource, api);
       await storage([], [[name, meta]]);
+    }
+    // Add related attributes even when loading a field list cached before group filtering.
+    if (platform === 'Google Ads' && [
+      'ad_group', 'ad_group_ad', 'shopping_performance_view', 'geographic_view',
+      'search_term_view', 'age_range_view', 'gender_view',
+    ].includes(resource)) {
+      meta.dims = [...new Set(['campaign.name', 'campaign.id', 'ad_group.name', 'ad_group.id', ...meta.dims])];
     }
     edit(true);
     await load(false);

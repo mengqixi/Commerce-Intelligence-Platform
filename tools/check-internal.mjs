@@ -116,9 +116,9 @@ for (const engine of [chromium, webkit]) {
     await q('#rawGrid tbody tr').first().waitFor();
     assert.equal(await q('#rawGrid tbody tr').count(), 25);
     assert.equal(await q('#rawFrom').inputValue(), start);
-    await q('#rawNext').click();
-    assert.match(await q('#rawCount').textContent(), /第 2 /);
-    await q('#rawPrev').click();
+    await q('#rawPager [data-step=next]').click();
+    assert.equal(await q('#rawPager input').inputValue(), '2');
+    await q('#rawPager [data-step=prev]').click();
     await q('#rawAll').click();
     assert.equal(await q('#rawFrom').inputValue(), snap.dates[0]);
     await q('#rawTable').selectOption('site');

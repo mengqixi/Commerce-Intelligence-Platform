@@ -1,14 +1,66 @@
 import assert from 'node:assert/strict';
 import { readInsight, syncInsights, reports, priceRows } from '../src/insights.mjs';
-import { days, ranges, pacific, collect, tables, digest } from '../src/google.mjs';
+import { days, ranges, pacific, collect, tables, digest, missingAdTables } from '../src/google.mjs';
 import { readFileSync } from 'node:fs';
 import { pathToFileURL } from 'node:url';
 import { chromium, webkit } from 'playwright';
 import { liveDefaults, prepare } from '../src/live.mjs';
-import { run } from '../src/fields.mjs';
+import { run, fieldName } from '../src/fields.mjs';
 import { productImageButton, thumbnail, thumbnailURL } from '../src/product-images.mjs';
 import { dateRange } from '../src/preferences.mjs';
 import { adsRange, endDate } from '../src/pacific.mjs';
+import { adChartData, adOptions, breakdownRows } from '../src/ad-breakdowns.mjs';
+import { productValue } from '../src/product-fields.mjs';
+
+{
+  const sample = { date: '2026-12-10', camp: 'A', cost: 20, clicks: 2, imps: 30, value: 40 };
+  const reports = {hour: [{ ...sample, hour: '18:00' }, { ...sample, hour: '18:00', imps: 70, value: 20 }],
+    region: [{ ...sample, region: 'Texas' }], placement: [{ ...sample, placement: 'test' }],
+    adGroup: ['Bag · 1', 'Bag · 2', '未提供广告组'].map((adGroup, i) => ({ ...sample, hour: '18:00', cost: i + 1, adGroup })) };
+  reports.groupRegion = [{ ...reports.adGroup[1], region: 'Nevada' }];
+  const chart = (metric) => adChartData(reports.hour,'hour',metric).points;
+  assert.equal(chart('imps').length,24);
+  assert.deepEqual(chart('cost')[18],{label:'18:00',value:40});
+  assert.equal(chart('imps')[0].value,undefined);
+  assert.equal(chart('roas')[18].value,1.5);
+  assert.equal(chart('ctr')[18].value,0.04);
+  const ranked = adChartData(Array.from({length: 8}, (_, i) => ({region: String(i), imps: i})), 'region', 'imps');
+  assert.equal(ranked.ranked, true);
+  assert.deepEqual(ranked.points.map(p => p.value), [7, 6, 5, 4, 3]);
+  assert.deepEqual(adOptions([reports.adGroup], 'A').availGroups, ['Bag · 1', 'Bag · 2']);
+  assert(adOptions([reports.adGroup], 'B', 'Missing').availGroups.includes('Missing'));
+  assert.equal(breakdownRows(reports,'hour','Bag · 2'),reports.adGroup);
+  assert.equal(breakdownRows(reports,'region','Bag · 2'),reports.groupRegion);
+  assert.equal(breakdownRows(reports,'region',''),reports.region);
+  assert.deepEqual(breakdownRows(reports,'placement','Bag · 2'),[]);
+  assert.equal(fieldName('segments.product_category_level4'),'商品四级类目');
+  assert.equal(fieldName('segments.product_type_l4'),'商品四级类型');
+  assert.equal(fieldName('segments.product_custom_attribute0'),'商品自定义标签 0');
+  assert.equal(fieldName('metrics.average_cart_size'),'每单平均件数');
+  assert.equal(fieldName('customEvent:bag_style', {names:{'customEvent:bag_style':'女包款式'}}),'女包款式');
+  assert.notEqual(fieldName('metrics.unknown_a'),fieldName('metrics.unknown_b'));
+  assert.equal(fieldName('customEvent:constructor'), '事件·constructor');
+}
+
+{
+  const product = 'shopping_performance_view';
+  const api = { search: async q => {
+    if (q.includes('FROM product_category_constant')) return [{ productCategoryConstant: {
+      resourceName: 'productCategoryConstants/LEVEL1~1',
+      localizations: [{languageCode:'en', value:'Bags'}, {languageCode:'zh', regionCode:'CN', value:'箱包'}],
+    } }];
+    if (q.includes('FROM language_constant')) throw Error('unavailable');
+    assert(q.includes('FROM shopping_performance_view'));
+    return [{ segments: { productCategoryLevel1: 'productCategoryConstants/LEVEL1~1',
+      productLanguage: 'languageConstants/1000', productCondition: 'NEW', productTypeL1: 'Tote' },
+      metrics: {costMicros: '1250000', clicks: '0'} }];
+  } };
+  const dims = ['product_category_level1','product_language','product_condition','product_type_l1','product_type_l2'].map(k => 'segments.'+k);
+  const {rows, names} = await run(api, 'Google Ads', product, '2026-12-10', '2026-12-10', dims, ['metrics.cost_micros','metrics.clicks']);
+  assert.deepEqual(rows[0].map((v,i) => productValue(dims[i] || '',v,names)), ['箱包','languageConstants/1000','全新','Tote','—',1.25,0]);
+  for (const metric of ['metrics.cost_of_goods_sold_micros', 'metrics.all_cost_of_goods_sold_micros'])
+    await assert.rejects(run({}, 'Google Ads', product, '2026-12-10','2026-12-10',['segments.product_store_id'],[metric]), /门店 ID/);
+}
 
 {
   const b = { day: '2026-12-17', ids: ['US:1'], rows: [['1', '托特包', 'USD 19', 'USD 18']] };
@@ -65,12 +117,54 @@ import { adsRange, endDate } from '../src/pacific.mjs';
     },
   };
   assert.deepEqual(await syncInsights(fake, null, false, false), ['brands']);
-  assert.deepEqual(visited.sort(), Object.keys(reports).sort());
-  assert.equal(visited.length, 11);
+  assert.deepEqual(visited.sort(), ['arrivals', 'benchmark', 'best', 'brands', 'channels', 'diagnosis', 'exposure', 'rivals', 'suggested']);
   visited.length = 0;
   delete fake.gmc;
   await syncInsights(fake, null, false, false);
-  assert.equal(visited.length, 4);
+  assert.deepEqual(visited, ['channels', 'arrivals']);
+}
+
+// A pair of dimensions must come from the same GA4 row, never from two cached totals.
+for (const [page, dims, first, second] of [
+  ['channels', ['sessionDefaultChannelGroup', 'sessionSourceMedium'], 'Organic Search', ['bing / organic', 'google / organic']],
+  ['arrivals', ['landingPage', 'deviceCategory'], '/bags', ['mobile', 'desktop']],
+]) {
+  const metrics = ['activeUsers', 'newUsers', 'sessions', 'engagedSessions', 'engagementRate',
+    'bounceRate', 'screenPageViews', 'ecommercePurchases', 'purchaseRevenue'];
+  assert.deepEqual(Object.keys(reports[page].fields), [...dims, ...metrics]);
+  const old = `insight:2:${page}:2026-12-01:2026-12-28:${[dims[0], ...metrics].join(',')}`;
+  const data = new Map([[old, { rows: [['single dimension']] }]]);
+  const storage = async (keys, writes = []) => {
+    for (const [k, v] of writes) data.set(k, v);
+    return keys.map((k) => data.get(k));
+  };
+  let calls = 0;
+  const login = () => ({
+    gaURL: 'test',
+    ga: async (url, args) => {
+      calls++;
+      assert.equal(url, 'test:runReport');
+      assert.deepEqual(args.dimensions.map((v) => v.name), dims);
+      assert.deepEqual(args.metrics.map((v) => v.name), metrics);
+      if (calls === 2) throw Error('network');
+      return {
+        metadata: { currencyCode: 'USD', timeZone: 'America/Los_Angeles' },
+        rows: second.map((name, i) => ({
+          dimensionValues: [{ value: first }, { value: name }],
+          metricValues: metrics.map((_, j) => ({ value: String(i * 10 + j) })),
+        })),
+      };
+    },
+  });
+  const read = (refresh) => readInsight(page, '2026-12-01', '2026-12-28', {}, '', login, storage, refresh);
+  const report = await read(false);
+  assert.deepEqual(report.rows.map((r) => [r[0], r[1], r[2], r.at(-1)]),
+    [[first, second[1], 10, 18], [first, second[0], 0, 8]]);
+  assert.deepEqual(await read(false), report);
+  assert.equal(calls, 1);
+  assert.deepEqual(await read(true), { ...report, problem: 'network' });
+  assert.equal(calls, 2);
+  assert.equal(data.size, 2);
 }
 
 for (const page of ['camp', 'adGroup']) {
@@ -201,6 +295,18 @@ assert.equal(thumbnailURL('http://cdn.shopify.com/a.jpg'), '');
 const sample = {
   ...fixture,
   search: async (query) => {
+    if (/FROM (geographic_view|search_term_view|age_range_view|gender_view) /.test(query)) {
+      const grouped = query.includes('ad_group.id, ad_group.name');
+      if (query.includes('FROM geographic_view')) assert.match(query, /LOCATION_OF_PRESENCE/);
+      else assert(grouped);
+      return [{
+        campaign: { id: '1', name: 'A' }, ...(grouped ? { adGroup: { id: '2', name: 'B' } } : {}),
+        segments: { date: '2026-12-01', geoTargetRegion: 'Texas' }, metrics: { costMicros: '2000000' },
+        searchTermView: { searchTerm: 'Tote' },
+        adGroupCriterion: { gender: { type: 'FEMALE' }, ageRange: { type: 'AGE_RANGE_25_34' } },
+      }];
+    }
+    if (query.includes('FROM performance_max_placement_view')) assert.doesNotMatch(query, /ad_group\./);
     if (query.includes('FROM ad_group_ad ')) {
       assert.doesNotMatch(query, /segments.hour/);
       assert.match(query, /BETWEEN '2026-12-01' AND '2026-12-01'/);
@@ -220,6 +326,26 @@ const sample = {
   },
 };
 const [pt] = await collect(sample, '2026-12-01', '2026-12-01', () => {});
+{
+  const old = structuredClone(pt), meta = { groupsPT: true };
+  assert.equal(old.rows.region[0].adGroup, undefined);
+  assert.equal(old.rows.groupRegion[0].region, 'Texas');
+  const keys = ['groupRegion', 'term', 'age', 'gender'];
+  for (const key of keys) {
+    assert.equal(old.rows[key][0].adGroup, 'B · 2');
+    delete old.rows[key][0].adGroup;
+  }
+  delete old.rows.groupRegion;
+  const repair = missingAdTables(old.rows, meta);
+  assert.deepEqual(repair, keys);
+  const requested = [];
+  const [fixed] = await collect(sample, pt.date, pt.date, k => requested.push(k), new Map([[pt.date, old]]), repair);
+  assert.deepEqual(requested.sort(), keys.sort());
+  assert.deepEqual(missingAdTables(fixed.rows, meta), []);
+  assert.equal(fixed.hash, pt.hash);
+  old.rows.ads.push({ sku: 'TEST' });
+  assert(missingAdTables(old.rows, meta).includes('ads'));
+}
 assert.deepEqual(pt.rows.adGroup.map(r => r.hour), ['00:00', '23:00']);
 assert.deepEqual(pt.rows.ad.map(r => r.ad), ['SHOPPING_PRODUCT_AD · 10', 'SHOPPING_PRODUCT_AD · 11']);
 const legacy = structuredClone(pt);

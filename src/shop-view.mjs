@@ -1,7 +1,7 @@
+import { pagination } from './pagination.mjs';
 import { trendOptions } from './trend.mjs';
 import { icon } from './art.mjs';
 import { thumbnail, productImageButton, prepareProductImage } from './product-images.mjs';
-import { digest } from './google.mjs';
 import { preference } from './preferences.mjs';
 const labels = {
   date: '日期',
@@ -117,13 +117,8 @@ export async function shopView(root, s, { dates, from, to }, { esc, chart, draw,
   const keys = options.keys.filter((k) => [...dims, ...metrics].includes(k)),
     selected = dims.filter((d) => keys.includes(d)),
     measures = metrics.filter((m) => keys.includes(m));
-  const info = {
-    home: '按 Shopify 销售发生日统计，含退货调整。总销售额包含税费、运费等，不能与 GA4 收入相加。',
-    sales: '按销售发生日和成交时的商品资料统计，净销售额不含运费和税。',
-    catalog: `${shop.inv?.date || '未同步'} PT · 当前各地点库存合计，不随报表日期变化。`,
-    orders: '按下单时间列示，排除测试订单，保留取消标记。金额和状态为读取时快照，不等于销售日报。',
-  };
-  panel.innerHTML = `<div class="shopTools"><input type="search" id="shopFind" placeholder="搜索当前报表" aria-label="搜索当前报表" value="${esc(options.search || '')}"><button id="shopPick">${icon('SlidersHorizontal', 15)}${stat ? '选择维度和指标' : '选择字段'}</button><details class="explain"><summary>统计口径与校验码</summary><small>${info[page]}　校验码 <code>计算中…</code></small></details></div><div id="shopFields" hidden>${[...dims, ...metrics].map((k) => `<label><input type="checkbox" value="${k}" ${keys.includes(k) ? 'checked' : ''}>${labels[k]}</label>`).join('')}</div>${missing.length ? `<p class="shopGap">${missing.length} 天未同步（首个缺口 ${missing[0]}），仅展示已读取的日期。${page === 'orders' && !shop.meta.all ? '店铺尚未授予全部历史订单权限。' : ''}</p>` : ''}${page === 'catalog' ? '<input id="shopImageFile" type="file" accept="image/jpeg,image/png,image/webp" hidden>' : ''}<div id="shopRows"></div>`;
+  if (!stat) panel.classList.add('shop-detail');
+  panel.innerHTML = `<div class="shopTools">${stat ? '' : '<h2>' + names[page] + '</h2><div class="grow"></div>'}<input type="search" id="shopFind" placeholder="搜索当前报表" aria-label="搜索当前报表" value="${esc(options.search || '')}"><button id="shopPick">${icon('SlidersHorizontal', 15)}选择字段</button></div><div id="shopFields" hidden>${[...dims, ...metrics].map((k) => `<label><input type="checkbox" value="${k}" ${keys.includes(k) ? 'checked' : ''}>${labels[k]}</label>`).join('')}</div>${missing.length ? `<p class="shopGap">${missing.length} 天未同步（首个缺口 ${missing[0]}），仅展示已读取的日期。${page === 'orders' && !shop.meta.all ? '店铺尚未授予全部历史订单权限。' : ''}</p>` : ''}${page === 'catalog' ? '<input id="shopImageFile" type="file" accept="image/jpeg,image/png,image/webp" hidden>' : ''}<div id="shopRows"></div>`;
   const $ = (q) => panel.querySelector(q);
   function notice(text) {
     let el = $('.shopNotice');
@@ -135,21 +130,6 @@ export async function shopView(root, s, { dates, from, to }, { esc, chart, draw,
     }
     el.textContent = text;
   }
-  // Hash original provider rows only when the user expands the verification details.
-  const shopId = shop.meta.id,
-    coverage = page === 'catalog' ? shop.inv?.date : range;
-  const details = $('.explain');
-  details.ontoggle = async () => {
-    if (!details.open) return;
-    details.ontoggle = null;
-    try {
-      const original = result.rows.map((r) => JSON.stringify(r)).sort();
-      const code = await digest(JSON.stringify([shopId, page, coverage, missing, original]));
-      $('code').textContent = code.slice(0, 12).toUpperCase();
-    } catch {
-      $('code').textContent = '计算失败';
-    }
-  };
   $('#shopPick').onclick = () => {
     options.open = $('#shopFields').hidden;
     $('#shopFields').hidden = !options.open;
@@ -161,6 +141,7 @@ export async function shopView(root, s, { dates, from, to }, { esc, chart, draw,
       notice(stat ? '请至少保留一个分组维度和一个指标。' : '请至少保留一列。');
       return;
     }
+    options.index = 0;
     options.keys = pick;
     options.open = true;
     remember();
@@ -224,7 +205,10 @@ export async function shopView(root, s, { dates, from, to }, { esc, chart, draw,
     returns: 'ArrowRightLeft',
   };
   const box = $('#shopRows');
-  let line, offset, output, filtered;
+  let line, output, filtered;
+  const periodKey = range[0] + '|' + range.at(-1);
+  if (options.periodKey !== periodKey) options.index = 0;
+  options.periodKey = periodKey;
   function renderTrend() {
     const metric = measures.includes(options.trend) ? options.trend : measures[0];
     for (const b of panel.querySelectorAll('[data-metric]'))
@@ -250,8 +234,9 @@ export async function shopView(root, s, { dates, from, to }, { esc, chart, draw,
       const order = sort === k ? (options.asc ? 'ascending' : 'descending') : 'none';
       return `<th class="${align(k)}" aria-sort="${order}"><button data-order="${k}">${labels[k]}${sort === k ? (options.asc ? ' ↑' : ' ↓') : icon('ArrowUpDown', 12)}</button></th>`;
     });
-    const body = output
-      .slice(offset, offset + 50)
+    const part = pagination(output.length, options.index || 0, options.pageSize || 50);
+    options.index = part.page;
+    const renderRows = (start, end) => output.slice(start, end)
       .map(
         (r) =>
           `<tr>${keys
@@ -260,32 +245,26 @@ export async function shopView(root, s, { dates, from, to }, { esc, chart, draw,
                 `<td class="${align(k)}">${k === 'title' ? (page === 'catalog' ? productImageButton(r, esc) : thumbnail(r.sku, esc, r.variantId)) : ''}${esc(fmt(k, r[k]))}</td>`,
             )
             .join('')}</tr>`,
-      );
-    const pages =
-      output.length > 50
-        ? `<button id="shopPrev" ${!offset ? 'disabled' : ''}>上一页</button><small>${1 + offset / 50} / ${Math.ceil(output.length / 50)}</small><button id="shopNext" ${offset + 50 >= output.length ? 'disabled' : ''}>下一页</button>`
-        : '';
+      ).join('');
     const list = $('#shopRows .list');
-    list.innerHTML = `<div class="boxhead"><h2>${names[page]} <small>${output.length} 行</small></h2><div class="grow"></div>${pages}</div><div class="scroller"><table><thead><tr>${heads.join('')}</tr></thead><tbody>${body.join('')}</tbody></table></div>`;
-    if ($('#shopNext'))
-      $('#shopNext').onclick = () => {
-        offset += 50;
-        renderTable(sort);
-      };
-    if ($('#shopPrev'))
-      $('#shopPrev').onclick = () => {
-        offset -= 50;
-        renderTable(sort);
-      };
+    const left = list.querySelector('.scroller')?.scrollLeft || 0;
+    const title = stat ? `<div class="boxhead"><h2>${names[page]}</h2></div>` : '';
+    list.innerHTML = `${title}<div class="scroller"><table><thead><tr>${heads.join('')}</tr></thead><tbody>${renderRows(part.start, part.end)}</tbody></table></div><div class="pager"></div>`;
+    part.mount(list.querySelector('.pager'), (page, size) => {
+      options.index = page;
+      options.pageSize = size;
+      renderTable(sort);
+    }, renderRows, page => { options.index = page; });
+    list.querySelector('.scroller').scrollLeft = left;
     for (const b of list.querySelectorAll('[data-order]'))
       b.onclick = () => {
         options.asc = b.dataset.order === sort ? !options.asc : false;
+        options.index = 0;
         options.sort = b.dataset.order;
         sortTable();
       };
   }
   function sortTable() {
-    offset = 0;
     const sort = keys.includes(options.sort)
       ? options.sort
       : (page === 'home' ? selected[0] : measures[0]) || keys[0];
@@ -334,6 +313,7 @@ export async function shopView(root, s, { dates, from, to }, { esc, chart, draw,
     sortTable();
   }
   $('#shopFind').oninput = (e) => {
+    options.index = 0;
     options.search = e.target.value;
     render();
   };

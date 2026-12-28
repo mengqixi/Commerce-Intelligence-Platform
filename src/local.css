@@ -356,12 +356,6 @@
   width: 200px;
   padding-block: 6px;
 }
-.shopTools .explain {
-  margin-left: 5px;
-}
-.shopTools .explain[open] {
-  flex-basis: 100%;
-}
 .shopTools,
 #shopFields {
   margin-bottom: 10px;
@@ -452,11 +446,15 @@
 .shopPanel .list .scroller {
   max-height: 60vh;
 }
-.shopPanel thead {
-  position: sticky;
-  top: 0;
-  z-index: 1;
+.shopPanel.shop-detail {
+  background: white;
+  border: 1px solid var(--border);
+  padding: 16px 18px 0;
+  border-radius: 12px;
 }
+.shop-detail .list, .shop-detail .empty { border: none; box-shadow: none; margin-top: 0; }
+.shop-detail .report-pager { padding-inline: 0; }
+.shop-detail .shopGap { margin-bottom: 12px; }
 .shopPanel .shopGap {
   color: #9d501d;
   background: #fff6e6;
@@ -503,6 +501,42 @@
   font-weight: 600;
   background: white;
   box-shadow: 0 1px 3px #17372e20;
+}
+.ad-report { overflow: hidden; }
+.ad-report > .boxhead { padding: 14px 18px; gap: 10px; }
+.ad-report .levels { margin: 0; }
+.ad-report .levels button { min-height: 30px; font-size: 13px; gap: 6px; }
+.ad-report > section { border: 0; border-radius: 0; box-shadow: none; }
+.ad-report .list :is(td, th) { padding-inline: clamp(8px, 1vw, 18px); }
+.ad-report .longtext { max-width: clamp(135px, 18vw, 320px); }
+.ad-trends { display: grid; gap: 12px; padding: 0 18px 18px; grid-template-columns: minmax(0, 1fr); }
+.ad-none { text-align: center; padding: 50px 16px; color: var(--sub); }
+.ad-bars { margin: 0 24px 18px; font-size: 12px; font-variant-numeric: tabular-nums; }
+.ad-bar i, .ad-bar b { display: block; border-radius: 4px; }
+.ad-bar i { position: relative; }
+.ad-bar b { position: absolute; background: #7ac5b2; }
+.ad-bar .peak, .ad-bar:hover b { background: var(--g); }
+.ad-bars.hours { display: grid; grid-template-columns: repeat(24, 1fr); gap: 6px; text-align: center; color: var(--sub); }
+.ad-bars.hours small { grid-column: 1/-1; text-align: right; color: var(--g); }
+.hours .ad-bar { display: flex; flex-direction: column-reverse; align-items: center; gap: 7px; }
+.hours .ad-bar i { width: min(74%, 32px); height: 105px; background: #f5f9f8; }
+.hours .ad-bar b { bottom: var(--start); width: 100%; height: var(--size); }
+.ranked .ad-bar { display: grid; grid-template-columns: minmax(130px, 21%) 1fr 100px; gap: 16px; align-items: center; padding: 5px 0; }
+.ranked .ad-bar span { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.ranked .ad-bar i { height: 10px; background: #f0f5f3; }
+.ranked .ad-bar b { left: var(--start); width: var(--size); height: 100%; }
+.ranked .ad-bar strong { font-weight: 500; text-align: right; }
+.internal .ad-filters [hidden] { display: none; }
+.internal .ad-filters :is(.select:has(#camp, #adGroup), #rowSearch) {
+  flex: 1 1 115px;
+  min-width: 0;
+  max-width: 240px;
+}
+.internal .ad-filters :is(#camp, #adGroup) { width: 100%; }
+@media (min-width: 1241px) and (max-width: 1350px) {
+  .internal .ad-filters { gap: 6px; }
+  .internal .ad-filters label.compare { margin-left: 0; }
+  .internal .ad-filters #rowSearch { flex-basis: 90px; }
 }
 #shopSettings .picker {
   flex-wrap: wrap;
@@ -844,6 +878,19 @@ body[data-page='source'] #freshness {
   white-space: normal;
   overflow-wrap: anywhere;
 }
+.insights:is([data-report="channels"], [data-report="arrivals"]) :is(th, td) {
+  padding-inline: 10px;
+}
+.insights:is([data-report="channels"], [data-report="arrivals"]) td:first-child {
+  min-width: 150px;
+}
+.insights:is([data-report="channels"], [data-report="arrivals"]) td:nth-child(2) {
+  text-align: left;
+  min-width: 72px;
+}
+.insights:is([data-report="channels"], [data-report="arrivals"]) th:nth-child(2) button {
+  margin-left: 0;
+}
 .insights small:empty {
   display: none;
 }
@@ -912,8 +959,6 @@ body[data-page='source'] #freshness {
   .internal #heading .tabs { column-gap: 11px; }
   .internal #heading .tab { font-size: 13px; }
 }
-.field-bars { flex-wrap: wrap; row-gap: 6px; }
-.field-bars label { display: inline-flex; align-items: center; gap: 5px; cursor: pointer; }
 
 .internal .metric-tabs { margin: 0 0 16px; }
 .internal .metric-tabs button { flex: 1; padding: 9px 6px; gap: 6px; font-size: 13px; }

@@ -1,3 +1,4 @@
+import { pagination } from './pagination.mjs';
 import { thumbnail } from './product-images.mjs';
 import { dailyAds } from './live.mjs';
 import { icon as I } from './art.mjs';
@@ -139,8 +140,9 @@ export function freshness(el, db, local, state, usingShop, selectedEnd) {
     const last = local.dates.at(-1),
       missing = local.missing.length;
     const date = (all && usingShop) || page === 'tracking' ? last : through(last);
+    const period = dailyAds(page) ? adsRange(db.dates[state.from], date) : 'Google 日报至美西 ' + end(date);
     label(
-      (dailyAds(page) ? adsRange(db.dates[state.from], date) : 'Google 日报至美西 ' + end(date)) +
+      period +
         (!local.googleConnected ? ' · 仅缓存' : missing ? ` · 缺 ${missing} 天` : last !== target ? ' · 目标 ' + target : ''),
       !local.googleConnected || last !== target || !!missing,
     );
@@ -175,6 +177,7 @@ const googleTables = [
   ['ad', 'Google Ads · 单条广告'],
   ['ads', 'Google Ads · 商品广告'],
   ['region', 'Google Ads · 地区'],
+  ['groupRegion', 'Google Ads · 广告组地区'],
   ['placement', 'Google Ads · 展示位置'],
   ['term', 'Google Ads · 搜索字词'],
   ['age', 'Google Ads · 年龄'],
@@ -303,14 +306,8 @@ export function rawView(root, db, local, esc, sendCSV, provider) {
   panel.innerHTML = `<div class="rawTools"><h2>原始数据</h2><select id="rawTable" aria-label="数据表">${tables.map((t) => `<option value="${t.type}">${esc(t.title)}</option>`).join('')}</select>
     <input type="search" id="rawSearch" aria-label="搜索明细" placeholder="搜索 SKU、订单号或关键词">
     <div class="grow"></div><button id="rawCSV" class="primary">${I('FileDown', 15)}导出 CSV</button></div>
-    <div class="rawTools"><div id="rawDates"><input type="date" aria-label="开始日期" id="rawFrom"> 至 <input type="date" aria-label="结束日期" id="rawTo"> <button id="rawAll">全部日期</button></div>
-      <div class="rawPages"><span id="rawCount" role="status"></span>
-        <select id="rawSize" aria-label="每页行数">${[10, 25, 50, 100].map(n => `<option value="${n}" ${n === 25 ? 'selected' : ''}>每页 ${n} 条</option>`).join('')}</select>
-        <button id="rawPrev" aria-label="上一页">${I('ArrowLeft', 15)}</button>
-        <label id="rawJump"><input id="rawPage" type="number" min="1" aria-label="跳转页码"> / <span id="rawPages"></span></label>
-        <button id="rawNext" aria-label="下一页">${I('ArrowRight', 15)}</button>
-      </div></div>
-    <small id="rawNote"></small><div class="scroller"><table id="rawGrid"></table></div>`;
+    <div id="rawDates"><input type="date" aria-label="开始日期" id="rawFrom"> 至 <input type="date" aria-label="结束日期" id="rawTo"> <button id="rawAll">全部日期</button></div>
+    <small id="rawNote"></small><div class="scroller"><table id="rawGrid"></table></div><div class="pager" id="rawPager"></div>`;
   if (local) {
     panel.dataset.provider = provider;
     const back = document.createElement('button');
@@ -321,7 +318,7 @@ export function rawView(root, db, local, esc, sendCSV, provider) {
     local.fresh();
   } else root.prepend(panel);
   const $ = (id) => panel.querySelector('#raw' + id);
-  let size = Number($('Size').value);
+  let size = 25;
   let rows = [],
     filtered = [],
     fields = [],
@@ -331,24 +328,21 @@ export function rawView(root, db, local, esc, sendCSV, provider) {
     loading = false;
   const heading = (k) => (k === 'orders' && table.shop ? '订单数' : names[k] || k);
   function display(preserveScroll = false) {
-    const pages = Math.max(1, Math.ceil(filtered.length / size));
-    $('Count').textContent = loading
-      ? ''
-      : `共 ${filtered.length.toLocaleString('zh-CN')} 条`;
-    $('Prev').hidden = $('Jump').hidden = $('Next').hidden = pages === 1;
-    $('Page').max = pages;
-    $('Page').value = page + 1;
-    $('Pages').textContent = pages;
-    $('Prev').disabled = page === 0;
-    $('Next').disabled = page + 1 >= pages;
+    const range = pagination(filtered.length, page, size, preserveScroll && $('Grid').parentNode);
+    page = range.page;
+    const renderRows = (start, end) => filtered.slice(start, end)
+      .map((r) => `<tr>${fields.map((k) => `<td>${k === 'title' ? thumbnail(r.sku, esc, r.variantId) : ''}${esc(r[k] ?? '')}</td>`).join('')}</tr>`)
+      .join('');
     $('CSV').disabled = !filtered.length;
     $('Grid').innerHTML = filtered.length
-      ? `<thead><tr>${fields.map((k) => `<th title="${esc(k)}">${esc(heading(k))}</th>`).join('')}</tr></thead><tbody>${filtered
-          .slice(size * page, size * (page + 1))
-          .map((r) => `<tr>${fields.map((k) => `<td>${k === 'title' ? thumbnail(r.sku, esc, r.variantId) : ''}${esc(r[k] ?? '')}</td>`).join('')}</tr>`)
-          .join('')}</tbody>`
+      ? `<thead><tr>${fields.map((k) => `<th title="${esc(k)}">${esc(heading(k))}</th>`).join('')}</tr></thead><tbody>${renderRows(range.start, range.end)}</tbody>`
       : '';
-    if (!preserveScroll) $('Grid').parentNode.scrollTop = 0;
+    range.mount($('Pager'), (next, rowsPerPage) => {
+      page = next;
+      size = rowsPerPage;
+      display();
+    }, renderRows, current => { page = current; });
+    if (loading) $('Pager').replaceChildren();
   }
   function filter(keepPage = false) {
     const q = $('Search').value.trim().toLowerCase();
@@ -378,7 +372,7 @@ export function rawView(root, db, local, esc, sendCSV, provider) {
       $('Note').textContent = '';
     }
     const timer = setTimeout(() => {
-      if (ticket === revision && loading) $('Count').textContent = '正在读取本机数据…';
+      if (ticket === revision && loading) $('Pager').textContent = '正在读取本机数据…';
     }, 200);
     try {
       if (dates.length && (!from || !to || from > to || from < dates[0] || to > dates.at(-1)))
@@ -400,12 +394,12 @@ export function rawView(root, db, local, esc, sendCSV, provider) {
         result = local
           ? await local.raw(type, from, to)
           : (db[type] || db.reports[type] || []).filter((r) => r.date >= from && r.date <= to);
-        if (['ads', 'ad', 'region', 'placement', 'term', 'age', 'gender'].includes(type))
+        if (['ads', 'ad', 'region', 'groupRegion', 'placement', 'term', 'age', 'gender'].includes(type))
           note = adsRange(from, to);
       }
       if (ticket !== revision) return;
       if (local && panel.isConnected) {
-        const ads = ['ads', 'ad', 'region', 'placement', 'term', 'age', 'gender', 'tracking8'].includes(type);
+        const ads = ['ads', 'ad', 'region', 'groupRegion', 'placement', 'term', 'age', 'gender', 'tracking8'].includes(type);
         const last = table.shop
           ? local.shop.coverage?.[shopTables.findIndex((t) => t[0] === type)]?.last
           : dates.at(-1);
@@ -463,25 +457,6 @@ export function rawView(root, db, local, esc, sendCSV, provider) {
     load();
   };
   $('Search').oninput = () => filter();
-  $('Page').onchange = () => {
-    page = Math.max(0, Math.min(Number($('Page').max), Math.trunc(Number($('Page').value))) - 1);
-    display();
-  };
-  $('Page').onkeydown = (e) => { if (e.key === 'Enter') $('Page').blur(); };
-  $('Size').onchange = () => {
-    const first = page * size;
-    size = Number($('Size').value);
-    page = Math.floor(first / size);
-    display();
-  };
-  $('Prev').onclick = () => {
-    page--;
-    display();
-  };
-  $('Next').onclick = () => {
-    page++;
-    display();
-  };
   $('CSV').onclick = () => {
     const csv = [
       fields.map((k) => csvCell(heading(k))).join(','),

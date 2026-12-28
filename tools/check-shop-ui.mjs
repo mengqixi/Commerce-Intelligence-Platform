@@ -24,6 +24,59 @@ await assert.rejects(
 const file = pathToFileURL('build/client/梦柒兮工作台.html').href;
 const query = readFileSync('src/shopify-queries.json', 'utf8');
 assert(!/mutation|customer\s*\{|shippingAddress|billingAddress|email|phone/i.test(query));
+async function checkScrolling(p) {
+  const dates = days('2026-06-03', '2027-01-11').reverse();
+  const grid = p.locator('#shopRows .report-grid');
+  const pager = p.locator('#shopRows .report-pager');
+  const input = pager.locator('input');
+  const visible = () => grid.locator('tbody td:first-child').allTextContents();
+  const jump = async value => {
+    await input.fill(value);
+    await input.press('Enter');
+  };
+  await pager.locator('select').selectOption('10');
+  assert.deepEqual(await visible(), dates.slice(0, 10));
+  // Cross both ends of the five-page window. The existing row must stay in place.
+  for (const offset of [10, 20, 30, 40, 50, 60, 70, 80]) {
+    await grid.evaluate(el => {
+      el.scrollTop = el.scrollHeight - el.clientHeight - 30;
+      window.anchorRow = el.querySelector('tbody tr:last-child');
+      window.anchorTop = window.anchorRow.getBoundingClientRect().top;
+    });
+    await p.waitForFunction(date =>
+      document.querySelector('#shopRows tbody tr:last-child td').textContent === date, dates[offset + 9]);
+    assert(await p.evaluate(() => Math.abs(window.anchorRow.getBoundingClientRect().top - window.anchorTop) < 2));
+    assert.deepEqual(await visible(), dates.slice(Math.max(0, offset - 40), offset + 10));
+  }
+  for (const offset of [30, 20, 10, 0]) {
+    await grid.evaluate(el => { el.scrollTop = 25; });
+    await p.waitForFunction(date => document.querySelector('#shopRows tbody td').textContent === date, dates[offset]);
+    assert.deepEqual(await visible(), dates.slice(offset, offset + 50));
+  }
+  await grid.evaluate(el => { el.scrollTop = 0; });
+  await p.waitForFunction(() => document.querySelector('#shopRows .report-pager input').value === '1');
+  assert(await pager.locator('[data-step=prev]').isDisabled());
+  await jump('9999');
+  assert.deepEqual(await visible(), dates.slice(220));
+  assert(await pager.locator('[data-step=next]').isDisabled());
+  await jump('abc');
+  assert.equal(await input.inputValue(), '23');
+  await grid.hover();
+  await p.mouse.wheel(0, -80);
+  await p.waitForFunction(() => document.querySelector('#shopRows .report-pager input').value === '22');
+  assert.deepEqual(await visible(), dates.slice(210));
+  await jump('0');
+  assert.deepEqual(await visible(), dates.slice(0, 10));
+  await pager.locator('select').selectOption('50');
+  await grid.evaluate(el => { el.scrollTop = el.scrollHeight; });
+  await p.waitForFunction(() => document.querySelectorAll('#shopRows tbody tr').length === 100);
+  assert.deepEqual(await visible(), dates.slice(0, 100));
+  await grid.evaluate(el => { el.scrollTop += el.clientHeight + 50; });
+  await p.waitForFunction(() => document.querySelector('#shopRows .report-pager input').value === '2');
+  if (process.env.MQX_PREVIEW && p.context().browser().browserType().name() === 'chromium')
+    await p.locator('#shopRows .list').screenshot({ path: 'build/playwright/continuous-sales.png' });
+  await jump('1');
+}
 for (const engine of [chromium, webkit]) {
   const browser = await engine.launch(engine === chromium ? { channel: 'chrome' } : {});
   try {
@@ -142,9 +195,9 @@ for (const engine of [chromium, webkit]) {
     await p.waitForSelector('[data-act=sync]:enabled');
     await p.waitForFunction(() => !window.__local.shop.busy);
     assert.equal(await p.locator('#shopRows tbody td').first().innerText(), '2027-01-11');
-    await p.click('.shopTools summary');
-    await p.locator('.shopTools code').filter({ hasText: /^[A-F0-9]{12}$/ }).waitFor();
-    await p.click('.shopTools summary');
+    assert.equal(await p.locator('.shopTools details,.shopTools code').count(), 0);
+    assert(await p.locator('#shopFind').isVisible());
+    assert(await p.locator('#shopPick').isVisible());
     await p.evaluate(() => { window.originalChart = document.querySelector('#shopLine svg'); });
     await p.click('[data-order=date]');
     assert.equal(await p.locator('#shopRows tbody td').first().innerText(), '2026-12-15');
@@ -282,6 +335,15 @@ for (const engine of [chromium, webkit]) {
     await p.click('[data-provider=Shopify]');
     await p.selectOption('#rawTable', 'sales');
     await p.waitForSelector('#rawGrid tbody td');
+    await p.click('#rawAll');
+    await p.waitForSelector('#rawGrid tbody td');
+    await p.locator('.raw .scroller').evaluate(el => { el.scrollTop = el.scrollHeight; });
+    await p.waitForFunction(() => document.querySelectorAll('#rawGrid tbody tr').length === 50);
+    await p.click('#rawCSV');
+    assert.equal(await p.evaluate(() => window.csv.trim().split('\n').length), 224);
+    await p.fill('#rawSearch', '2026-06-05');
+    assert.equal(await p.locator('#rawGrid tbody tr').count(), 1);
+    assert.equal(await p.locator('#rawPager input').count(), 0);
     await p.fill('#rawSearch', 'brown');
     await p.click('#rawCSV');
     assert.match(await p.evaluate(() => window.csv), /'=BAG/);
@@ -317,9 +379,10 @@ for (const engine of [chromium, webkit]) {
     assert.match(await p.locator('[data-act=dates]').innerText(), /2026\/06\/03.*2027\/01\/11/);
     await p.waitForFunction(() => window.__local.shop.status.includes('已获全量订单权限'));
     await p.evaluate(() => { window.originalChart = document.querySelector('#shopLine svg'); });
-    await p.click('#shopNext');
+    await checkScrolling(p);
+    await p.click('#shopRows [data-step=next]');
     assert(await p.evaluate(() => window.originalChart === document.querySelector('#shopLine svg')));
-    await p.click('#shopPrev');
+    await p.click('#shopRows [data-step=prev]');
     assert.equal(await p.evaluate(() => window.calls.length), 0);
     await p.evaluate(
       () =>

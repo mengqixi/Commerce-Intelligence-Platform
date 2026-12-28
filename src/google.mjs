@@ -176,10 +176,10 @@ export function ranges(start, end, existing, latestFirst = false) {
   }
   return out;
 }
-const dev = (x) =>
+export const deviceLabel = (x, fallback = '其他') =>
   ({ mobile: '手机', desktop: '电脑', tablet: '平板', connected_tv: '电视', 'smart tv': '电视' })[
     String(x).toLowerCase()
-  ] || '其他';
+  ] || fallback;
 const text = (x, f = '未提供') => (x && !['(not set)', '(other)'].includes(x.trim()) ? x.trim() || f : f);
 const sku = (x, source) =>
   text(x, `【${source} 未识别商品】`).replace(
@@ -239,12 +239,24 @@ const plans = {
     'segments.device, segments.product_item_id, segments.product_title, segments.ad_network_type, ad_group.id, ad_group.name',
   ],
   region: ['geographic_view', 'segments.geo_target_region, geographic_view.location_type'],
+  groupRegion: ['geographic_view', 'segments.geo_target_region, geographic_view.location_type, ad_group.id, ad_group.name'],
   placement: ['performance_max_placement_view', 'performance_max_placement_view.placement'],
-  term: ['search_term_view', 'search_term_view.search_term'],
-  age: ['age_range_view', 'ad_group_criterion.age_range.type'],
-  gender: ['gender_view', 'ad_group_criterion.gender.type'],
+  term: ['search_term_view', 'search_term_view.search_term, ad_group.id, ad_group.name'],
+  age: ['age_range_view', 'ad_group_criterion.age_range.type, ad_group.id, ad_group.name'],
+  gender: ['gender_view', 'ad_group_criterion.gender.type, ad_group.id, ad_group.name'],
 };
 export const tables = ['site', ...Object.keys(plans), 'organic', 'query', 'page'];
+// Older snapshots may lack whole tables, or only the group field on existing rows.
+export const baseTables = tables.filter((k) => !['adGroup', 'ad', 'groupRegion'].includes(k));
+export function missingAdTables(rows, meta) {
+  const missing = [];
+  if (!Array.isArray(rows.adGroup) || !meta.groupsPT) missing.push('adGroup');
+  if (!Array.isArray(rows.ad)) missing.push('ad');
+  if (!Array.isArray(rows.groupRegion) && rows.region.length) missing.push('groupRegion');
+  for (const key of ['ads', 'term', 'age', 'gender'])
+    if (rows[key].some((r) => !r.adGroup)) missing.push(key);
+  return missing;
+}
 async function advertising(api, start, end, key) {
   const [from, extra] = plans[key],
     cols =
@@ -253,8 +265,9 @@ async function advertising(api, start, end, key) {
         ? ''
         : ', metrics.clicks, metrics.cost_micros, metrics.conversions, metrics.conversions_value');
   const hourly = key === 'hour' || key === 'adGroup';
+  const region = from === 'geographic_view';
   const until = hourly ? shift(end, 1) : end;
-  const q = `SELECT segments.date, campaign.id, campaign.name, ${extra}, ${cols} FROM ${from} WHERE segments.date BETWEEN '${start}' AND '${until}'${key === 'region' ? " AND geographic_view.location_type = 'LOCATION_OF_PRESENCE'" : ''}`;
+  const q = `SELECT segments.date, campaign.id, campaign.name, ${extra}, ${cols} FROM ${from} WHERE segments.date BETWEEN '${start}' AND '${until}'${region ? " AND geographic_view.location_type = 'LOCATION_OF_PRESENCE'" : ''}`;
   const out = [];
   for (const e of await api.search(q)) {
     const { segments: s, metrics: m, campaign: c } = e;
@@ -270,8 +283,8 @@ async function advertising(api, start, end, key) {
         orders: Number(m.conversions || 0),
         value: Number(m.conversionsValue || 0),
       });
-    if (key === 'hour' || key === 'adGroup' || key === 'ad' || key === 'ads') row.device = dev(s.device);
-    if (key === 'adGroup' || key === 'ad' || key === 'ads') {
+    if (key === 'hour' || key === 'adGroup' || key === 'ad' || key === 'ads') row.device = deviceLabel(s.device);
+    if (extra.includes('ad_group.id')) {
       const g = e.adGroup;
       row.adGroup =
         g?.name && g?.id ? `${g.name} · ${g.id}` : g?.name || g?.id || '未提供广告组';
@@ -293,7 +306,7 @@ async function advertising(api, start, end, key) {
         hour: hour.slice(11),
         weekday: '周' + '日一二三四五六'[new Date(date).getUTCDay()],
       });
-    if (key === 'region') row.region = text(s.geoTargetRegion, '未知地区');
+    if (region) row.region = text(s.geoTargetRegion, '未知地区');
     if (key === 'placement') row.placement = text(e.performanceMaxPlacementView.placement);
     if (key === 'term') row.term = text(e.searchTermView.searchTerm);
     if (key === 'age' || key === 'gender') {
@@ -309,7 +322,7 @@ async function advertising(api, start, end, key) {
     }
     out.push(row);
   }
-  if (key === 'region') {
+  if (region) {
     const ids = [
         ...new Set(
           out
@@ -337,7 +350,7 @@ export async function collect(api, start, end, progress, previousDays, repair = 
     for (const d of chunks.values()) {
       const old = previousDays.get(d.date);
       if (!old) throw Error('缺少待校准的历史数据');
-      for (const k of tables) if (!repair.includes(k)) d.rows[k] = old.rows[k];
+      for (const k of tables) if (!repair.includes(k)) d.rows[k] = old.rows[k] ?? [];
       d.warning = old.warning;
     }
   }
@@ -357,7 +370,7 @@ export async function collect(api, start, end, progress, previousDays, repair = 
         sku: sku(item, 'GA4'),
         title: text(name, sku(item, 'GA4')),
         color: text(variant, '未标注'),
-        device: dev(device),
+        device: deviceLabel(device),
         views,
         carts,
         checkout,
@@ -385,13 +398,12 @@ export async function collect(api, start, end, progress, previousDays, repair = 
   async function worker(queue) {
     while (queue.length) await load(queue.shift());
   }
-  const results = await Promise.allSettled(previousDays ? repair.map(load) : [
-    worker(ads),
-    worker(ads),
-    worker(ads),
-    load('site'),
-    worker(search),
-    worker(search),
+  const queue = previousDays ? [...repair] : ads;
+  const results = await Promise.allSettled([
+    worker(queue),
+    worker(queue),
+    worker(queue),
+    ...(previousDays ? [] : [load('site'), worker(search), worker(search)]),
   ]);
   for (const r of results) if (r.status === 'rejected') throw r.reason;
   for (const d of chunks.values()) {

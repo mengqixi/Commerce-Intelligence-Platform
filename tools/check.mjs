@@ -123,9 +123,18 @@ for (const engine of [chromium, webkit]) {
     await act('level', 'sku');
     await page.evaluate(() => { window.originalChart = document.querySelector('#line svg'); });
     await act('sort', 'sales');
-    await act('next');
+    const grid = q('.report-grid');
+    await grid.evaluate(el => { el.scrollLeft = el.scrollWidth; });
+    assert.equal(await q('tr[data-act]').count(), 10);
+    await grid.evaluate(el => { el.scrollTop = el.scrollHeight; });
+    await page.waitForFunction(() => document.querySelectorAll('tr[data-act=detail]').length === 18);
+    assert.deepEqual(await q('tr[data-act=detail]').evaluateAll(rows => rows.map(r => +r.dataset.v)),
+      Array.from({ length: 18 }, (_, i) => i));
+    assert.equal(await q('tbody tr.total:last-child').innerText(), salesBefore);
+    await grid.evaluate(el => { el.scrollTop = 0; });
+    await click('.pager [data-step=next]');
     assert.equal(await q('tr[data-act]').count(), 8);
-    await act('prev');
+    await click('.pager [data-step=prev]');
     assert(await page.evaluate(() => window.originalChart === document.querySelector('#line svg')));
     await nav('keyword');
     assert.equal(await q('.tab[aria-pressed=true]').innerText(), '关键词分组');
@@ -196,9 +205,9 @@ for (const engine of [chromium, webkit]) {
     await nav('home');
     await act('reset');
     await nav('product');
-    await act('next');
+    await click('.pager [data-step=next]');
     assert.equal(await q('tr[data-act]').count(), 8);
-    await act('prev');
+    await click('.pager [data-step=prev]');
     await act('filter');
     await q('#fl-color').selectOption('焦糖棕');
     await act('filterApply');

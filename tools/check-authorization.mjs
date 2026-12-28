@@ -37,7 +37,20 @@ async function checkCatalogColumns(p) {
   await dialog.waitFor({ state: 'hidden' });
   await p.fill('#searchRows', 'BAG-');
   assert.equal(await p.inputValue('#searchRows'), 'BAG-');
-  await p.click('#right');
+  const grid = p.locator('#lines .report-grid');
+  await grid.evaluate(el => { el.scrollTop = el.scrollHeight; });
+  await p.waitForFunction(() => document.querySelectorAll('#lines tbody tr').length === 23);
+  assert.equal(new Set(await grid.locator('tbody tr').allTextContents()).size, 23);
+  const top = await grid.evaluate(el => el.scrollTop);
+  await p.evaluate(() => window.__local.refreshImages());
+  assert.equal(await grid.evaluate(el => el.scrollTop), top);
+  await grid.evaluate(el => { el.scrollTop = el.scrollHeight; });
+  await p.waitForFunction(() => document.querySelector('#lines .report-pager input').value === '2');
+  if (process.env.MQX_PREVIEW && p.context().browser().browserType().name() === 'chromium')
+    await p.locator('.fields').screenshot({ path: 'build/playwright/continuous-catalog.png' });
+  await grid.evaluate(el => { el.scrollTop = 0; });
+  await p.waitForFunction(() => document.querySelector('#lines .report-pager input').value === '1');
+  await p.click('#lines [data-step=next]');
   await open();
   await p.check('[data-pick=brand]');
   await p.evaluate(() => window.__local.refreshImages());
@@ -63,9 +76,9 @@ export async function checkMatchingEditions(p) {
       await p.selectOption('#' + id, '');
       return;
     }
-    const parent = { region: 'hour', placement: 'hour', age: 'term', origins: 'channels', devices: 'arrivals', brands: 'best', diagnosis: 'exposure', page: 'query' }[id];
+    const parent = { region: 'hour', placement: 'hour', age: 'term', gender: 'term', brands: 'best', diagnosis: 'exposure', page: 'query' }[id];
     if (parent) {
-      const level = p.locator(`.report-view [data-v="${id}"]`);
+      const level = p.locator(`.report-view [data-v="${id}"], [data-act=adDimension][data-v="${id}"]`);
       if (!await level.isVisible()) await navigate(parent);
       await level.click();
       return;
@@ -127,9 +140,27 @@ export async function checkMatchingEditions(p) {
           return result({ results: [{ [view]: data }] });
         }
         if (url.includes('/googleAdsFields/')) return result({
-          segments: ['segments.date', 'segments.device'], metrics: ['metrics.cost_micros', 'metrics.clicks'],
+          segments: ['segments.date', 'segments.device', ...(url.endsWith('shopping_performance_view') ? [
+            'segments.product_brand', 'segments.product_custom_attribute0', 'segments.product_category_level3',
+            'segments.product_type_l5', 'segments.product_condition', 'segments.product_store_id', 'segments.day_of_week'] : [])],
+          metrics: ['metrics.cost_micros', 'metrics.clicks', 'metrics.cost_of_goods_sold_micros'],
         });
         if (url.endsWith(':search')) {
+          const { query } = JSON.parse(options.body);
+          if (window.testAdBars && query.includes(' FROM ad_group_ad ')) return result({results: [1,2].map(i => ({
+            segments: {date:'2027-01-08'}, adGroupAd:{ad:{id:String(i)}}, metrics:{costMicros:'1000000',clicks:i},
+          }))});
+          if (window.testProductFields && query.includes(' FROM shopping_performance_view ')) {
+            window.productQuery = query;
+            return result({ results: [{
+              segments: { date: '2027-01-08', productItemId: 'BAG-101', productBrand: 'Example',
+                productCategoryLevel3: 'productCategoryConstants/LEVEL3~123', productCondition: 'NEW' },
+              metrics: {costMicros: '3500000', clicks: '0'},
+            }] });
+          }
+          if (query.includes(' FROM product_category_constant ')) return result({results: [{productCategoryConstant: {
+            resourceName: 'productCategoryConstants/LEVEL3~123', localizations: [{languageCode:'zh', regionCode:'CN', value:'手提包'}],
+          }}]});
           if (window.holdCampaign && JSON.parse(options.body).query.includes('FROM campaign '))
             await new Promise((resolve) => { window.releaseCampaign = resolve; });
           if (window.repairQueries) window.repairQueries.push(JSON.parse(options.body).query);
@@ -141,8 +172,29 @@ export async function checkMatchingEditions(p) {
         if (url.includes('/accounts?'))
           return result({ accounts: [{ name: window.otherAccount ? 'accounts/2' : 'accounts/1' }] });
         if (url.includes('/products?')) return result({ products: [] });
-        if (url.endsWith(':runReport'))
-          return result({ metadata: { currencyCode: 'USD', timeZone: 'America/Los_Angeles' }, rows: [] });
+        if (url.endsWith('/metadata')) {
+          const fields = (names) => names.map((apiName) => ({ apiName, uiName: apiName }));
+          return result({
+            dimensions: fields(['sessionDefaultChannelGroup', 'sessionSourceMedium', 'landingPage', 'deviceCategory']),
+            metrics: fields(['activeUsers', 'newUsers', 'sessions', 'engagedSessions', 'engagementRate',
+              'bounceRate', 'screenPageViews', 'ecommercePurchases', 'purchaseRevenue']),
+          });
+        }
+        if (url.endsWith(':checkCompatibility')) return result({});
+        if (url.endsWith(':runReport')) {
+          const { dimensions, metrics } = JSON.parse(options.body);
+          const combinations = {
+            'landingPage,deviceCategory': [['/bags', 'mobile'], ['/bags', 'desktop']],
+            'sessionDefaultChannelGroup,sessionSourceMedium': [['Organic Search', 'bing / organic'], ['Organic Search', 'google / organic']],
+          }[dimensions.map((d) => d.name).join(',')] || [];
+          return result({
+            metadata: { currencyCode: 'USD', timeZone: 'America/Los_Angeles' },
+            rows: combinations.map((pair, i) => ({
+              dimensionValues: pair.map((value) => ({ value })),
+              metricValues: metrics.map(({ name }) => ({ value: name.endsWith('Rate') ? ['0.11', '0.9'][i] : String(i + 1) })),
+            })),
+          });
+        }
         if (url.endsWith('/query')) return result({ rows: [] });
         throw Error('Unrecognized fixture request');
       };
@@ -245,32 +297,46 @@ export async function checkMatchingEditions(p) {
       assert.deepEqual(await dashboard(), view);
     }
     if (!team) {
-      // Simulate a valid local day written before group dates were converted to PT.
-      await p.evaluate(() => new Promise((ok, fail) => {
+      // Simulate two valid old days, one before PT conversion and one without group attributes.
+      await p.evaluate(async () => {
+        const date = '2026-11-05';
+        const rows = Object.fromEntries(['site', 'hour', 'adGroup', 'ad', 'ads', 'region', 'placement',
+          'term', 'age', 'gender', 'organic', 'query', 'page'].map((key) => [key, []]));
+        for (const key of ['term', 'age', 'gender']) rows[key].push({ date, camp: 'Legacy', [key]: 'sample' });
+        const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(JSON.stringify(rows)));
+        const hash = Array.from(new Uint8Array(digest), (n) => n.toString(16).padStart(2, '0')).join('');
         const request = indexedDB.open('mqx-local-v1');
-        request.onerror = () => fail(request.error);
-        request.onsuccess = () => {
-          const tx = request.result.transaction('cache', 'readwrite');
-          const store = tx.objectStore('cache');
-          store.get('manifest').onsuccess = ({ target }) => {
-            const manifest = target.result;
-            delete manifest.index['2026-12-11'].groupsPT;
-            store.put(manifest, 'manifest');
+        await new Promise((ok, fail) => {
+          request.onerror = () => fail(request.error);
+          request.onsuccess = () => {
+            const tx = request.result.transaction('cache', 'readwrite');
+            const store = tx.objectStore('cache');
+            store.get('manifest').onsuccess = ({ target }) => {
+              const manifest = target.result;
+              delete manifest.index['2026-12-11'].groupsPT;
+              manifest.index[date].hash = hash;
+              store.put({ date, rows, hash }, date);
+              store.put(manifest, 'manifest');
+            };
+            tx.oncomplete = () => {
+              request.result.close();
+              window.repairQueries = [];
+              ok();
+            };
+            tx.onabort = () => fail(tx.error);
           };
-          tx.oncomplete = () => {
-            request.result.close();
-            window.repairQueries = [];
-            ok();
-          };
-          tx.onabort = () => fail(tx.error);
-        };
-      }));
+        });
+      });
       await p.click('[data-act=sync]');
       await p.waitForFunction(() => !window.__local.googleBusy && window.repairQueries.length);
       assert.deepEqual(await dashboard(), view);
       const repaired = await p.evaluate(() => window.repairQueries.filter(q => !q.includes('FROM customer')));
-      assert.equal(repaired.length, 1);
-      assert.match(repaired[0], /FROM ad_group .*BETWEEN '2026-12-11' AND '2026-12-12'/);
+      assert.equal(repaired.length, 4);
+      assert(repaired.some(q => /FROM ad_group .*BETWEEN '2026-12-11' AND '2026-12-12'/.test(q)));
+      for (const name of ['search_term_view', 'age_range_view', 'gender_view'])
+        assert(repaired.some(q => q.includes('ad_group.id, ad_group.name') &&
+          q.includes(`FROM ${name} `) && q.includes("BETWEEN '2026-11-05' AND '2026-11-05'")));
+      await p.evaluate(() => { window.repairQueries = []; });
       const beforeDecemberRecovery = view;
       await p.evaluate(
         () =>
@@ -293,6 +359,7 @@ export async function checkMatchingEditions(p) {
       await p.waitForFunction(() => !window.__local.googleBusy && !window.__local.auto && window.googleCalls.length > 0);
       const afterDecemberRecovery = await dashboard();
       assert.deepEqual(afterDecemberRecovery, beforeDecemberRecovery);
+      assert(!await p.evaluate(() => window.repairQueries.some(q => q.includes('2026-11-05'))));
       assert(await p.evaluate(() => window.googleCalls.some((url) => url.includes('runReport'))));
     }
     if (team) assert.deepEqual(view, baseline);
@@ -309,9 +376,7 @@ export async function checkMatchingEditions(p) {
       'catalog',
       'site',
       'channels',
-      'origins',
       'arrivals',
-      'devices',
       'best',
       'brands',
       'rivals',
@@ -345,28 +410,44 @@ export async function checkMatchingEditions(p) {
         organic: ['网站表现', '搜索明细'],
       }[page];
       if (tabs) assert.deepEqual(await p.locator('#heading .tabs button').allTextContents(), tabs);
-      if (['origins', 'devices', 'brands', 'diagnosis', 'page'].includes(page))
+      if (['brands', 'diagnosis', 'page'].includes(page))
         assert.equal(await p.locator('.report-view [aria-pressed=true]').getAttribute('data-v'), page);
       if (['camp', 'adGroup', 'ad', 'product', 'hour', 'region', 'placement', 'term', 'age'].includes(page)) {
         assert.equal(await p.innerText('#top h1'), '广告分析');
+        assert.equal(await p.locator('.filters #adGroup').count(), 1);
+        assert(await p.locator('.filters #adGroup').isVisible());
         const menu = p.locator('#heading .tabs');
         assert.deepEqual(await menu.locator('button').allTextContents(), ['广告表现', '商品广告', '投放分布', '搜索与受众']);
         const parent = { adGroup: 'camp', ad: 'camp', region: 'hour', placement: 'hour', age: 'term' }[page] || page;
         assert.equal(await menu.locator('[aria-pressed=true]').getAttribute('data-v'), parent);
-        const levels = p.locator('.report-view button');
-        assert.deepEqual(await levels.allTextContents(), parent === 'hour' ? ['投放时段', '投放地区', '展示位置'] : parent === 'term' ? ['付费搜索词', '受众年龄', '受众性别'] : []);
+        assert.equal(await p.locator('.report-view').count(), 0);
+        if (['hour', 'term'].includes(page)) {
+          assert.equal(await p.locator('.ad-report').count(), 1);
+          assert.deepEqual(await p.locator('.ad-report [data-act=adDimension]').allTextContents(),
+            page === 'hour' ? ['投放时段', '投放地区', '展示位置'] : ['付费搜索词', '受众年龄', '受众性别']);
+          assert.equal(await p.locator('.ad-report [aria-pressed=true]').getAttribute('data-v'), page);
+          const original = p.viewportSize();
+          for (const width of [1100, 1280, 1440]) {
+            await p.setViewportSize({ width, height: 820 });
+            const aligned = await p.evaluate(() => document.documentElement.scrollWidth <= innerWidth &&
+              [...document.querySelectorAll('.filters > *, .ad-report .boxhead button')].every((el) =>
+                el.getBoundingClientRect().right <= innerWidth));
+            assert(aligned, `${page} filters at ${width}`);
+          }
+          await p.setViewportSize(original);
+        }
         if (parent === 'camp') {
           assert.deepEqual(await p.locator('.filters select').evaluateAll((nodes) => nodes.map((el) => el.id)), ['device', 'camp', 'adGroup', 'ad']);
           assert.equal(await p.locator('[data-act=reportView]').count(), 0);
         }
-        if (await levels.count()) assert.equal(await p.locator('.report-view [aria-pressed=true]').getAttribute('data-v'), page);
         if (page === 'age') {
           assert.equal(await p.locator('#aud').count(), 0);
-          await p.click('.report-view [data-v=gender]');
+          await navigate('gender');
           await p.click('[data-act=apiFields]');
           await p.waitForSelector('[data-pick="ad_group_criterion.gender.type"]');
+          assert.equal(await p.locator('[data-pick="ad_group.name"],[data-pick="ad_group.id"]').count(), 2);
           await p.click('[data-act=apiFields]');
-          assert.equal(await p.locator('.report-view [aria-pressed=true]').getAttribute('data-v'), 'gender');
+          assert(await p.locator('[data-act=adDimension][data-v=gender][aria-pressed=true]').isVisible());
           await navigate('age');
         }
       }
@@ -385,6 +466,27 @@ export async function checkMatchingEditions(p) {
       const snapshot = ['best', 'brands', 'benchmark', 'suggested', 'diagnosis'].includes(page);
       if (await p.locator('.insights').count()) {
         await p.waitForSelector('.insights[data-cutoff]');
+        if (page === 'arrivals' || page === 'channels') {
+          const visits = page === 'arrivals';
+          assert.equal(await p.locator('.report-view').count(), 0);
+          assert.equal(await p.locator('.insights table').count(), 1);
+          const headers = await p.locator('.insights th').allTextContents();
+          assert.equal(headers.length, 11);
+          assert.deepEqual(headers.slice(0, 2), visits ? ['着陆页', '设备'] : ['流量渠道', '来源与媒介']);
+          const rows = p.locator('.insights tbody tr');
+          assert.equal(await rows.count(), 2);
+          assert.deepEqual((await rows.first().locator('td').allTextContents()).slice(0, 3),
+            visits ? ['/bags', '电脑', '2'] : ['Organic Search', 'google / organic', '2']);
+          await p.fill('#insightSearch', visits ? '手机' : 'bing');
+          assert.equal(await rows.count(), 1);
+          assert.equal(await rows.locator('td').nth(2).innerText(), '1');
+          await p.fill('#insightSearch', '');
+          assert.equal(await rows.count(), 2);
+          await p.click('.insights [data-column="6"]');
+          assert.equal(await rows.first().locator('td').nth(6).innerText(), '11.00%');
+          await p.click('.insights [data-column="6"]');
+          assert.equal(await rows.first().locator('td').nth(6).innerText(), '90.00%');
+        }
         if (page === 'benchmark') {
           await p.waitForSelector('.insights[data-cutoff]:not([data-loading])');
           assert.equal(await p.locator('.insights tbody tr').count(), 1);
@@ -438,6 +540,22 @@ export async function checkMatchingEditions(p) {
         assert.equal(await customButtons('GMC').count(), 5);
         if (process.env.MQX_PREVIEW && p.context().browser().browserType().name() === 'chromium')
           await p.screenshot({ path: 'build/playwright/custom-options.png' });
+        for (const [id, legacy, primary, secondary] of [
+          ['channels', 'origins', 'sessionDefaultChannelGroup', 'sessionSourceMedium'],
+          ['arrivals', 'devices', 'landingPage', 'deviceCategory'],
+        ]) {
+          await p.click(`[data-report="${id}"]`);
+          await p.waitForSelector(`[data-pick="${secondary}"]:checked`);
+          assert(await p.isChecked(`[data-pick="${primary}"]`));
+          assert.equal(await p.locator('#fieldList input:checked').count(), 11);
+          await p.click('#getFields');
+          await p.waitForSelector('#lines tbody tr');
+          assert.equal(await p.locator('#lines tbody tr').count(), 2);
+          await p.click(`[data-act=customReport][data-v="${legacy}"]`);
+          await p.waitForSelector(`[data-pick="${secondary}"]:checked`);
+          assert(!await p.isChecked(`[data-pick="${primary}"]`));
+          await p.click('[data-act=backCustom]');
+        }
         await p.click('[data-report="camp"]');
         assert.equal(await p.locator('#adLevel').count(), 0);
         await p.evaluate(() => { window.holdCampaign = true; });
@@ -485,7 +603,7 @@ export async function checkMatchingEditions(p) {
         const snapshot = structuredClone(window.__report);
         const report = structuredClone(snapshot);
         report.reports.hour = report.dates.slice(-12).map((date, i) => ({
-          date, camp: 'Sample ' + i, device: '电脑', cost: i + 1, value: 0,
+          date, camp: 'Sample ' + i, device: '电脑', hour: String(i + 10) + ':00', cost: i + 1, value: 0,
           clicks: 0, imps: 3, orders: 0,
         }));
         report.reports.adGroup = report.reports.hour.map((r, i) => ({
@@ -494,12 +612,134 @@ export async function checkMatchingEditions(p) {
         }));
         report.reports.ad = report.reports.adGroup.slice(0, 2).map((r, i) => ({ ...r, ad: 'Ad ' + i, adType: 'Test' }));
         report.catalog = [{ sku: 'TEST', spu: 'TEST', name: '测试手提包' }];
-        report.ads = report.reports.hour.map((r) => ({ ...r, sku: 'TEST', network: 'SEARCH_PARTNERS' }));
+        report.ads = report.reports.adGroup.map((r) => ({ ...r, sku: 'TEST', network: 'SEARCH_PARTNERS' }));
+        report.ads.push({ ...report.ads.at(-1), adGroup: '未提供广告组', cost: 5 });
         report.reports.placement = [{ date: report.dates.at(-32), camp: 'Sample 0', placement: 'example.invalid', imps: 10 }];
+        const sample = report.reports.adGroup.at(-1);
+        report.reports.adGroup.push({ ...sample, adGroup: 'Other', cost: 5 });
+        report.reports.region = [{ ...sample, region: 'California' }];
+        report.reports.groupRegion = [{ ...sample, region: 'Texas' }];
+        report.reports.term = [{ ...sample, term: 'tote <bag>' }];
+        report.reports.age = [{ ...sample, age: '25–34' }];
+        report.reports.gender = [{ ...sample, gender: '女性' }];
         local.placementDays = [report.reports.placement[0].date];
         local.replaceReport(report);
         window.restoreFixture = () => local.replaceReport(snapshot);
       });
+      await navigate('camp');
+      await navigate('hour');
+      const body = p.locator('.ad-report .list tbody');
+      const dimension = (key) => p.click('[data-act=adDimension][data-v='+key+']');
+      assert.match(await p.innerText('#freshness'), /23:59:59/);
+      assert.equal(await p.locator('.ad-report table').count(), 1);
+      assert.equal(await p.locator('.ad-bars.hours .ad-bar').count(), 24);
+      assert.match(await body.innerText(), /10:00/);
+      await p.click('.ad-report [data-step=next]');
+      assert.match(await body.innerText(), /21:00/);
+      await p.click('[data-act=sort][data-v=cost]');
+      assert.match(await body.locator('tr').first().innerText(), /21:00/);
+      await dimension('region');
+      assert.match(await body.innerText(), /California/);
+      assert.match(await p.innerText('#freshness'), /20:59:59/);
+      assert.equal(await p.locator('.ad-report .pager').count(), 1);
+      await dimension('hour');
+      await p.selectOption('#camp', 'Sample 11');
+      assert.equal(await body.locator('tr[data-act=detail]').count(), 1);
+      assert.deepEqual(await p.locator('#adGroup option').allTextContents(), ['全部广告组', 'Group 11', 'Other']);
+      await p.selectOption('#adGroup', 'Other');
+      await p.selectOption('#adMetric','cost');
+      assert.match(await p.innerText('.ad-bars'), /\$5\.00/);
+      assert.match(await body.innerText(), /\$5\.00/);
+      await dimension('region');
+      assert.match(await p.innerText('.ad-report'), /没有匹配/);
+      await dimension('placement');
+      assert.match(await p.innerText('.ad-report'), /不支持广告组/);
+      await dimension('hour');
+      await p.click('[data-act=trendToggle]');
+      assert(await p.locator('.heat').isVisible());
+      assert.match(await p.locator('.heat button:enabled').getAttribute('title'), /\$5\.00/);
+      const beforeResize = p.viewportSize();
+      for (const width of [1100, 1280, 1440]) {
+        await p.setViewportSize({ width, height: 820 });
+        assert(await p.evaluate(() => {
+          const { top, right } = document.querySelector('.filters .reset').getBoundingClientRect();
+          return Math.abs(top - document.querySelector('#adGroup').getBoundingClientRect().top) < 10 && right <= innerWidth;
+        }), `hour controls at ${width}`);
+      }
+      await p.setViewportSize(beforeResize);
+      await p.selectOption('#adGroup', 'Group 11');
+      await dimension('region');
+      assert.equal(await p.inputValue('#camp'), 'Sample 11');
+      assert.equal(await p.inputValue('#adGroup'), 'Group 11');
+      assert.match(await body.innerText(), /Texas/);
+      assert.match(await p.innerText('.ad-bars.ranked'), /Texas/);
+      await dimension('placement');
+      assert.doesNotMatch(await p.innerText('#content'), /同期商品广告网络/);
+      await p.selectOption('#camp', 'Sample 0');
+      assert.equal(await p.inputValue('#adGroup'), '');
+      await p.click('[data-act=reset]');
+      await navigate('term');
+      await p.selectOption('#camp', 'Sample 11');
+      await p.selectOption('#adGroup', 'Other');
+      assert.equal(await p.locator('.ad-none').count(), 1);
+      await p.selectOption('#adGroup', 'Group 11');
+      assert.match(await body.innerText(), /tote <bag>/);
+      await p.fill('#rowSearch', '女性');
+      await p.waitForSelector('.ad-none');
+      for (const [key, label] of [['gender','女性'], ['age','25–34'], ['term','tote <bag>']]) {
+        await dimension(key);
+        assert.equal(await p.inputValue('#adGroup'), 'Group 11');
+        if (key === 'term') assert.equal(await p.inputValue('#rowSearch'), '');
+        else assert.equal(await p.locator('#rowSearch').count(), 0);
+        assert.match(await body.innerText(), /\$12\.00/);
+        assert((await p.innerText('.ad-bars')).includes(label));
+        assert.equal(await p.locator('.ad-report table').count(), 1);
+      }
+      await p.click('[data-act=reset]');
+      await navigate('product');
+      await p.click('[data-act=apiFields]');
+      await p.waitForSelector('[data-pick="segments.product_brand"]');
+      assert.doesNotMatch(await p.innerText('#fieldList'), /自定义字段/);
+      await p.fill('#findField','商品品牌');
+      assert.deepEqual(await p.locator('#fieldList .field-pair small').allTextContents(), ['segments.product_brand']);
+      await p.check('[data-pick="segments.product_brand"]');
+      await p.fill('#findField','product_type_l5');
+      assert.equal(await p.innerText('#fieldList .field-pair b'), '商品五级类型');
+      await p.fill('#findField','商品类目');
+      await p.check('[data-pick="segments.product_category_level3"]');
+      await p.fill('#findField','');
+      await p.check('[data-pick="segments.product_condition"]');
+      await p.check('[data-pick="segments.product_custom_attribute0"]');
+      await p.evaluate(() => { window.testProductFields = true; });
+      await p.click('#getFields');
+      await p.waitForSelector('#lines');
+      const expected = ['segments.date','segments.product_item_id','segments.product_brand','segments.product_category_level3',
+        'segments.product_condition','segments.product_custom_attribute0','metrics.cost_micros','metrics.clicks'];
+      assert.deepEqual(await p.locator('#lines th small').allTextContents(), expected);
+      assert((await p.evaluate(() => window.productQuery)).startsWith(`SELECT ${expected.join(', ')} FROM shopping_performance_view `));
+      assert.deepEqual(await p.locator('#lines tbody td').allTextContents(),
+        ['2027-01-08','BAG-101','Example','手提包','全新','—','3.5','0']);
+      assert.match(await p.innerText('#fieldInfo'), /1 列无返回值/);
+      await p.fill('#searchRows','手提包');
+      assert.equal(await p.locator('#lines tbody tr').count(), 1);
+      await p.click('#selectFields');
+      await p.check('[data-pick="segments.product_store_id"]');
+      await p.check('[data-pick="metrics.cost_of_goods_sold_micros"]');
+      await p.click('#getFields');
+      assert.match(await p.innerText('#fieldInfo'), /门店 ID/);
+      await p.uncheck('[data-pick="metrics.cost_of_goods_sold_micros"]');
+      await p.uncheck('[data-pick="segments.product_store_id"]');
+      await p.evaluate(() => { window.testProductFields = false; });
+      await p.click('[data-act=apiFields]');
+      await p.click('[data-act=apiFields]');
+      await p.waitForSelector('#lines');
+      assert.match(await p.innerText('#fieldInfo'), /本机缓存/);
+      await p.click('#selectFields');
+      await p.check('#onlyPicked');
+      assert.equal(await p.locator('[data-pick]:checked').count(), expected.length);
+      await p.click('#selectFields');
+      assert.deepEqual(await p.locator('#lines th small').allTextContents(), expected);
+      await p.click('[data-act=apiFields]');
       await navigate('camp');
       await p.selectOption('#unit', 'year');
       const tab = async (target) => {
@@ -517,16 +757,20 @@ export async function checkMatchingEditions(p) {
         await p.screenshot({path:'build/playwright/display-options.png'});
       await tick('clicks', 'cards');
       await tab('filters');
-      assert.equal(await p.locator('#fl-device,#fl-adGroup,#fl-date,#fl-camp').count(), 0);
+      assert.equal(await p.locator('#fl-device,#fl-date,#fl-camp').count(), 0);
+      await p.selectOption('#fl-adGroup', 'Group 0');
       await p.selectOption('#fl-month', { index: 1 });
       await tab('cards');
       assert(await p.isChecked('[data-field=clicks]'));
       await p.keyboard.press('Escape');
+      assert.equal(await p.locator('#adGroup option:checked').textContent(), '选择广告组');
       await p.click('[data-act=cols]');
       assert(!await p.isChecked('[data-field=clicks]'));
       await tab('filters');
       assert.equal(await p.inputValue('#fl-month'), '');
-      await tick('value');
+      await tab('trends');
+      assert.equal(await p.locator('[data-target=trends]:checked').count(), 4);
+      for (const key of ['cost', 'value', 'roas', 'orders']) await tick(key);
       await tab('cols');
       await p.click('[data-act=metricApply]');
       assert.equal(await p.locator('.metric-tabs [aria-pressed=true]').getAttribute('data-v'), 'trends');
@@ -566,9 +810,10 @@ export async function checkMatchingEditions(p) {
       await navigate('adGroup');
       assert.match(await p.innerText('.list h2'), /广告组明细/);
       assert.match(await p.innerText('.list tbody'), /Group 9/);
+      assert.equal(await p.locator('.kpi[aria-pressed=true]').count(), 4);
       await p.click('.kpi[data-v=cost]');
-      await p.click('.kpi[data-v=roas]');
-      await p.click('.kpi[data-v=orders]');
+      assert.equal(await p.locator('.kpi[aria-pressed=true]').count(), 3);
+      await p.click('.kpi[data-v=cost]');
       assert.equal(await p.locator('.kpi[aria-pressed=true]').count(), 4);
       assert.equal(await p.locator('.trend-panel svg').count(), 1);
       await p.click('[data-act=trendToggle]');
@@ -601,6 +846,17 @@ export async function checkMatchingEditions(p) {
       await p.selectOption('#adGroup', { label: '返回系列汇总' });
       assert.match(await p.innerText('.list h2'), /系列明细/);
       await navigate('product');
+      await p.selectOption('#camp', 'Sample 11');
+      assert.deepEqual(await p.locator('#adGroup option').allTextContents(), ['全部广告组', 'Group 11']);
+      await p.click('[data-act=cols]');
+      await tab('filters');
+      await p.selectOption('#fl-adGroup', 'Group 11');
+      await p.click('[data-act=metricApply]');
+      assert.equal(await p.inputValue('#adGroup'), 'Group 11');
+      assert.equal(await p.innerText('.kpi[data-v=cost] strong'), '$12.00');
+      await p.selectOption('#adGroup', '');
+      assert.equal(await p.innerText('.kpi[data-v=cost] strong'), '$17.00');
+      await p.selectOption('#camp', '');
       await p.click('[data-act=matrixView][data-v="1"]');
       assert.equal(await p.locator('.matrix').count(), 1);
       assert.equal(await p.locator('#content > .list').count(), 1);
@@ -659,10 +915,13 @@ export async function checkMatchingEditions(p) {
       assert.equal(await p.locator('#ad option[value]').count(), 2);
       await p.click('[data-act=apiFields]');
       await p.waitForSelector('[data-pick="ad_group_ad.ad.id"]');
+      await p.evaluate(() => { window.testAdBars = true; });
       await p.click('#getFields');
       await p.waitForSelector('[data-bar]');
       await p.check('[data-bar="metrics.clicks"]');
       assert.equal(await p.locator('[data-bar]:checked').count(), 2);
+      assert.equal(await p.locator('#lines .value-bar').count(), 4);
+      await p.evaluate(() => { window.testAdBars = false; });
       await p.click('[data-act=apiFields]');
       await p.selectOption('#ad', 'Ad 0');
       assert.equal(await p.innerText('.kpi[data-v=cost] strong'), '$1.00');
@@ -761,9 +1020,40 @@ export async function checkMatchingEditions(p) {
     await confirmReload('#purge');
     assert.deepEqual(await dashboard(), baseline);
     assert.equal(await savedId(), 'replacement');
+    const openSales = async () => {
+      await p.evaluate(() => {
+        const report = structuredClone(window.__report);
+        report.catalog = [{ sku: 'TEST', spu: 'TEST', name: '测试商品' }];
+        report.site = report.dates.slice(-3).map((date) => ({
+          date, sku: 'TEST', device: '电脑', views: 10, carts: 3, buys: 1, sales: 42,
+        }));
+        window.__local.replaceReport(report);
+      });
+      await navigate('sales');
+      await p.click('[data-act=sourceChoice][data-v=google]');
+      await p.waitForSelector('.trend-panel svg');
+    };
+    const checkedCards = () => p.locator('.kpi[aria-pressed=true]').evaluateAll(
+      (nodes) => nodes.map((node) => node.dataset.v),
+    );
+    const allSales = ['sales', 'buys', 'cartRate', 'buyRate'];
+    await openSales();
+    assert.deepEqual(await checkedCards(), allSales);
+    assert.equal(await p.locator('.trend-labels button').count(), 4);
+    await p.click('.kpi[data-v=buys]');
+    await p.click('.trend-labels [data-v=cartRate]');
+    await navigate('site');
+    assert.deepEqual(await checkedCards(), allSales);
+    await navigate('sales');
+    assert.deepEqual(await checkedCards(), ['sales', 'buyRate']);
     await p.reload();
     assert.deepEqual(await dashboard(), baseline);
     assert.equal(await p.evaluate(() => window.googleCalls.length + window.calls.length), 0);
+    await openSales();
+    assert.deepEqual(await checkedCards(), ['sales', 'buyRate']);
+    assert.equal(await p.locator('.trend-labels button').count(), 2);
+    await p.click('[data-act=reset]');
+    assert.deepEqual(await checkedCards(), allSales);
     await p.click('[data-v=source]');
     await p.click('[data-act=keys]');
     // A network reconnect during a dialog must repair the gap once the dialog closes.
