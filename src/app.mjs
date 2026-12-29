@@ -4,6 +4,7 @@ import { adChartData, adOptions, breakdownRows, breakdowns } from './ad-breakdow
 import { thumbnail } from './product-images.mjs';
 import { productCodes } from './product-codes.mjs';
 import { trendOptions, trendPeriod, periodButtons, bindPeriods, periodsOverlap } from './trend.mjs';
+import { stableColor, trendColor } from './chart-colors.mjs';
 import { icon as I, bag } from './art.mjs';
 import { freshness, rawView } from './raw-view.mjs';
 import { preference } from './preferences.mjs';
@@ -676,10 +677,6 @@ function saveMetrics({ cards, trends, cols, dims }) {
   catch { toast('无法保存指标，请检查本机存储空间'); return false; }
   return true;
 }
-function trendColor(i) {
-  const colors = ['#107962', '#496ac9', '#c56c23', '#9256c3', '#b5476b', '#01839c', '#756f23'];
-  return colors[i] || `hsl(${i * 137 % 360},60%,38%)`;
-}
 function cards() {
   let x = ctx,
     s = state;
@@ -709,7 +706,7 @@ function cards() {
         o = x.z[k],
         pct = o && n != null ? ((n - o) / Math.abs(o)) * 100 : null;
       const pressed = x.trends.includes(k) && (selectable || x.home || s.chartsOpen);
-      const col = pressed ? trendColor(x.trends.indexOf(k)) : palette[i % palette.length];
+      const col = trendColor(k);
       const delta = pct == null ? '<small>本期</small>' : Math.abs(pct) < 0.05
         ? '<span class="flat">持平</span>'
         : `<span class="${(k === 'position' ? pct > 0 : pct < 0) ? 'down' : 'up'}">${I(pct < 0 ? 'ArrowDownRight' : 'ArrowUpRight', 14)}${Math.abs(pct).toFixed(1)}%</span><small>较上期</small>`;
@@ -750,10 +747,10 @@ function lineChart() {
   const keys = ctx.trends;
   const root = $('#line');
   root.classList.toggle('many', keys.length > 1);
-  const lines = keys.flatMap((k, j) => periods.map(({ name, labels, groups }, t) => ({
+  const lines = keys.flatMap((k) => periods.map(({ name, labels, groups }, t) => ({
     name: keys.length === 1 ? name : `${M[k]} · ${name}`,
     labels, values: labels.map((d) => groups.get(d)?.[k] ?? null),
-    metric: k, caption: local ? M[k] : '', previous: name === '上期', color: keys.length === 1 && t ? '#55738a' : trendColor(j),
+    metric: k, caption: local ? M[k] : '', previous: name === '上期', color: keys.length === 1 && t ? '#55738a' : trendColor(k),
   })));
   const units = keys.map((k) => money.includes(k) ? '$' : rates.includes(k) ? '%' : k === 'roas' ? '×' : k === 'position' ? '排名' : '数量');
   const scales = uniq(units);
@@ -835,7 +832,7 @@ function chartArea() {
         : '系列'
   }占比</h2>${metricSelect('share', x.home ? ['sales', 'buys', 'cost', 'value', 'clicks', 'imps', 'orders'] : x.site ? ['views', 'buys', 'sales'] : x.only ? ['imps'] : ['cost', 'value', 'clicks', 'imps', 'orders'], metric)}</div><div class="donut">${invalid
     ? `<div class="chartEmpty">${invalid}</div>`
-    : `<div class="ring"><div id="pie"></div><div class="center"><small>${M[metric]}</small><b title="${fmt(metric, sum)}">${fmt(metric, sum)}</b></div></div><div class="legend">${data.map((t, i) => `<div title="${esc(t.name)} · ${fmt(metric, t.value)}"><i style="background:${palette[i % palette.length]}"></i><span>${esc(t.name)}</span><b>${((t.value / sum) * 100).toFixed(1)}%</b></div>`).join('')}</div>`}</div></section>`;
+    : `<div class="ring"><div id="pie"></div><div class="center"><small>${M[metric]}</small><b title="${fmt(metric, sum)}">${fmt(metric, sum)}</b></div></div><div class="legend">${data.map((t) => `<div title="${esc(t.name)} · ${fmt(metric, t.value)}"><i style="background:${stableColor(t.name)}"></i><span>${esc(t.name)}</span><b>${((t.value / sum) * 100).toFixed(1)}%</b></div>`).join('')}</div>`}</div></section>`;
   const line = `<section><div class="boxhead"><h2>${local && x.trends.length === 1 ? M[x.trends[0]] + '趋势' : '表现趋势'}</h2>${
     local
       ? sel(
@@ -859,7 +856,7 @@ function chartArea() {
       lineChart();
       if (x.seo || invalid) return;
       chart('pie', {
-        color: palette,
+        color: data.map((t) => stableColor(t.name)),
         tooltip: {
           trigger: 'item',
           confine: true,
@@ -1036,8 +1033,8 @@ function table(reuse = false, sort = true) {
   pageNo = range.page;
   const header = [...s.dimensions, ...s.cols],
     isOverview = s.page === 'home';
-  const quickLevels = !isAccount(s.page) && ['home', 'sales', 'product', 'site'].includes(s.page) && !(local && s.page === 'product');
-  const heading = x.breakdown ? '' : `<div class="boxhead"><h2>${isOverview ? (live ? '经营明细' : '商品表现') : pagesTitle()}</h2>${quickLevels ? productLevels(false) : ''}<div class="grow"></div>${local ? '' : b('filter', '筛选', 'ListFilter', 'sm') + b('dims', '维度', 'Grid2X2', 'sm') + b('cols', '指标', 'SlidersHorizontal', 'sm')}</div>`;
+  const quickLevels = !isAccount(s.page) && ['home', 'sales', 'product', 'site'].includes(s.page);
+  const heading = x.breakdown ? '' : `<div class="boxhead"><h2>${isOverview ? (live ? '经营明细' : '商品表现') : pagesTitle()}</h2>${quickLevels ? productLevels(local && s.page === 'product') : ''}<div class="grow"></div>${local ? '' : b('filter', '筛选', 'ListFilter', 'sm') + b('dims', '维度', 'Grid2X2', 'sm') + b('cols', '指标', 'SlidersHorizontal', 'sm')}</div>`;
   return `<section class="list">${heading}
  ${s.page === 'pivot' || s.dimensions.length > 1 ? `<div class="dimrow">分组顺序 ${s.dimensions.map((k) => `<span>${D[k]}</span>`).join(I('ChevronRight', 13))}</div>` : ''}
  <div class="scroller"><table><thead><tr>${header.map((k) => `<th aria-sort="${k !== s.sort ? 'none' : s.asc ? 'ascending' : 'descending'}"><button data-act="sort" data-v="${k}">${D[k] || M[k]} ${k === s.sort ? (s.asc ? '↑' : '↓') : I('ArrowUpDown', 12)}</button></th>`).join('')}<th>详情</th></tr></thead><tbody>${reportRows(range.start, range.end)}<tr class="total"><td colspan="${s.dimensions.length}">合计</td>${reportValues(x.a)}<td></td></tr></tbody></table></div><div class="pager" id="reportPager"></div></section>`;
@@ -1393,10 +1390,9 @@ function draw(retain = false) {
   const expanded = ctx.home || state.chartsOpen;
   const area = expanded ? chartArea() : null;
   const product = local && ['product', 'pivot'].includes(state.page);
-  const compareView = product ? productLevels(true) : '';
   const reveal = ctx.home
     ? ''
-    : `<div class="reveal">${compareView}${b('trendToggle', expanded ? '收起趋势图' : '查看趋势图', 'ChartSpline', 'ghost sm')}</div>`;
+    : `<div class="reveal">${b('trendToggle', expanded ? '收起趋势图' : '查看趋势图', 'ChartSpline', 'ghost sm')}</div>`;
 
   $('#content').innerHTML =
     (local

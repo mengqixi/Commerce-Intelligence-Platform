@@ -9,8 +9,8 @@ using System.Web.Script.Serialization;
 using System.Collections.Generic;
 using Microsoft.Web.WebView2.WinForms;
 using Microsoft.Web.WebView2.Core;
-[assembly: AssemblyVersion("0.6.8.0")]
-[assembly: AssemblyFileVersion("0.6.8.0")]
+[assembly: AssemblyVersion("0.6.9.0")]
+[assembly: AssemblyFileVersion("0.6.9.0")]
 
 static class Launcher {
   [DllImport("user32.dll")] static extern bool SetProcessDpiAwarenessContext(IntPtr value);
@@ -219,3 +219,4 @@ class Dashboard:Form{
   }
   void Fail(Exception error){Result=1;if(test)File.WriteAllText("desktop-check.txt",error.ToString());else MessageBox.Show("无法启动桌面版。请检查 Microsoft Edge WebView2 运行时及文件夹写入权限。\n"+error.Message,"梦柒兮工作台");Close();}
 }
+

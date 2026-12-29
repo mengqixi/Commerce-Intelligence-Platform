@@ -1048,8 +1048,6 @@ body[data-page='source'] #freshness {
 .kpi[aria-pressed=true] .trend-check { background: var(--g); color: white; border-color: var(--g); }
 .internal .kpi > div:first-child { display: flex; width: 100%; align-items: center; }
 .internal .kpi > div:first-child > span { height: auto; width: auto; }
-.internal .reveal .levels { margin-right: auto; }
-.internal .reveal .levels button { display: flex; gap: 5px; }
 .internal .date-action { margin: 12px auto 0; }
 .placement-note { display: flex; gap: 12px; align-items: center; flex-wrap: wrap; padding: 14px 18px; }
 .placement-note p { color: #536963; font-size: 13px; margin: 0; }

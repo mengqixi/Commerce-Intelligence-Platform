@@ -1,5 +1,7 @@
 import assert from 'node:assert/strict';
 import { generateKeyPairSync, randomBytes, createCipheriv, pbkdf2Sync } from 'node:crypto';
+import { trendColor } from '../src/chart-colors.mjs';
+const fixedCostColor = trendColor('cost');
 
 async function checkCatalogColumns(p) {
   const dialog = p.locator('dialog.catalog-columns');
@@ -846,7 +848,7 @@ export async function checkMatchingEditions(p) {
       assert.equal(await p.locator('.metric-tabs [aria-pressed=true]').getAttribute('data-v'), 'trends');
       await tick('cost');
       await p.click('[data-act=metricApply]');
-      assert(await p.locator('#line svg path[fill="#107962"]').count() > 0, 'isolated annual point');
+       assert(await p.locator(`#line svg path[fill="${fixedCostColor}"]`).count() > 0, 'isolated annual point');
       assert.equal(await p.locator('.legend > div').count(), 11);
       assert(await p.locator('.legend').evaluate((el) =>
         el.firstElementChild.getBoundingClientRect().top >= el.getBoundingClientRect().top));
@@ -866,14 +868,14 @@ export async function checkMatchingEditions(p) {
       assert.equal(await p.locator('.trend-labels button').count(), 3);
       assert.equal(await p.locator('.kpi[aria-pressed=true]').count(), 2);
       await p.selectOption('#unit', 'date');
-      const panels = await p.locator('.trend-panel svg').evaluateAll((svgs) => svgs.map((svg) => {
+       const panels = await p.locator('.trend-panel svg').evaluateAll((svgs, color) => svgs.map((svg) => {
         const texts = [...svg.querySelectorAll('text')];
         const ticks = texts.filter((t) => t.textContent.includes('/')).map((t) => t.getCTM().e);
         const rows = (suffix) => texts.filter((t) => t.textContent.includes(suffix)).map((t) => t.getCTM().f);
-        const dots = [...svg.querySelectorAll('path[fill="#107962"]')]
+         const dots = [...svg.querySelectorAll(`path[fill="${color}"]`)]
           .filter((dot) => dot.getCTM().a > 0).map((dot) => dot.getCTM().e);
         return { ticks, left: rows('$'), right: rows('×'), dots };
-      }));
+       }), fixedCostColor);
       assert(panels[0].ticks.length >= 2 && panels[0].dots.length > 0);
       assert.match(await p.innerText('.trend-labels'), /峰值/);
       assert(panels[0].dots.every((x) => panels[0].ticks.some((tick) => Math.abs(tick - x) < 0.1)));
@@ -1146,10 +1148,10 @@ export async function checkMatchingEditions(p) {
     const graph = p.locator('#trendPanel0 svg');
     const opacity = color => graph.locator(`path[stroke="${color}"][stroke-dasharray]`).first()
       .evaluate(el => Number(getComputedStyle(el).strokeOpacity) * Number(getComputedStyle(el).opacity));
-    assert(await opacity('#107962') < 0.2);
-    assert(await opacity('#496ac9') > 0.8);
+    assert(await opacity(trendColor('cost')) < 0.2);
+    assert(await opacity(trendColor('value')) > 0.8);
     await p.hover('#line .trend-labels small');
-    assert(await opacity('#107962') > 0.8);
+    assert(await opacity(trendColor('cost')) > 0.8);
     await graph.hover();
     await p.waitForSelector('#trendPanel0 .trend-comparison');
     assert.equal(await p.locator('#trendPanel0 .trend-comparison b').count(), 8);

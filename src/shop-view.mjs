@@ -1,5 +1,6 @@
 import { pagination } from './pagination.mjs';
 import { trendOptions, trendPeriod, periodButtons, bindPeriods, periodsOverlap } from './trend.mjs';
+import { trendColor } from './chart-colors.mjs';
 import { icon } from './art.mjs';
 import { thumbnail, productImageButton, prepareProductImage } from './product-images.mjs';
 import { preference } from './preferences.mjs';
@@ -232,7 +233,7 @@ export async function shopView(root, s, { dates, from, to }, { esc, chart, draw,
       const daily = new Map(group(list, ['date'], [metric]).map((r) => [r.date, r[metric]]));
       const values = dates.map(d => gap.has(d) ? null : (daily.get(d) ?? 0));
       lines.push({ name: `${labels[metric]} · ${previous ? '上期' : '本期'}`, metric, caption: labels[metric],
-        labels: dates, values, previous, color: previous && mode() === 'both' ? '#55738a' : '#107962' });
+        labels: dates, values, previous, color: previous && mode() === 'both' ? '#55738a' : trendColor(metric) });
     }
     if (mode() !== 'previous') add(filtered, range, false);
     if (mode() !== 'current') add(matches(previousRows), previousRange, true);
