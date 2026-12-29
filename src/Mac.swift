@@ -152,7 +152,14 @@ final class App: NSObject, NSApplicationDelegate, WKUIDelegate, WKNavigationDele
         window.contentView = web
         window.minSize = NSSize(width: 830,height: 600)
         window.center()
-        if !testing { window.makeKeyAndOrderFront(nil); NSApp.activate(ignoringOtherApps: true) }
+        if !testing {
+            window.makeKeyAndOrderFront(nil)
+            NSApp.activate(ignoringOtherApps: true)
+            // WKWebView can throttle its own timers while the window is hidden.
+            Timer.scheduledTimer(withTimeInterval: 60, repeats: true) { [weak self] _ in
+                self?.web.evaluateJavaScript("window.dispatchEvent(new Event('mqx-sync-tick'))", completionHandler: nil)
+            }
+        }
         else { DispatchQueue.main.asyncAfter(deadline: .now()+30) { exit(2) } }
         web.loadFileURL(page, allowingReadAccessTo: page.deletingLastPathComponent())
     }

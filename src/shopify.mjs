@@ -94,6 +94,7 @@ function inventoryRow(r) {
     stock: r.inventoryItem.tracked && r.inventoryQuantity != null ? number(r.inventoryQuantity) : '未跟踪',
     status: r.product.status,
     productId: r.product.id.split('/').pop(),
+    handle: r.product.handle,
     variantId: r.id.split('/').pop(),
   };
 }
@@ -315,7 +316,7 @@ export async function shopify(storage, legacyStart, notify, teamAuth, onHome) {
       };
     $('.shopStatus').textContent = shop.status;
   }
-  async function sync({ data, remember, manual = false, force = false } = {}) {
+  async function sync({ data, remember, manual = false, force = false, refreshLatest = false } = {}) {
     if (shop.busy) return;
     if (!data && !auth && !saved) {
       if (manual) update('请先填写 Shopify 授权');
@@ -329,6 +330,7 @@ export async function shopify(storage, legacyStart, notify, teamAuth, onHome) {
       success = false, cached = false;
     try {
       const keys = new Set((await storage(['*']))[0]);
+      const latestHashes = new Map();
       // Check even dates outside the visible report, without retaining a full order history in memory.
       const daily = [...keys].filter((key) => /^shop:(home|sales|orders):\d{4}-\d\d-\d\d$/.test(key));
       damaged.clear();
@@ -338,6 +340,8 @@ export async function shopify(storage, legacyStart, notify, teamAuth, onHome) {
           if (!(await validDay(chunks[j], key.slice(-10)))) {
             damaged.add(key);
             keys.delete(key);
+          } else if (refreshLatest && key.endsWith(end)) {
+            latestHashes.set(key, chunks[j].hash);
           }
         }));
       }
@@ -346,13 +350,15 @@ export async function shopify(storage, legacyStart, notify, teamAuth, onHome) {
         ranges(
           first,
           end,
-          new Set(force ? [] : days(first, end).filter((d) => keys.has(keyFor(type, d)))),
+          new Set(force ? [] : days(first, end).filter((d) =>
+            !(refreshLatest && d === end) && keys.has(keyFor(type, d)))),
           type === 'home',
         );
       const eligible = () =>
         shop.meta.all ? shop.meta.opened : [shop.meta.opened, shift(today, -59)].sort().at(-1);
       if (
         !data &&
+        !refreshLatest &&
         !manual &&
         !force &&
         shop.meta?.opened &&
@@ -386,6 +392,7 @@ export async function shopify(storage, legacyStart, notify, teamAuth, onHome) {
         all: currentAppInstallation.accessScopes.some((s) => s.handle === 'read_all_orders'),
       };
       const credential = data ? (remember ? await seal(data) : null) : saved;
+      cached = refreshLatest && shop.meta?.checked === today && shop.meta.all === next.all;
       const writes = [['shop', next]];
       if (data) writes.push(['shopAuth', credential]);
       await storage([], writes);
@@ -395,7 +402,7 @@ export async function shopify(storage, legacyStart, notify, teamAuth, onHome) {
       shop.connected = true;
       const problems = [];
       const jobs = ['home', 'sales', 'catalog', 'orders'].flatMap((type) => {
-        if (type === 'catalog') return manual || force || shop.inv?.date !== today || !shop.inv?.images ? [{ type }] : [];
+        if (type === 'catalog') return manual || force || refreshLatest || shop.inv?.date !== today || !shop.inv?.images ? [{ type }] : [];
         return plan(type, type === 'orders' ? eligible() : opened).map(([a, b]) => ({ type, a, b }));
       });
       for (const [index, { type, a, b }] of jobs.entries()) {
@@ -413,6 +420,8 @@ export async function shopify(storage, legacyStart, notify, teamAuth, onHome) {
               if (url) images[rows[i].variantId] = url;
             });
             const fresh = { date: today, rows, images };
+            if (cached && JSON.stringify(shop.inv) === JSON.stringify(fresh)) continue;
+            cached = false;
             await storage([], [['shopInventory', fresh]]);
             shop.inv = fresh;
             continue;
@@ -426,6 +435,8 @@ export async function shopify(storage, legacyStart, notify, teamAuth, onHome) {
               return [keyFor(type, date), { date, rows: items, hash: await digest(JSON.stringify(items)) }];
             }),
           );
+          if (cached && writes.every(([key, day]) => latestHashes.get(key) === day.hash)) continue;
+          cached = false;
           await storage([], writes);
           for (const [k] of writes) {
             keys.add(k);

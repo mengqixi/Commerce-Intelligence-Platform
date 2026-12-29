@@ -44,6 +44,26 @@ export function dateTicks(count, width, spacing) {
   return new Set(Array.from({ length: intervals + 1 }, (_, i) => Math.round((i * last) / intervals)));
 }
 
+// Equal totals alone do not mean the trend lines coincide. Never offset data points.
+export function periodsOverlap([current, previous]) {
+  return !!previous && current.values.length === previous.values.length &&
+    current.values.some(Number.isFinite) &&
+    current.values.every((v, i) => v === previous.values[i]);
+}
+
+function comparisonTip(pairs, index, format, missing) {
+  const [current, previous] = pairs[0];
+  const cell = line => {
+    const value = line.values[index];
+    if (!line.labels[index]) return '—';
+    return Number.isFinite(value) ? format(value, line.axisIndex ?? 0, line) : missing;
+  };
+  const heading = line => `<span>${line.previous ? '上期' : '本期'}<br>${line.labels[index] ?? '—'}</span>`;
+  return `<div class="trend-comparison"><span>指标</span>${heading(current)}${heading(previous)}${
+    pairs.map(([a, b]) => `<span style="color:${a.color || '#107962'}">● ${a.caption}</span><b>${cell(a)}</b><b>${cell(b)}</b>`).join('')
+  }</div>`;
+}
+
 export function trendOptions(lines, {
   format, axis, integer = false, axes = [{ axis, integer }], missing = '无数据',
   panel, paired = axes.length > 1, relative = false,
@@ -58,6 +78,10 @@ export function trendOptions(lines, {
     }
   }
   const count = Math.max(...lines.map((line) => line.labels.length));
+  const hasCurrent = lines.some(line => !line.previous);
+  const pairs = lines.filter(line => !line.previous && line.caption)
+    .map(line => [line, lines.find(old => old.previous && old.metric === line.metric)])
+    .filter(([, old]) => old);
   // Consecutive equal-length periods can span different numbers of calendar months.
   const labels = Array.from({ length: count }, (_, i) => lines[0].labels[i] ?? `上期 ${lines[1].labels[i]}`);
   const years = new Set(labels.map((s) => s.replace(/^上期 /, '').slice(0, 4)));
@@ -89,8 +113,9 @@ export function trendOptions(lines, {
       backgroundColor: '#fff',
       borderColor: '#e3e9e8',
       textStyle: { fontSize: 12, color: '#253d38' },
-      formatter: (items) =>
-        items
+      formatter: (items) => pairs.length && items.length
+        ? comparisonTip(pairs, items[0].dataIndex, format, missing)
+        : items
           .map(({ marker, seriesIndex, dataIndex }) => {
             const { labels, values, name } = lines[seriesIndex];
             const value = values[dataIndex];
@@ -133,14 +158,14 @@ export function trendOptions(lines, {
       name,
       type: 'line',
       data: relative ? values.map((v) => Number.isFinite(v) ? v / (peaks.get(metric) || 1) : null) : values,
-      ...pointStyle(values, marked, previous),
+      ...pointStyle(values, marked, previous && hasCurrent),
       smooth: 0.3,
       clip: false,
       z: previous ? 2 : 3,
       itemStyle: { color, borderColor: '#fff', borderWidth: 1.3 },
       lineStyle: {
-        type: previous ? [5, 5] : 'solid', cap: 'round', join: 'round',
-        width: previous ? 1.6 : 2.5, opacity: previous ? 0.5 : 1,
+        type: previous ? [6, 5] : 'solid', cap: 'round', join: 'round',
+        width: previous && hasCurrent ? 2 : 2.5, opacity: previous && hasCurrent ? 0.86 : 1,
       },
       areaStyle: previous || axes.length > 1 || relative || lines.some((line) => line.metric !== metric)
         ? undefined
@@ -158,5 +183,28 @@ export function trendOptions(lines, {
             },
           },
     })),
+  };
+}
+
+export function trendPeriod(saved, available, fallback = 'both') {
+  if (!available) return 'current';
+  return ['current', 'previous', 'both'].includes(saved) ? saved : fallback;
+}
+
+export function periodButtons(mode, available) {
+  const choices = [['current', '本期'], ['previous', '上期'], ['both', '两期']];
+  return `<div class="trend-period" role="group" aria-label="趋势图显示时段">${choices.map(([key, label]) => {
+    const disabled = key !== 'current' && !available;
+    const title = disabled ? '没有可对比的完整上期' : key === 'both' ? '同时显示本期和上期' : '仅显示' + label;
+    return `<button type="button" data-period="${key}" aria-pressed="${key === mode}" title="${title}" ${disabled ? 'disabled' : ''}>${key === 'both' ? '' : '<i aria-hidden="true"></i>'}${label}</button>`;
+  }).join('')}</div>`;
+}
+
+export function bindPeriods(root, select) {
+  root.onclick = event => {
+    const button = event.target.closest('button[data-period]');
+    if (!button || button.disabled || button.getAttribute('aria-pressed') === 'true') return;
+    for (const b of root.querySelectorAll('button')) b.setAttribute('aria-pressed', String(b === button));
+    select(button.dataset.period);
   };
 }

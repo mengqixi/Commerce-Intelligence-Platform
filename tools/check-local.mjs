@@ -11,6 +11,49 @@ import { dateRange } from '../src/preferences.mjs';
 import { adsRange, endDate } from '../src/pacific.mjs';
 import { adChartData, adOptions, breakdownRows } from '../src/ad-breakdowns.mjs';
 import { productValue } from '../src/product-fields.mjs';
+import { productCodes } from '../src/product-codes.mjs';
+import { trendOptions, trendPeriod, periodsOverlap } from '../src/trend.mjs';
+
+{
+  const sku = 'A12B3412345BK', spu = '12345';
+  const base = [{ slug: 'test-bag', spu }, { slug: 'another-link', spu }];
+  const item = { productId: '100', variantId: '101', handle: 'test-bag', sku };
+  const lookup = productCodes([item], base, [{ H: '201', E: 'old', B: spu }]);
+  for (const key of ['shopify_ZZ_100_101', 'shopify_US_100_101', sku, '101'])
+    assert.deepEqual(lookup(key), { sku, spu });
+  assert.deepEqual(lookup('100'), { sku: '', spu });
+  assert.deepEqual(lookup('shopify_ZZ_200_201'), { sku: 'old', spu });
+  assert.deepEqual(lookup('shopify_ZZ_200_101'), {});
+  assert.deepEqual(lookup('unknown'), { sku: '', spu: '' });
+  assert.deepEqual(productCodes([item])('101'), { sku, spu: '' });
+  assert.equal(productCodes([{ ...item, handle: undefined }], base)('101').spu, spu);
+  assert.equal(productCodes([item], [...base, { slug: item.handle, spu: '43210' }])('101').spu, '');
+  assert.deepEqual(productCodes([item, { ...item, sku: 'different' }], base)('101'), {});
+  assert.deepEqual(productCodes([item, { ...item, variantId: '102', sku: '101' }], base)('101'), {});
+}
+{
+  const current = { name: '本期', metric: 'sales', values: [10, 20], labels: ['2027-01-01', '2027-01-02'] };
+  const previous = { name: '上期', metric: 'sales', previous: true, values: [5, 10], labels: ['2026-12-30', '2026-12-31'] };
+  const options = { format: String, relative: true };
+  const both = trendOptions([current, previous], options);
+  assert.deepEqual(both.xAxis.data, current.labels);
+  assert.deepEqual(both.series[1].data, [0.25, 0.5]);
+  assert.match(both.tooltip.formatter([0, 1].map(seriesIndex => ({ seriesIndex, dataIndex: 0, marker: '' }))),
+    /本期 · 2027-01-01.*>10<.*上期 · 2026-12-30.*>5</);
+  const prior = trendOptions([previous], options);
+  assert.deepEqual(prior.xAxis.data, previous.labels);
+  assert.deepEqual(prior.series[0].data, [0.5, 1]);
+  assert.equal(trendPeriod('previous', false), 'current');
+  assert.equal(trendPeriod('previous', true), 'previous');
+  assert.equal(trendPeriod('invalid', true), 'both');
+  assert(periodsOverlap([current, { ...previous, values: [10, 20] }]));
+  assert(!periodsOverlap([current, { ...previous, values: [20, 10] }]));
+  assert(!periodsOverlap([current, { ...previous, values: [10, null] }]));
+  assert(!periodsOverlap([{ values: [null] }, { values: [null] }]));
+  assert(!periodsOverlap([current]));
+  const paired = trendOptions([current, previous].map(line => ({ ...line, caption: '销售额' })), options);
+  assert.match(paired.tooltip.formatter([{ dataIndex: 0 }]), /2027-01-01.*2026-12-30.*销售额.*<b>10<\/b><b>5<\/b>/);
+}
 
 {
   const sample = { date: '2026-12-10', camp: 'A', cost: 20, clicks: 2, imps: 30, value: 40 };
@@ -284,6 +327,7 @@ assert.equal(thumbnailURL('http://cdn.shopify.com/a.jpg'), '');
     productImages: { 未标注: 'wrong-image' },
   } };
   assert.match(productImageButton(item, String), /a\.jpg\?width=96/);
+  assert.match(thumbnail('shopify_ZZ_100_101', String), /a\.jpg\?width=96/);
   assert.doesNotMatch(productImageButton(item, String), /has-image/);
   assert.match(productImageButton({ sku: 'abc' }, String), /b\.jpg\?width=96/);
   assert.equal(thumbnail('未标注', String), '');
@@ -403,8 +447,64 @@ for (const engine of [chromium, webkit]) {
       buffer: Buffer.from('{"token_uri":"https://example.invalid/"}'),
     });
     await p.locator('.problem').waitFor();
+    // Exercise the scheduling source separately, including a suspended timer after sleep.
+    const timer = await browser.newPage();
+    await timer.goto('about:blank');
+    const schedule = readFileSync('src/auto-sync.mjs', 'utf8').replace('export function watchSync', 'function watchSync');
+    await timer.addScriptTag({ content: schedule });
+    const events = await timer.evaluate(async () => {
+      const seen = [];
+      let now = 0, pulse, connected = true, busy = false, online = true, phase;
+      Date.now = () => now;
+      Object.defineProperty(navigator, 'onLine', { get: () => online });
+      window.setInterval = (fn, delay) => {
+        if (delay !== 60000) throw Error('Unexpected sync check interval');
+        pulse = fn;
+      };
+      const started = watchSync({
+        day: () => 'same-day',
+        connected: () => connected,
+        busy: () => busy,
+        run: () => {
+          started();
+          seen.push(phase);
+          if (phase === 'wake') throw Error('offline');
+        },
+        failure: () => seen.push('failed'),
+      });
+      started();
+      now += 4 * 3600000;
+      phase = 'blocked';
+      busy = true;
+      await pulse();
+      busy = false;
+      connected = false;
+      await pulse();
+      connected = true;
+      online = false;
+      await pulse();
+      online = true;
+      const dialog = document.body.appendChild(document.createElement('dialog'));
+      dialog.showModal();
+      await pulse();
+      dialog.remove();
+      phase = 'wake';
+      await pulse();
+      phase = 'duplicate';
+      await pulse();
+      phase = 'retry';
+      window.dispatchEvent(new Event('online'));
+      await pulse();
+      now += 3600000;
+      phase = 'locked';
+      window.addEventListener('mqx-before-sync', e => e.preventDefault(), { once: true });
+      await pulse();
+      return seen;
+    });
+    assert.deepEqual(events, ['wake', 'failed', 'retry']);
+    await timer.close();
     assert.deepEqual(errors, []);
-    console.log(engine.name(), 'PASS local startup, invalid file rejection, no network');
+    console.log(engine.name(), 'PASS local startup, invalid file rejection, no network, sleep, sync guards, retry');
   } finally {
     await browser.close();
   }

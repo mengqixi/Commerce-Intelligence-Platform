@@ -91,8 +91,8 @@ export async function fillTracking(book, end, { storage, google, shop, progress,
         if (!Array.isArray(c?.rows) || c.date !== date || c.hash !== (await digest(JSON.stringify(c.rows))))
           return;
         add(date, c.rows, c.warning);
-        // On startup, leave provisional dates alone until they reach the normal cutoff.
-        // Manual refresh can pick up revisions while retaining the old rows on failure.
+        // Startup, hourly and manual refreshes recheck provisional dates.
+        // Gap-only checks wait for the normal cutoff. Failed reads retain the old rows.
         if (!force && (!c.provisional || (!recheckRecent && date > settledThrough))) settled.add(date);
       }),
     );
@@ -240,6 +240,7 @@ export function tracking(deps) {
     await deps.importProductImages?.(book.products);
     from = until = null;
     report = await fillTracking(book, end, { ...deps, cacheOnly: true });
+    window.__local?.refreshCodes?.();
     render();
   }
   async function preview() {
@@ -270,6 +271,7 @@ export function tracking(deps) {
       end = shift(cutoff(), 3);
       if (file) await loadBook(file);
       report = await fillTracking(book, end, { ...deps, progress, recheckRecent }, force);
+      window.__local?.refreshCodes?.();
       failed = report.failed;
       const gaps = report.coverage.reduce((s, c) => s + c.missing.length, 0);
       message = gaps ? `还缺 ${gaps} 份日报，已保留可用数据` : '六项来源已齐全';
@@ -452,6 +454,12 @@ export function tracking(deps) {
     );
   }
   return {
+    get productBase() {
+      return book?.base;
+    },
+    get productHistory() {
+      return report?.data[6];
+    },
     get cutoffInfo() {
       if (!report) return null;
       const scope = tab === 1 ? [5, 6, 7] : tab === 4 ? [12] : [6, 8, 9];

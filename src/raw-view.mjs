@@ -217,6 +217,7 @@ const names = {
   status: '状态',
   productId: '商品 ID',
   variantId: '规格 ID',
+  handle: '商品链接标识',
   camp: '广告系列',
   adGroup: '广告组',
   ad: '广告',

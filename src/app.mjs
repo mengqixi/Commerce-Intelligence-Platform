@@ -2,7 +2,8 @@ import { pagination } from './pagination.mjs';
 import { endDate } from './pacific.mjs';
 import { adChartData, adOptions, breakdownRows, breakdowns } from './ad-breakdowns.mjs';
 import { thumbnail } from './product-images.mjs';
-import { trendOptions } from './trend.mjs';
+import { productCodes } from './product-codes.mjs';
+import { trendOptions, trendPeriod, periodButtons, bindPeriods, periodsOverlap } from './trend.mjs';
 import { icon as I, bag } from './art.mjs';
 import { freshness, rawView } from './raw-view.mjs';
 import { preference } from './preferences.mjs';
@@ -424,7 +425,7 @@ function query() {
     prevStart = s.from - len,
     active = valid.filter((r) => r.date >= dates[s.from] && r.date <= dates[s.to]),
     prev =
-      s.compare && prevStart >= 0
+      (local || s.compare) && prevStart >= 0
         ? valid.filter((r) => r.date >= dates[prevStart] && r.date < dates[s.from])
         : [];
   return {
@@ -578,7 +579,7 @@ function filterBar() {
     x = ctx;
   const skuTitle = s.skus.length
     ? s.skus.length === 1
-      ? s.skus[0]
+      ? (local && codes(s.skus[0]).sku) || s.skus[0]
       : `已选 ${s.skus.length} 个 SKU`
     : '全部商品';
   const chooser = x.hasProduct
@@ -608,7 +609,7 @@ function filterBar() {
           '受众维度',
         )
       : ''
-  }${searchable(s.page) ? `<input id="rowSearch" type="search" aria-label="${searchLabel}" placeholder="${searchLabel}" value="${esc(s.search)}">${local ? '' : b('rowSearch', '查找', 'Search', 'sm') + (s.search ? b('clearSearch', '清除', '', 'ghost') : '')}` : ''}<div class="grow"></div><label class="compare" ${x.breakdown && !s.chartsOpen ? 'hidden' : ''}><input type="checkbox" id="compare" ${s.compare ? 'checked' : ''} ${x.prevStart < 0 ? 'disabled' : ''}>对比上期</label>${b('reset', '重置', 'RefreshCcw', 'ghost reset')}</section>
+  }${searchable(s.page) ? `<input id="rowSearch" type="search" aria-label="${searchLabel}" placeholder="${searchLabel}" value="${esc(s.search)}">${local ? '' : b('rowSearch', '查找', 'Search', 'sm') + (s.search ? b('clearSearch', '清除', '', 'ghost') : '')}` : ''}<div class="grow"></div>${local ? '' : `<label class="compare"><input type="checkbox" id="compare" ${s.compare ? 'checked' : ''} ${x.prevStart < 0 ? 'disabled' : ''}>对比上期</label>`}${b('reset', '重置', 'RefreshCcw', 'ghost reset')}</section>
  ${live ? (notices.length ? `<div class="notice">${I('Info', 15)}<span>${notices.join(' · ')}</span></div>` : '') : x.series || x.prevStart < 0 ? `<div class="notice">${I('Info', 15)} ${x.series ? '系列全部商品和设备 · ' + { hour: '美西时间 PT', region: '按用户所在地统计', placement: 'PMax 仅提供展示量', term: '购物广告中用户实际输入的词', keyword: '示例词按主题分组，不代表实际出价词', age: '受众汇总，不代表购买者画像' }[s.page] + (s.camp && !x.activeCamp ? ' · 当前系列不适用，显示全部可用系列' : '') : ''} ${x.prevStart < 0 ? '没有完整上期，已隐藏对比。' : ''}</div>` : ''}${
    Object.keys(s.filters).length
      ? `<div class="chips">已筛选 ${Object.entries(s.filters)
@@ -660,6 +661,7 @@ function loadMetrics(x) {
   };
   x.cards = selection('cards', initial);
   x.trends = selection('trends', local ? [...x.cards] : [state.trend]);
+  x.periodMode = trendPeriod(saved?.periodMode, x.prev.length);
   x.cols = selection('cols', state.cols);
   state.cols = x.cols;
   if (![...state.cols, ...state.dimensions].includes(state.sort)) state.sort = state.cols[0];
@@ -668,7 +670,7 @@ function saveMetrics({ cards, trends, cols, dims }) {
   // A temporary drill-down or automatic ad-group filter must not replace the saved grouping.
   const saved = chartPrefs();
   const update = dims && dims.join() !== state.dimensions.join();
-  const prefs = { cards, trends, cols, dims: update ? dims : saved?.dims,
+  const prefs = { cards, trends, cols, periodMode: saved?.periodMode, dims: update ? dims : saved?.dims,
     aud: state.page === 'age' ? (update ? state.aud : saved?.aud) : undefined };
   try { localStorage.setItem(chartKey(), JSON.stringify(prefs)); }
   catch { toast('无法保存指标，请检查本机存储空间'); return false; }
@@ -713,7 +715,8 @@ function cards() {
         : `<span class="${(k === 'position' ? pct > 0 : pct < 0) ? 'down' : 'up'}">${I(pct < 0 ? 'ArrowDownRight' : 'ArrowUpRight', 14)}${Math.abs(pct).toFixed(1)}%</span><small>较上期</small>`;
       const checked = selectable ? `<i class="trend-check" aria-hidden="true">${pressed ? I('Check', 13) : ''}</i>` : '';
       const hint = pressed && selectable && (x.home || s.chartsOpen) ? x.trends.length > 1 ? '移除' : '至少保留一项，已选' : '查看';
-      return `<button class="kpi" data-act="trend" data-v="${k}" aria-pressed="${pressed}" title="${hint}${M[k]}趋势"><div><span style="color:${col}">${I(icons[k], 16)}</span>${M[k]}${checked}</div><strong>${fmt(k, n)}</strong><div class="foot">${delta}${x.home ? spark(days.map((d) => d?.[k]), col) : ''}</div></button>`;
+      const prior = local && x.prev.length ? `<small class="prior-value">上期 ${fmt(k, o)}</small>` : '';
+      return `<button class="kpi" data-act="trend" data-v="${k}" aria-pressed="${pressed}" title="${hint}${M[k]}趋势"><div><span style="color:${col}">${I(icons[k], 16)}</span>${M[k]}${checked}</div><strong>${fmt(k, n)}</strong><div class="foot">${delta}${x.home ? spark(days.map((d) => d?.[k]), col) : ''}</div>${prior}</button>`;
     })
     .join('')}</div>`;
 }
@@ -741,15 +744,16 @@ function lineChart() {
       : new Map(groupBy(rows, [unit]).map((g) => [g.labels[0], g.a]));
     return { name, labels, groups };
   };
-  const periods = [bucket(active, state.from, '本期')];
-  if (prev.length) periods.push(bucket(prev, prevStart, '上期'));
+  const periods = [];
+  if (ctx.periodMode !== 'previous') periods.push(bucket(active, state.from, '本期'));
+  if (ctx.periodMode !== 'current') periods.push(bucket(prev, prevStart, '上期'));
   const keys = ctx.trends;
   const root = $('#line');
   root.classList.toggle('many', keys.length > 1);
   const lines = keys.flatMap((k, j) => periods.map(({ name, labels, groups }, t) => ({
     name: keys.length === 1 ? name : `${M[k]} · ${name}`,
     labels, values: labels.map((d) => groups.get(d)?.[k] ?? null),
-    metric: k, previous: t > 0, color: keys.length === 1 && t ? '#97aab3' : trendColor(j),
+    metric: k, caption: local ? M[k] : '', previous: name === '上期', color: keys.length === 1 && t ? '#55738a' : trendColor(j),
   })));
   const units = keys.map((k) => money.includes(k) ? '$' : rates.includes(k) ? '%' : k === 'roas' ? '×' : k === 'position' ? '排名' : '数量');
   const scales = uniq(units);
@@ -765,16 +769,32 @@ function lineChart() {
     const hasData = series.some((l) => l.values.some(Number.isFinite));
     const side = scales.length === 2 ? (units[i] === scales[0] ? '左' : '右') : '';
     for (const line of series) line.axisIndex = relative ? 0 : scales.indexOf(units[i]);
-    return `<button data-act="trend" data-v="${k}" style="color:${series[0].color}" title="移除${M[k]}">${M[k]}${side ? ' · ' + side : ''}${hasData ? '' : ' · 无数据'}${I('X', 12)}</button>`;
+    const overlap = periodsOverlap(series) ? '<span class="trend-overlap">两期重合</span>' : '';
+    return `<button data-act="trend" data-v="${k}" style="color:${series[0].color}" title="悬停查看，点击移除${M[k]}">${M[k]}${side ? ' · ' + side : ''}${hasData ? '' : ' · 无数据'}${overlap}${I('X', 12)}</button>`;
   });
+  if (local && keys.length === 1) root.previousElementSibling.querySelector('h2').textContent =
+    M[keys[0]] + '趋势' + (periodsOverlap(lines) ? ' · 两期重合' : '');
   root.innerHTML = (keys.length > 1 ? `<div class="trend-labels">${labels.join('')}${relative ? '<small>各指标峰值为 100% · 悬停看原值</small>' : ''}</div>` : '') + '<div id="trendPanel0" class="trend-panel"></div>';
   if (!lines.some((line) => line.values.some(Number.isFinite))) {
     $('#trendPanel0').innerHTML = '<div class="chartEmpty">所选指标暂无数据</div>';
     return;
   }
-  chart('trendPanel0', trendOptions(lines, {
+  const options = trendOptions(lines, {
     axes, panel: $('#trendPanel0'), relative, format: (v, j, line) => fmt(line.metric, v),
-  }));
+  });
+  const plot = chart('trendPanel0', options);
+  // Keep both periods on their original axes while inspecting one metric.
+  function focusMetric(key) {
+    if (plot.isDisposed()) return;
+    plot.setOption({ series: options.series.map((s, i) => {
+      const muted = key && lines[i].metric !== key;
+      return { lineStyle: { opacity: muted ? 0.09 : s.lineStyle.opacity }, itemStyle: { opacity: muted ? 0.09 : 1 } };
+    }) });
+  }
+  for (const button of root.querySelectorAll('.trend-labels button')) {
+    button.onpointerenter = () => focusMetric(button.dataset.v);
+    button.onpointerleave = () => focusMetric(null);
+  }
 }
 function chartArea() {
   const s = state,
@@ -825,10 +845,17 @@ function chartArea() {
           '时间粒度',
         )
       : ''
-  }<div class="linekey"><i></i>本期 ${x.prev.length ? '<i class="old"></i>上期' : ''}</div>${local ? '' : metricSelect('trend', x.allMetrics, s.trend)}</div><div id="line"></div></section>`;
+  }${local ? periodButtons(x.periodMode, x.prev.length) : `<div class="linekey"><i></i>本期 ${x.prev.length ? '<i class="old"></i>上期' : ''}</div>${metricSelect('trend', x.allMetrics, s.trend)}`}</div><div id="line"></div></section>`;
   return {
     html: x.seo ? line : `<div class="charts">${line}${second}</div>`,
     paint() {
+      if (local) bindPeriods($('.trend-period'), mode => {
+        x.periodMode = mode;
+        try { localStorage.setItem(chartKey(), JSON.stringify({ ...chartPrefs(), periodMode: mode })); }
+        catch { toast('趋势时段未保存，请检查本机存储空间'); }
+        for (const c of charts) if (!c.isDisposed() && c.getDom() === $('#trendPanel0')) c.dispose();
+        lineChart();
+      });
       lineChart();
       if (x.seo || invalid) return;
       chart('pie', {
@@ -877,8 +904,29 @@ function special() {
       .join('')}</div></div></section>`;
   }
   if (s.page === 'site')
-    return `<section class="special"><h2>商品转化漏斗</h2><div class="funnel">${['views', 'carts', 'checkout', 'buys'].map((k, i, a) => `<div><small>${M[k]}</small><b>${fmt(k, x.a[k])}</b><div class="track"><i style="width:${Math.min(100, (x.a[k] / (x.a.views || 1)) * 100)}%"></i></div><small>${i ? '上一步转化 ' + fmt('ctr', x.a[a[i - 1]] ? x.a[k] / x.a[a[i - 1]] : null) : live ? '全部浏览件数' : '全部浏览会话'}</small></div>`).join(I('ChevronRight'))}</div></section>`;
+    return `<section class="special"><h2>商品转化漏斗</h2><div class="funnel">${['views', 'carts', 'checkout', 'buys'].map((k, i, a) => `<div><small>${M[k]}</small><b>${fmt(k, x.a[k])}</b><div class="track"><i style="width:${x.a.views && Number.isFinite(x.a[k]) ? Math.min(100, (x.a[k] / x.a.views) * 100) : 0}%"></i></div><small>${i ? '上一步转化 ' + fmt('ctr', x.a[a[i - 1]] && Number.isFinite(x.a[k]) ? x.a[k] / x.a[a[i - 1]] : null) : live ? '全部浏览件数' : '全部浏览会话'}</small></div>`).join(I('ChevronRight'))}</div></section>`;
   return '';
+}
+let inventoryRows, productHistory, productBase, lookupCode;
+function codes(offer) {
+  const rows = local?.shop?.inv?.rows, history = local?.tracking?.productHistory, base = local?.tracking?.productBase;
+  if (!lookupCode || rows !== inventoryRows || history !== productHistory || base !== productBase) {
+    inventoryRows = rows;
+    productHistory = history;
+    productBase = base;
+    lookupCode = productCodes(rows, base, history ? [...history.values()].flat() : []);
+  }
+  return lookupCode(offer);
+}
+function productCaption(k, id, items) {
+  if (!local) return '';
+  if (k === 'spu') {
+    const styles = uniq(uniq(items.map(r => r.sku)).map(offer => codes(offer).spu).filter(Boolean));
+    return styles.length === 1 ? `SPU ${styles[0]}` : '';
+  }
+  const { sku, spu } = codes(id);
+  return [sku && `SKU ${sku}`, ['product', 'pivot'].includes(state.page) && spu && `SPU ${spu}`]
+    .filter(Boolean).join(' · ');
 }
 function cell(k, v, items) {
   if (['spu', 'sku'].includes(k)) {
@@ -893,7 +941,8 @@ function cell(k, v, items) {
           if (image) break;
         }
       }
-      return `<div class="item">${image}<div><b title="${esc(p.name)}">${esc(p.name)}</b><small>${esc(v)}${variant ? ' · ' + esc(variant) : ''}</small></div></div>`;
+      const code = productCaption(k, v, items);
+      return `<div class="item">${image}<div><b title="${esc(p.name)}">${esc(p.name)}</b><small class="product-code">${esc(code)}</small><small>${esc(v)}${variant ? ' · ' + esc(variant) : ''}</small></div></div>`;
     }
     return `<div class="item">${bag(p, k === 'spu')}<div><b>${p.name}${k === 'sku' ? ' · ' + p.color : ''}</b><small>${v}${k === 'spu' ? '　' + uniq(ctx.active.filter((x) => x.spu === v).map((x) => x.sku)).length + ' 个 SKU' : ''}</small></div></div>`;
   }
@@ -1084,6 +1133,13 @@ if (local) {
   local.refreshShop = () => {
     if (usingShop()) draw(true);
     else if (state.page === 'source') local.fresh();
+    else local.refreshCodes();
+  };
+  local.refreshCodes = () => {
+    for (const el of all('.list tr[data-act="detail"] .product-code')) {
+      const row = rows[+el.closest('tr').dataset.v], i = el.closest('td').cellIndex;
+      if (row) el.textContent = productCaption(state.dimensions[i], row.labels[i], row.items);
+    }
   };
   local.refreshImages = () => {
     if (state.page === 'source' || state.page === 'tracking' || state.page === 'saved') local.fresh();
@@ -1255,7 +1311,7 @@ function draw(retain = false) {
     !['source', 'saved', 'tracking', 'custom'].includes(state.page)
   ) {
     const from =
-      state.compare && state.from >= state.to - state.from + 1
+      (local || state.compare) && state.from >= state.to - state.from + 1
         ? state.from - (state.to - state.from + 1)
         : state.from;
     if (from < db.from || state.to > db.to) {
@@ -1369,9 +1425,17 @@ function updatePick() {
   $('#products').innerHTML =
     uniq(cat.map((p) => p.spu))
       .map((spu) => {
-        const arr = cat.filter((p) => p.spu === spu && (p.name + p.sku + p.color).toLowerCase().includes(q));
+        const arr = cat.filter((p) => {
+          if (p.spu !== spu) return false;
+          const code = codes(p.sku);
+          return [p.name, p.sku, p.color, code.sku, code.spu].join(' ').toLowerCase().includes(q);
+        });
         if (!arr.length) return '';
-        return `<div class="prow"><label><input type="checkbox" data-all="${esc(spu)}" ${arr.every((p) => draft.has(p.sku)) ? 'checked' : ''}>${live ? '' : bag(arr[0], true)} ${esc(arr[0].name)}<small>${esc(spu)}</small></label><div>${arr.map((p) => `<label><input type="checkbox" data-sku="${esc(p.sku)}" ${draft.has(p.sku) ? 'checked' : ''}>${esc(p.color)}<small>${esc(p.sku)}</small></label>`).join('')}</div></div>`;
+        const summary = productCaption('spu', spu, arr);
+        return `<div class="prow"><label><input type="checkbox" data-all="${esc(spu)}" ${arr.every((p) => draft.has(p.sku)) ? 'checked' : ''}>${live ? '' : bag(arr[0], true)} ${esc(arr[0].name)}<small>${esc(summary ? summary + ' · ' + spu : spu)}</small></label><div>${arr.map((p) => {
+          const sku = codes(p.sku).sku;
+          return `<label><input type="checkbox" data-sku="${esc(p.sku)}" ${draft.has(p.sku) ? 'checked' : ''}>${esc(p.color)}<small>${esc(sku && sku !== p.sku ? sku + ' · ' + p.sku : p.sku)}</small></label>`;
+        }).join('')}</div></div>`;
       })
       .join('') || '<p>没有匹配商品</p>';
   $('#picked').textContent = `已选择 ${draft.size} 个 SKU`;
@@ -1443,7 +1507,11 @@ function detail(i) {
       !(k in s.filters) &&
       !(s.dimensions.includes('sku') && (k === 'spu' || (k === 'color' && !ctx.site))),
   );
-  const title = r.labels.map((v, i) => label(s.dimensions[i], v)).join(' / ');
+  const title = r.labels.map((v, i) => {
+    const k = s.dimensions[i];
+    const code = ['sku', 'spu'].includes(k) ? productCaption(k, v, r.items) : '';
+    return [label(k, v), code].filter(Boolean).join(' · ');
+  }).join(' / ');
   modal(
     '查看明细',
     `<h3>${esc(title)}</h3><p class="modal-meta">${dates[s.from]} 至 ${dates[s.to]} · ${pages[s.page].title}</p><div class="detail">${ctx.allMetrics.map((k) => `<div><small>${M[k]}</small><b>${fmt(k, r.a[k])}</b></div>`).join('')}</div>${keys.length ? `<h3 class="modal-section">继续查看</h3><div class="choices">${keys.map((k) => b('drill', D[k], 'ArrowRightLeft', '', k)).join('')}</div>` : ''}`,

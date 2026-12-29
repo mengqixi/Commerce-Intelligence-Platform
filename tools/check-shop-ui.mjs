@@ -198,6 +198,17 @@ for (const engine of [chromium, webkit]) {
     assert.equal(await p.locator('.shopTools details,.shopTools code').count(), 0);
     assert(await p.locator('#shopFind').isVisible());
     assert(await p.locator('#shopPick').isVisible());
+    const period = (key) => p.locator(`.trend-period [data-period=${key}]`);
+    assert.equal(await period('current').getAttribute('aria-pressed'), 'true');
+    const totals = await p.innerText('.shopCards');
+    await period('previous').click();
+    assert.match(await p.innerText('#shopLine'), /11\/17/);
+    assert.doesNotMatch(await p.innerText('#shopLine'), /01\/11/);
+    await period('both').click();
+    assert(await p.isVisible('#shopOverlap'));
+    assert.match(await p.innerText('#shopLine'), /01\/11/);
+    assert.equal(await p.innerText('.shopCards'), totals);
+    assert.equal(await p.locator('#shopRows tbody td').first().innerText(), '2027-01-11');
     await p.evaluate(() => { window.originalChart = document.querySelector('#shopLine svg'); });
     await p.click('[data-order=date]');
     assert.equal(await p.locator('#shopRows tbody td').first().innerText(), '2026-12-15');
@@ -217,6 +228,7 @@ for (const engine of [chromium, webkit]) {
     await p.click('#dismiss');
     await p.click('[data-act=sourceChoice][data-v=shop]');
     await p.waitForSelector('#shopLine svg');
+    assert.equal(await period('both').getAttribute('aria-pressed'), 'true');
     const checkBrand = async () => {
       const size = await p.locator('.logo .brandIcon').evaluate(async (el) => {
         const image = new Image();
@@ -383,7 +395,43 @@ for (const engine of [chromium, webkit]) {
     await p.click('#shopRows [data-step=next]');
     assert(await p.evaluate(() => window.originalChart === document.querySelector('#shopLine svg')));
     await p.click('#shopRows [data-step=prev]');
+    const latestOnly = async () => {
+      const calls = await p.evaluate(() => window.calls);
+      assert.equal(calls.filter(([k]) => k === 'login').length, 1);
+      assert.equal(calls.filter(([k]) => k === 'inventory').length, 2);
+      const sales = calls.filter(([k]) => k === 'sales');
+      assert.equal(sales.length, 2);
+      assert(sales.every(([, q]) => q.includes('SINCE 2027-01-11 UNTIL 2027-01-11')));
+      const orders = calls.filter(([k]) => k === 'orders');
+      assert.equal(orders.length, 1);
+      assert.match(orders[0][1], /2027-01-11T08:00:00.*2027-01-12T08:00:00/);
+      await p.evaluate(() => { window.calls = []; });
+    };
+    await p.waitForFunction(() => !window.__local.auto);
+    await latestOnly();
+    const tick = () => p.evaluate(() => window.dispatchEvent(new Event('mqx-sync-tick')));
+    const at = time => p.clock.setFixedTime(new Date(`2027-01-12T${time}Z`));
+    await at('20:59:59');
+    await p.keyboard.press('Shift');
+    await tick();
+    await at('21:00:00');
+    await tick();
     assert.equal(await p.evaluate(() => window.calls.length), 0);
+    await at('21:05:00');
+    await tick();
+    await tick();
+    await p.waitForFunction(() => window.calls.length && !window.__local.auto);
+    await latestOnly();
+    await at('22:04:59');
+    await p.keyboard.press('Shift');
+    await p.evaluate(() => Object.defineProperty(document, 'hidden', { value: true, configurable: true }));
+    await tick();
+    assert.equal(await p.evaluate(() => window.calls.length), 0);
+    await at('22:05:00');
+    await tick();
+    await p.waitForFunction(() => window.calls.length && !window.__local.auto);
+    await latestOnly();
+    await p.evaluate(() => { delete document.hidden; });
     await p.evaluate(
       () =>
         new Promise((ok, fail) => {
@@ -400,10 +448,10 @@ for (const engine of [chromium, webkit]) {
     await p.reload();
     await p.waitForSelector('#shopLine svg');
     await p.waitForFunction(() => window.__local.shop.status.includes('已同步至'));
-    const qs = await p.evaluate(() => window.calls.filter(([k]) => k === 'sales'));
+    const qs = await p.evaluate(() => window.calls.filter(([k,q]) => k === 'sales' && !q.includes('2027-01-11')));
     assert.equal(qs.length, 1);
     assert.match(qs[0][1], /SINCE 2026-11-01 UNTIL 2026-11-01/);
-    const repairedOrders = await p.evaluate(() => window.calls.filter(([k]) => k === 'orders'));
+    const repairedOrders = await p.evaluate(() => window.calls.filter(([k,q]) => k === 'orders' && !q.includes('2027-01-11')));
     assert.equal(repairedOrders.length, 1);
     assert.match(repairedOrders[0][1], /2026-07-28T07:00:00.*2026-07-29T07:00:00/);
     await p.waitForFunction(() => !window.__local.auto);
@@ -504,7 +552,7 @@ for (const engine of [chromium, webkit]) {
     assert.deepEqual(errors, []);
     console.log(
       engine.name(),
-      'PASS: Shopify sync, cached restart, permission upgrade, day gap, SKU filters, CSV, paging, forget',
+      'PASS: Shopify sync, restart, hourly idle/background, permission upgrade, day gap, SKU filters, CSV, paging, forget',
     );
   } finally {
     await browser.close();

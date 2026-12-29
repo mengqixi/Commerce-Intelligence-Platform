@@ -120,7 +120,7 @@ export function thumbnail(offer, esc, variantId) {
   const key = String(offer === '未标注' ? '' : offer || '').replace(/^shopify_us_/i, 'shopify_US_');
   const id =
     variantId ||
-    key.match(/^shopify_US_\d+_(\d+)$/)?.[1] ||
+    key.match(/^shopify_[a-z]{2}_\d+_(\d+)$/i)?.[1] ||
     bySku?.get(key) ||
     inventoryByProduct?.get(key);
   const url =

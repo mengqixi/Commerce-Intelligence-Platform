@@ -23,6 +23,7 @@ import { icon } from './art.mjs';
 import { productImageKeys } from './product-images.mjs';
 import { dateRange, preference } from './preferences.mjs';
 import { unlockTeam } from './team-login.mjs';
+import { watchSync } from './auto-sync.mjs';
 Object.assign(dims, {
   week: '周（周一）',
   month: '月份',
@@ -56,6 +57,7 @@ const keyName = 'mqx-local-v1',
   memory = {};
 let db,
   identity,
+  syncStarted,
   manifest = {},
   working = false,
   ready = false,
@@ -330,20 +332,20 @@ async function coverage() {
   memory.missing = days(start, cutoff()).filter((d) => !have.has(d) || repairs.has(d));
   return have;
 }
-async function sync(force = false, c = identity, remember, keyInput) {
-  if (working || memory.shop?.busy || memory.tracking?.busy) return;
+async function sync(force = false, c = identity, remember, keyInput, refreshLatest = false) {
+  if (busy()) return;
   if (ready && !c && !memory.shop?.connected && remember === undefined) {
     if (!memory.auto) settings('keys');
     return;
   }
-  if (remember === undefined) memory.reconnectPending = false;
+  syncStarted?.();
   const refreshCurrent = ready && !memory.auto && remember === undefined;
   working = true;
   shopStatus();
   memory.googleBusy = !!c;
   const shopSync =
     !force && remember === undefined && memory.shop?.connected
-      ? memory.shop.sync({ force, manual: ready && !memory.auto })
+      ? memory.shop.sync({ force, manual: ready && !memory.auto, refreshLatest })
       : null;
   let changed = false,
     api,
@@ -353,11 +355,14 @@ async function sync(force = false, c = identity, remember, keyInput) {
     directory;
   try {
     if (c) {
-      const have = await coverage(),
-        end = cutoff(),
-        plan = ranges(start, end, force ? new Set() : have);
+      const have = await coverage(), end = cutoff();
+      if (refreshLatest) {
+        // Re-read only the newest complete day. Keep its old snapshot until all requests succeed.
+        have.delete(end);
+      }
+      const plan = ranges(start, end, force ? new Set() : have);
       if (!force) for (const key of new Set(memory.repairs.values())) {
-        const skip = new Set(days(start, end).filter((date) => memory.repairs.get(date) !== key));
+        const skip = new Set(days(start, end).filter((date) => !have.has(date) || memory.repairs.get(date) !== key));
         for (const [from, to] of ranges(start, end, skip, true)) plan.push([from, to, key.split(',')]);
       }
       if (plan.length || remember !== undefined) {
@@ -371,13 +376,15 @@ async function sync(force = false, c = identity, remember, keyInput) {
           if (remember) navigator.storage?.persist?.().catch(() => {});
         }
       }
-      if (force || !memory.gmc?.images || memory.gmc.date !== shift(end, 4)) {
+      if (force || refreshLatest || !memory.gmc?.images || memory.gmc.date !== shift(end, 4)) {
         directory = (async () => {
           try {
             status('正在读取商品目录…');
             const latest = await merchant(c);
             if (memory.gmc && memory.gmc.account !== latest.account)
               throw Error('GMC 账号已更改，请先确认店铺。');
+            if (refreshLatest && latest.date === memory.gmc?.date && latest.hash === memory.gmc.hash &&
+              JSON.stringify(latest.images) === JSON.stringify(memory.gmc.images)) return;
             await storage([], [['gmc', latest]]);
             memory.gmc = latest;
             changed = true;
@@ -409,6 +416,8 @@ async function sync(force = false, c = identity, remember, keyInput) {
           n++;
           if (!repair) report();
         }, previous, repair);
+        if (refreshLatest && from === end && to === end && !repair && !memory.missing.includes(end) &&
+            chunks[0].hash === manifest.index[end]?.hash && chunks[0].warning === manifest.index[end].warning) continue;
         const m = { ...manifest, id: api.id, email: c.email, index: { ...manifest.index } };
         const writes = [];
         for (let i = 0; i < chunks.length; i += 5) {
@@ -441,7 +450,7 @@ async function sync(force = false, c = identity, remember, keyInput) {
     if (changed) await show();
     else if (ready && memory.shopOnly) memory.refreshGoogle?.();
     if (ready && !memory.shopOnly && identity && !googleError) {
-      failedReports = await syncInsights(memory, () => api || verifiedGoogle(), force, refreshCurrent);
+      failedReports = await syncInsights(memory, () => api || verifiedGoogle(), force || refreshLatest, refreshCurrent);
       memory.gaReportsFailed = failedReports.some((page) => reports[page].dimensions);
       memory.gmcReportsFailed = failedReports.some((page) => !reports[page].dimensions);
     }
@@ -473,7 +482,7 @@ async function sync(force = false, c = identity, remember, keyInput) {
       working = false;
       if (ready) {
         await memory.preview;
-        await memory.tracking?.refresh(null, false, refreshCurrent);
+        await memory.tracking?.refresh(null, false, refreshCurrent || refreshLatest);
 
         memory.refreshRaw?.();
       }
@@ -681,36 +690,13 @@ async function verifiedGoogle() {
   if (api.id !== manifest.id) throw Error('授权资源已更改');
   return api;
 }
-function watchDates() {
-  let checked = cutoff();
-  async function check() {
-    const target = cutoff();
-    if (
-      (!memory.reconnectPending && checked === target) ||
-      working ||
-      memory.shop?.busy ||
-      memory.tracking?.busy ||
-      document.querySelector('dialog[open]') ||
-      (!identity && !memory.shop?.connected)
-    )
-      return;
-    checked = target;
-    memory.auto = true;
-    try {
-      await sync();
-    } finally {
-      memory.auto = false;
-    }
+async function autoSync(refreshLatest) {
+  memory.auto = true;
+  try {
+    await sync(false, identity, undefined, undefined, refreshLatest);
+  } finally {
+    memory.auto = false;
   }
-  setInterval(() => check(), 60000);
-  window.addEventListener('focus', () => check());
-  window.addEventListener('online', () => {
-    memory.reconnectPending = true;
-    check();
-  });
-  document.addEventListener('close', (event) => {
-    if (event.target instanceof HTMLDialogElement && memory.reconnectPending) check();
-  }, true);
 }
 export async function boot(launch) {
   memory.launch = launch;
@@ -788,12 +774,16 @@ export async function boot(launch) {
     }
     $('#startupKeys').disabled = false;
     $('#startupKeys').onclick = () => settings('keys');
-    watchDates();
     await show();
+    syncStarted = watchSync({
+      day: cutoff,
+      connected: () => !!(identity || memory.shop?.connected),
+      busy: () => memory.auto || busy(),
+      run: autoSync,
+      failure: () => status('自动更新失败，请检查网络或 VPN 后点「立即更新」。', true),
+    });
     if (identity || memory.shop?.connected || ready) {
-      memory.auto = true;
-      await sync();
-      memory.auto = false;
+      await autoSync(true);
     } else firstSetup();
   } catch (e) {
     status('无法读取本机缓存，请使用非隐私窗口重试。' + e.message, true);

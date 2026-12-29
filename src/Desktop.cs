@@ -9,8 +9,8 @@ using System.Web.Script.Serialization;
 using System.Collections.Generic;
 using Microsoft.Web.WebView2.WinForms;
 using Microsoft.Web.WebView2.Core;
-[assembly: AssemblyVersion("0.6.4.0")]
-[assembly: AssemblyFileVersion("0.6.4.0")]
+[assembly: AssemblyVersion("0.6.5.0")]
+[assembly: AssemblyFileVersion("0.6.5.0")]
 
 static class Launcher {
   [DllImport("user32.dll")] static extern bool SetProcessDpiAwarenessContext(IntPtr value);
@@ -67,6 +67,19 @@ class Dashboard:Form{
       core.WebResourceRequested+=(o,r)=>{r.Response=r.Request.Uri==Origin?env.CreateWebResourceResponse(new MemoryStream(Launcher.Bytes("index.html")),200,"OK","Content-Type: text/html; charset=UTF-8\r\nCache-Control: no-store"):env.CreateWebResourceResponse(null,404,"Missing","");};
       await core.AddScriptToExecuteOnDocumentCreatedAsync("window.__desktop=true");
 #if LOCAL_SYNC
+      // A minimized WebView may defer JavaScript timers. The page decides when a sync is due.
+      if(!test){
+        var pulse=new Timer { Interval=60000 };
+        pulse.Tick+=async(sender,tick)=>{
+          pulse.Stop();
+          try{if(core.Source==Origin)await core.ExecuteScriptAsync("window.dispatchEvent(new Event('mqx-sync-tick'))");}
+          catch(InvalidOperationException){}
+          catch(COMException){}
+          finally{if(!IsDisposed && !Disposing)pulse.Start();}
+        };
+        FormClosed+=(sender,closed)=>pulse.Dispose();
+        pulse.Start();
+      }
 #if TEAM_SYNC
       await core.AddScriptToExecuteOnDocumentCreatedAsync("window.__team=true");
 #endif

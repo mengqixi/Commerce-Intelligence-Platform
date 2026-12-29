@@ -103,7 +103,8 @@ export async function unlockTeam({ salt, iv, box, deviceKey }) {
     timer = setTimeout(check, idleLimit - (now - last));
   }
   await remember(last);
-  for (const type of ['keydown', 'pointerdown', 'wheel', 'input', 'focus', 'pageshow', 'visibilitychange'])
+  for (const type of ['keydown', 'pointerdown', 'wheel', 'input', 'focus', 'pageshow', 'visibilitychange',
+    'mqx-before-sync', 'mqx-sync-tick'])
     window.addEventListener(type, check, true);
   check();
   return buffer;

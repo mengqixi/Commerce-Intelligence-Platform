@@ -1,5 +1,5 @@
 import { pagination } from './pagination.mjs';
-import { trendOptions } from './trend.mjs';
+import { trendOptions, trendPeriod, periodButtons, bindPeriods, periodsOverlap } from './trend.mjs';
 import { icon } from './art.mjs';
 import { thumbnail, productImageButton, prepareProductImage } from './product-images.mjs';
 import { preference } from './preferences.mjs';
@@ -68,9 +68,13 @@ export async function shopView(root, s, { dates, from, to }, { esc, chart, draw,
     [dims, metrics] = fields[page];
   const panel = document.createElement('div');
   panel.className = 'shopPanel';
-  let result;
+  const previousRange = metrics.length && from >= range.length ? dates.slice(from - range.length, from) : [];
+  let result, previous;
   try {
-    result = await shop.read(page, range);
+    [result, previous] = await Promise.all([
+      shop.read(page, range),
+      previousRange.length ? shop.read(page, previousRange).catch(() => null) : null,
+    ]);
   } catch {
     if (!isCurrent()) return;
     const previous = root.querySelector('.shopPanel');
@@ -90,6 +94,8 @@ export async function shopView(root, s, { dates, from, to }, { esc, chart, draw,
   const { missing } = result,
     stat = metrics.length > 0,
     rows = stat ? result.rows.map((r) => ({ ...r, ...period(r.date) })) : result.rows;
+  const canCompare = previous?.missing.length === 0;
+  const previousRows = canCompare ? previous.rows.map(r => ({ ...r, ...period(r.date) })) : [];
   const viewId = s.customOrigin ? 'custom-' + page : page;
   const prefKey = `${window.__local.keyName}-shop-view-${viewId}`;
   const saved = preference(prefKey);
@@ -105,9 +111,10 @@ export async function shopView(root, s, { dates, from, to }, { esc, chart, draw,
     sort: page === 'home' ? 'date' : stat ? 'net' : page === 'orders' ? 'time' : 'stock',
     asc: false,
     trend: saved?.trend,
+    periodMode: saved?.periodMode,
   });
   function remember() {
-    try { localStorage.setItem(prefKey, JSON.stringify({ keys: options.keys, trend: options.trend })); }
+    try { localStorage.setItem(prefKey, JSON.stringify({ keys: options.keys, trend: options.trend, periodMode: options.periodMode })); }
     catch { notice('显示设置未保存，请检查本机存储空间。'); }
   }
   if (s.openShopFields) {
@@ -189,10 +196,12 @@ export async function shopView(root, s, { dates, from, to }, { esc, chart, draw,
   const gap = new Set(missing);
   // A successfully synced sales day without transactions is zero. Never fill an unread day.
   if (page === 'home') {
-    const present = new Set(rows.map((r) => r.date));
-    for (const date of range)
-      if (!gap.has(date) && !present.has(date))
-        rows.push({ date, ...period(date), net: 0, total: 0, orders: 0, units: 0 });
+    for (const [list, days] of [[rows, range], [previousRows, canCompare ? previousRange : []]]) {
+      const present = new Set(list.map((r) => r.date));
+      for (const date of days)
+        if (!gap.has(date) && !present.has(date))
+          list.push({ date, ...period(date), net: 0, total: 0, orders: 0, units: 0 });
+    }
   }
 
   const icons = {
@@ -207,16 +216,29 @@ export async function shopView(root, s, { dates, from, to }, { esc, chart, draw,
   const box = $('#shopRows');
   let line, output, filtered;
   const periodKey = range[0] + '|' + range.at(-1);
+  const mode = () => trendPeriod(options.periodMode, canCompare, 'current');
+  function matches(list) {
+    const filter = (options.search || '').trim().toLowerCase();
+    return filter ? list.filter(r => Object.values(r).some(v => String(v).toLowerCase().includes(filter))) : list;
+  }
   if (options.periodKey !== periodKey) options.index = 0;
   options.periodKey = periodKey;
   function renderTrend() {
     const metric = measures.includes(options.trend) ? options.trend : measures[0];
     for (const b of panel.querySelectorAll('[data-metric]'))
       b.setAttribute('aria-pressed', String(b.dataset.metric === metric));
+    const lines = [];
+    function add(list, dates, previous) {
+      const daily = new Map(group(list, ['date'], [metric]).map((r) => [r.date, r[metric]]));
+      const values = dates.map(d => gap.has(d) ? null : (daily.get(d) ?? 0));
+      lines.push({ name: `${labels[metric]} · ${previous ? '上期' : '本期'}`, metric, caption: labels[metric],
+        labels: dates, values, previous, color: previous && mode() === 'both' ? '#55738a' : '#107962' });
+    }
+    if (mode() !== 'previous') add(filtered, range, false);
+    if (mode() !== 'current') add(matches(previousRows), previousRange, true);
     $('#shopTrend').textContent = labels[metric] + '趋势';
-    const daily = new Map(group(filtered, ['date'], [metric]).map((r) => [r.date, r[metric]]));
-    const values = range.map((d) => (gap.has(d) ? null : (daily.get(d) ?? 0)));
-    const opts = trendOptions([{ name: labels[metric], labels: range, values }], {
+    $('#shopOverlap').hidden = !periodsOverlap(lines);
+    const opts = trendOptions(lines, {
       panel: $('#shopLine'),
       format: (v) => fmt(metric, v),
       axis: (v) =>
@@ -278,10 +300,8 @@ export async function shopView(root, s, { dates, from, to }, { esc, chart, draw,
     renderTable(sort);
   }
   function render() {
-    const filter = (options.search || '').trim().toLowerCase();
-    filtered = filter
-      ? rows.filter((r) => Object.values(r).some((v) => String(v).toLowerCase().includes(filter)))
-      : rows;
+    const filter = options.search?.trim();
+    filtered = matches(rows);
     output = stat ? group(filtered, selected, measures) : [...filtered];
     if (!output.length) {
       if (line && !line.isDisposed()) line.dispose();
@@ -291,9 +311,14 @@ export async function shopView(root, s, { dates, from, to }, { esc, chart, draw,
     if (!$('#shopRows .list'))
       box.innerHTML =
         (stat
-          ? '<div class="shopCards"></div><section class="special"><h2 id="shopTrend"></h2><div id="shopLine"></div></section>'
+          ? `<div class="shopCards"></div><section class="special"><div class="shop-trend-head"><h2 id="shopTrend"></h2><span class="trend-overlap" id="shopOverlap" hidden>两期重合</span>${periodButtons(mode(), canCompare)}</div><div id="shopLine"></div></section>`
           : '') + '<section class="list"></section>';
     if (stat) {
+      bindPeriods($('.trend-period'), value => {
+        options.periodMode = value;
+        remember();
+        renderTrend();
+      });
       const total = group(filtered, [], measures)[0];
       $('.shopCards').innerHTML = measures
         .map(

@@ -708,6 +708,8 @@ export async function checkMatchingEditions(p) {
       }
       await p.click('[data-act=reset]');
       await navigate('product');
+      assert(await p.isDisabled('.trend-period [data-period=previous]'));
+      assert.equal(await p.locator('#compare').count(), 0);
       await p.click('[data-act=apiFields]');
       await p.waitForSelector('[data-pick="segments.product_brand"]');
       assert.doesNotMatch(await p.innerText('#fieldList'), /自定义字段/);
@@ -1034,10 +1036,16 @@ export async function checkMatchingEditions(p) {
     const openSales = async () => {
       await p.evaluate(() => {
         const report = structuredClone(window.__report);
-        report.catalog = [{ sku: 'TEST', spu: 'TEST', name: '测试商品' }];
-        report.site = report.dates.slice(-3).map((date) => ({
-          date, sku: 'TEST', device: '电脑', views: 10, carts: 3, buys: 1, sales: 42,
+        const sku = 'shopify_ZZ_100_101';
+        report.catalog = [{ sku, spu: '100', name: '测试商品' }];
+        report.site = report.dates.slice(-56).map((date, i) => ({
+          date, sku, device: '电脑', color: 'Black', views: 10 + i, carts: 3, checkout: 2, buys: 1, sales: 42 + i % 5,
         }));
+        report.ads = report.site.map(({date, sku, device}, i) => ({
+          date, sku, device, camp: 'Test', adGroup: 'Group', value: 10 + i, cost: i % 7 + 2, clicks: 1, imps: 3, orders: 1,
+        }));
+        window.__local.shop.inv = { rows: [{ productId: '100', variantId: '101', sku: 'A12B3412345BK', handle: 'test-bag' }] };
+        Object.defineProperty(window.__local.tracking, 'productBase', { configurable: true, value: [{ slug: 'test-bag', spu: '12345' }] });
         window.__local.replaceReport(report);
       });
       await navigate('sales');
@@ -1051,19 +1059,81 @@ export async function checkMatchingEditions(p) {
     await openSales();
     assert.deepEqual(await checkedCards(), allSales);
     assert.equal(await p.locator('.trend-labels button').count(), 4);
+    const selectedPeriod = () => p.getAttribute('.trend-period [aria-pressed=true]', 'data-period');
+    assert.equal(await selectedPeriod(), 'both');
+    const tableText = await p.innerText('.list');
+    await p.click('[data-period=current]');
+    const currentDates = await p.locator('.trend-panel svg text').allTextContents();
+    await p.click('[data-period=previous]');
+    assert.notDeepEqual(await p.locator('.trend-panel svg text').allTextContents(), currentDates);
+    assert.equal(await p.innerText('.list'), tableText);
+    assert.equal(await p.locator('.trend-panel svg').count(), 1);
     await p.click('.kpi[data-v=buys]');
     await p.click('.trend-labels [data-v=cartRate]');
     await navigate('site');
+    assert.equal(await selectedPeriod(), 'both');
+    assert.equal(await p.innerText('.product-code'), 'SPU 12345');
+    await p.click('[data-act=level][data-v=sku]');
+    assert.equal(await p.innerText('.product-code'), 'SKU A12B3412345BK');
+    assert.match(await p.innerText('.list .item'), /shopify_ZZ_100_101 · Black/);
     assert.deepEqual(await checkedCards(), allSales);
+    await navigate('camp');
+    await navigate('product');
+    await p.click('[data-act=level][data-v=sku]');
+    assert.equal(await p.innerText('.product-code'), 'SKU A12B3412345BK · SPU 12345');
+    assert.deepEqual(await p.locator('.trend-labels button:has(.trend-overlap)').evaluateAll(
+      buttons => buttons.map(b => b.dataset.v)), ['cost', 'orders']);
+    assert.equal(await p.innerText('.kpi[data-v=cost] .prior-value'), '上期 $140.00');
+    assert.equal(await p.innerText('.kpi[data-v=value] .prior-value'), '上期 $658.00');
+    await p.hover('.trend-labels [data-v=value]');
+    const graph = p.locator('#trendPanel0 svg');
+    const opacity = color => graph.locator(`path[stroke="${color}"][stroke-dasharray]`).first()
+      .evaluate(el => Number(getComputedStyle(el).strokeOpacity) * Number(getComputedStyle(el).opacity));
+    assert(await opacity('#107962') < 0.2);
+    assert(await opacity('#496ac9') > 0.8);
+    await p.hover('#line .trend-labels small');
+    assert(await opacity('#107962') > 0.8);
+    await graph.hover();
+    await p.waitForSelector('#trendPanel0 .trend-comparison');
+    assert.equal(await p.locator('#trendPanel0 .trend-comparison b').count(), 8);
+    await p.click('[data-period=current]');
+    assert.equal(await p.locator('.trend-overlap').count(), 0);
+    await p.click('[data-period=both]');
+    await p.click('[data-act=choose]');
+    for (const q of ['12345', 'a12b3412345bk']) {
+      await p.fill('#q', q);
+      assert.equal(await p.locator('#products [data-sku]').count(), 1);
+      assert.match(await p.innerText('#products'), /SPU 12345.*A12B3412345BK/s);
+    }
+    await p.click('dialog[open] .mfoot [data-act=close]');
+    await p.evaluate(() => {
+      window.__local.shop.inv = { rows: [] };
+      window.__local.refreshCodes();
+    });
+    assert.equal(await p.locator('.product-code').textContent(), '');
+    await p.evaluate(() => {
+      window.__local.shop.inv = { rows: [{ productId: '100', variantId: '101', sku: 'NEW', handle: 'test-bag' }] };
+      window.__local.refreshCodes();
+    });
+    assert.equal(await p.innerText('.product-code'), 'SKU NEW · SPU 12345');
+    await p.click('[data-act=level][data-v=spu]');
+    assert.equal(await p.innerText('.product-code'), 'SPU 12345');
     await navigate('sales');
     assert.deepEqual(await checkedCards(), ['sales', 'buyRate']);
     await p.reload();
     assert.deepEqual(await dashboard(), baseline);
-    assert.equal(await p.evaluate(() => window.googleCalls.length + window.calls.length), 0);
+    assert(await p.evaluate(() => window.googleCalls.some(url => url.includes('/products?')) &&
+      window.googleCalls.some(url => url.endsWith(':runReport')) &&
+      window.googleCalls.some(url => url.endsWith('/query')) &&
+      window.googleCalls.some(url => url.endsWith(':search')) &&
+      window.calls.some(([action]) => action === 'inventory')));
+    await p.evaluate(() => { window.calls = []; window.googleCalls = []; });
     await openSales();
+    assert.equal(await selectedPeriod(), 'previous');
     assert.deepEqual(await checkedCards(), ['sales', 'buyRate']);
     assert.equal(await p.locator('.trend-labels button').count(), 2);
     await p.click('[data-act=reset]');
+    assert.equal(await selectedPeriod(), 'both');
     assert.deepEqual(await checkedCards(), allSales);
     await p.click('[data-v=source]');
     await p.click('[data-act=keys]');
@@ -1098,7 +1168,7 @@ export async function checkMatchingEditions(p) {
       assert(!(await p.evaluate(() => localStorage.getItem('mqx-team-session-v1'))).includes(password));
       const before = await p.evaluate(() => Date.now());
       await p.clock.setFixedTime(new Date(before + 86400000));
-      await p.reload();
+      await p.evaluate(() => window.dispatchEvent(new Event('mqx-sync-tick')));
       await p.waitForSelector('#teamPassword');
       assert.equal(await p.evaluate(() => window.googleCalls.length + window.calls.length), 0);
     }

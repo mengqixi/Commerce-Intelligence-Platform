@@ -211,6 +211,72 @@
 .item > .product-thumb {
   margin-right: 0;
 }
+.internal .item .product-code {
+  color: #116c59;
+  font-size: 12px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+.internal .item .product-code:empty { display: none; }
+.shop-trend-head, .trend-period {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+.trend-period {
+  flex: none;
+  padding: 3px;
+  gap: 2px;
+  border-radius: 8px;
+  background: #eff4f2;
+}
+.trend-period button {
+  min-height: 25px;
+  height: 25px;
+  border: 0;
+  padding: 0 8px;
+  border-radius: 6px;
+  font-size: 12px;
+  color: #496761;
+  gap: 5px;
+  background: transparent;
+}
+.trend-period button[aria-pressed=true] {
+  color: #066952;
+  font-weight: 600;
+  background: white;
+  box-shadow: 0 1px 3px #1e514421;
+}
+.trend-period button:enabled:hover { background: #fff; }
+.trend-period i { width: 14px; border-top: 2px solid #148061; }
+.trend-period [data-period=previous] i { border-top: 2px dashed #728e94; }
+.shop-trend-head .trend-period { margin-left: auto; }
+.shop-trend-head .trend-overlap { margin-left: 8px; }
+.trend-overlap {
+  background: #eaf2f1;
+  color: #405e58;
+  font-size: 11px;
+  line-height: 17px;
+  padding: 0 5px;
+  border-radius: 4px;
+}
+.trend-comparison {
+  display: grid;
+  grid-template-columns: auto auto auto;
+  gap: 3px 14px;
+  line-height: 16px;
+  font-size: 12px;
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+  align-items: end;
+}
+.trend-comparison > :nth-child(3n+1) { text-align: left; }
+.trend-comparison > :nth-child(-n+3) { font-size: 11px; color: #506a65; padding-bottom: 3px; }
+.trend-comparison > b { font-weight: 600; }
+.trend-comparison > b:nth-child(3n) { color: #52697b; }
+.kpi .prior-value { display: block; margin-top: 3px; color: #526c66; font-size: 12px; }
+.kpi:has(.prior-value) .foot small { display: none; }
+.internal .boxhead:has(.trend-period) { flex-wrap: wrap; gap: 8px; }
 .list table:has(.item > .product-thumb) .item:not(:has(.product-thumb)) {
   padding-left: 49px;
 }
