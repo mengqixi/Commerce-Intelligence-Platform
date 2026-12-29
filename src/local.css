@@ -64,6 +64,19 @@
   width: min(100%, 452px);
   gap: 12px;
 }
+#teamLogin {
+  display: grid;
+  gap: 16px;
+  width: 310px;
+}
+#teamLogin input, #teamLogin button {
+  height: 44px;
+  border-radius: 8px;
+  font-size: 15px;
+}
+#teamLogin input { border: 1px solid var(--border); padding: 0 14px; }
+#welcome #teamLogin p { color: #af3c34; font-size: 13px; margin-top: -8px; }
+#teamLogin p:empty { display: none; }
 .setupBrand {
   display: flex;
   align-items: center;

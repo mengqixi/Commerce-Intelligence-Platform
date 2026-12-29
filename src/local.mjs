@@ -22,6 +22,7 @@ import {
 import { icon } from './art.mjs';
 import { productImageKeys } from './product-images.mjs';
 import { dateRange, preference } from './preferences.mjs';
+import { unlockTeam } from './team-login.mjs';
 Object.assign(dims, {
   week: '周（周一）',
   month: '月份',
@@ -141,10 +142,7 @@ function guidedFailure(provider, message = '') {
 async function teamCredentials() {
   const mac = window.webkit?.messageHandlers?.teamResource;
   const teamPackage = mac ? await mac.postMessage('teamPackage') : await windowsTeamPackage();
-  const bytes = (s) => Uint8Array.from(atob(s), (c) => c.charCodeAt(0));
-  const { iv, box, unlock } = teamPackage;
-  const key = await crypto.subtle.importKey('raw', bytes(unlock), 'AES-GCM', false, ['decrypt']);
-  const buffer = await crypto.subtle.decrypt({ name: 'AES-GCM', iv: bytes(iv) }, key, bytes(box));
+  const buffer = await unlockTeam(teamPackage);
   try {
     const { google, shop } = JSON.parse(new TextDecoder().decode(buffer));
     identity = await credentials(new Blob([JSON.stringify(google)]));
@@ -727,8 +725,15 @@ export async function boot(launch) {
       !(location.protocol === 'file:' || location.origin === 'https://mqx-sync.localhost')
     )
       throw Error('请使用本机文件或桌面应用。');
-    db = await openDB();
     let teamShop;
+    if (window.__team) {
+      try {
+        teamShop = await teamCredentials();
+      } catch {
+        return status('无法读取内置授权，请检查团队版程序。', true);
+      }
+    }
+    db = await openDB();
     const [userKey, gmc, manualOnly, productImages] = await storage([
       'credential',
       'gmc',
@@ -737,13 +742,6 @@ export async function boot(launch) {
     ]);
     memory.gmc = gmc;
     setupProductImages(productImages);
-    if (window.__team) {
-      try {
-        teamShop = await teamCredentials();
-      } catch {
-        return status('无法读取内置授权，请检查团队版程序。', true);
-      }
-    }
     // Absent records inherit bundled credentials. Explicit null means the user opted out.
     if (manualOnly) teamShop = identity = undefined;
     if (userKey !== undefined) identity = userKey;

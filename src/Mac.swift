@@ -1,4 +1,5 @@
 import Cocoa
+import CryptoKit
 import WebKit
 import UniformTypeIdentifiers
 
@@ -97,8 +98,13 @@ final class App: NSObject, NSApplicationDelegate, WKUIDelegate, WKNavigationDele
             guard let info = try? url.resourceValues(forKeys:[.isRegularFileKey,.isSymbolicLinkKey,.fileSizeKey]),
                   info.isRegularFile == true, info.isSymbolicLink != true, info.fileSize == 8388608,
                   let data = try? Data(contentsOf:url),
-                  let package = try? JSONDecoder().decode([String:[String:String]].self, from:data),
-                  package["teamPackage"]?["unlock"] != nil, package["trackingImport"]?["workbook"] != nil else { continue }
+                  var package = try? JSONDecoder().decode([String:[String:String]].self, from:data),
+                  package["teamPackage"]?["salt"] != nil, package["teamPackage"]?["unlock"] == nil,
+                  package["trackingImport"]?["workbook"] != nil else { continue }
+            let name = "TeamSessionDeviceKeyV1"
+            let deviceKey = UserDefaults.standard.data(forKey:name) ?? SymmetricKey(size:.bits256).withUnsafeBytes { Data($0) }
+            if !testing { UserDefaults.standard.set(deviceKey, forKey:name) }
+            package["teamPackage"]?["deviceKey"] = deviceKey.base64EncodedString()
             resources = package
             return true
         }
@@ -131,9 +137,7 @@ final class App: NSObject, NSApplicationDelegate, WKUIDelegate, WKNavigationDele
                 return
             }
             config.userContentController.addScriptMessageHandler(self, contentWorld:.page, name:"teamResource")
-            if !testing {
-                config.userContentController.addUserScript(WKUserScript(source:"window.__team=true;window.__trackingImport=true", injectionTime:.atDocumentStart, forMainFrameOnly:true))
-            }
+            config.userContentController.addUserScript(WKUserScript(source:"window.__team=true;window.__trackingImport=true", injectionTime:.atDocumentStart, forMainFrameOnly:true))
         }
         if testing {
             do { try testWorkbookProtection() } catch { exit(6) }
@@ -165,12 +169,13 @@ final class App: NSObject, NSApplicationDelegate, WKUIDelegate, WKNavigationDele
               };
               h.shopify.postMessage({shop:'probe',action:'logout',variables:'{}'});
             });
-            if (!logout || typeof callback !== 'function') return false;
+            if (!logout || (!fixture && typeof callback !== 'function')) return false;
             if (!fixture && (h.teamResource || window.__team)) return false;
             if (fixture) {
               const t = await h.teamResource.postMessage('teamPackage');
               const w = await h.teamResource.postMessage('trackingImport');
-              if (t.unlock !== 'fixture' || atob(w.workbook) !== 'test') return false;
+              return !!(t.salt && !t.unlock && atob(w.workbook) === 'test' && document.querySelector('#teamPassword') &&
+                !window.__local && !document.querySelector('#keyInput,#shopLine'));
             }
             return !!(window.isSecureContext && crypto.subtle && document.querySelector('#keyInput') &&
               document.querySelector('#shopOpen') && !document.querySelector('.problem') &&

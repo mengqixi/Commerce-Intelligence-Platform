@@ -31,7 +31,7 @@ def personalize(template, destination, package):
 
 def private_data(resource):
     package = json.loads(resource.read_bytes())
-    if not re.fullmatch("[A-F0-9]{64}", package["id"]) or not package.get("unlock"):
+    if not re.fullmatch("[A-F0-9]{64}", package["id"]) or not package.get("salt") or "unlock" in package or "deviceKey" in package:
         raise ValueError("Invalid team package")
     folder = Path("dist/独立站运营/历史记录")
     binding = folder / ("Team-" + package["id"]) / "tracking-import.txt"
@@ -51,7 +51,8 @@ if __name__ == "__main__":
         Path(paths[0]).write_bytes(SLOT)
     elif mode == "test":
         personalize(Path(paths[0]), Path(paths[1]), {
-            "teamPackage": {"unlock": "fixture"},
+            "teamPackage": {"salt": "AAAAAAAAAAAAAAAAAAAAAA==", "iv": "AAAAAAAAAAAAAAAA",
+                            "box": "AAAAAAAAAAAAAAAAAAAAAAA="},
             "trackingImport": {"name": "test.xlsx", "workbook": "dGVzdA=="}})
     elif mode == "team":
         personalize(Path(paths[0]), Path(paths[1]), private_data(Path(paths[2])))

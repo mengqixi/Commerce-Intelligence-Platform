@@ -53,7 +53,7 @@ class Dashboard:Form{
       }
       CoreWebView2Environment.SetLoaderDllFolderPath(folder);
 #if TEAM_SYNC
-      var team=new Team();
+      var team=new Team(test?Environment.CurrentDirectory:root);
       string profile=test?Path.Combine(Environment.CurrentDirectory,"TeamTestProfile"):Path.Combine(Application.StartupPath,"历史记录",team.Profile);
       Directory.CreateDirectory(profile);
 #else
@@ -132,6 +132,19 @@ class Dashboard:Form{
       if(test)core.NavigationCompleted+=async(o,n)=>{try{
 #if TEAM_SYNC
         string first="";
+        var login=Environment.GetEnvironmentVariable("MQX_TEST_LOGIN");
+        for(int i=0;i<100;i++){
+          if(await core.ExecuteScriptAsync("!!document.querySelector('#teamPassword') && !window.__local && !document.querySelector('#shopLine,#keyInput')")=="true"){
+            if(String.IsNullOrEmpty(login)){
+              File.WriteAllText("desktop-check.txt","PASS: locked before startup");
+              Result=0;BeginInvoke(new Action(Close));return;
+            }
+            await core.ExecuteScriptAsync("document.querySelector('#teamPassword').value="+new JavaScriptSerializer().Serialize(login)+";document.querySelector('#teamLogin button').click()");
+            break;
+          }
+          if(i==99)throw new Exception("Team login missing");
+          await System.Threading.Tasks.Task.Delay(100);
+        }
         for(int i=0;i<560;i++){
           if(first=="" && await core.ExecuteScriptAsync("!!document.querySelector('#shopLine svg')")=="true")first=await core.ExecuteScriptAsync("Math.round(performance.now())");
           string ready=await core.ExecuteScriptAsync("!!(window.__local?.team && !__local.auto && __local.shop.meta && !__local.shop.busy && __local.gmc && !__local.shopOnly && !__local.error && !__local.missing.length && __local.shop.coverage?.every(c=>c.saved===c.total) && !document.querySelector('#keyInput') && document.querySelector('#freshness') && !document.querySelector('#freshness .stale') && document.querySelector('[data-v=tracking]') && document.querySelector('#shopLine svg') && document.querySelector('[data-act=sync]:enabled'))");

@@ -7,6 +7,13 @@ function Read-DesktopResources([string]$Folder) {
     if ($assembly.GetName().Version.ToString(3) -ne $version) { throw 'Desktop version mismatch.' }
     $hashes = @{}
     foreach ($name in $assembly.GetManifestResourceNames()) {
+        if ($name -eq 'team.bin') {
+            $reader=[IO.StreamReader]::new($assembly.GetManifestResourceStream($name))
+            try { $package=$reader.ReadToEnd() | ConvertFrom-Json } finally { $reader.Dispose() }
+            if ($package.unlock -or $package.deviceKey -or [Convert]::FromBase64String($package.salt).Length -ne 16) {
+                throw 'Team authorization must be password protected.'
+            }
+        }
         $stream = $assembly.GetManifestResourceStream($name)
         try { $hashes[$name] = (Get-FileHash -InputStream $stream).Hash }
         finally { $stream.Dispose() }

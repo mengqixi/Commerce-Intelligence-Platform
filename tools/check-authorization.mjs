@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { generateKeyPairSync, randomBytes, createCipheriv } from 'node:crypto';
+import { generateKeyPairSync, randomBytes, createCipheriv, pbkdf2Sync } from 'node:crypto';
 
 async function checkCatalogColumns(p) {
   const dialog = p.locator('dialog.catalog-columns');
@@ -97,7 +97,8 @@ export async function checkMatchingEditions(p) {
       .toString('base64'),
   };
   const shop = { domain: 'test-shop.myshopify.com', client: 'client', secret: 'test-only' };
-  const key = randomBytes(32),
+  const password = randomBytes(24).toString('hex'), salt = randomBytes(16),
+    key = pbkdf2Sync(password, salt, 600000, 32, 'sha256'),
     iv = randomBytes(12),
     cipher = createCipheriv('aes-256-gcm', key, iv);
   const box = Buffer.concat([
@@ -215,7 +216,8 @@ export async function checkMatchingEditions(p) {
     {
       mac: p.context().browser().browserType().name() === 'webkit',
       boot: {
-        teamPackage: { iv: iv.toString('base64'), box: box.toString('base64'), unlock: key.toString('base64') },
+        teamPackage: { iv: iv.toString('base64'), box: box.toString('base64'),
+          salt: salt.toString('base64'), deviceKey: randomBytes(32).toString('base64') },
       },
     },
   );
@@ -253,6 +255,7 @@ export async function checkMatchingEditions(p) {
     await p.reload();
     if (!team) {
       await p.waitForSelector('#startSync');
+      assert.equal(await p.locator('#teamLogin').count(), 0);
       assert(await p.isChecked('#rememberKey'));
       await upload('first');
       await p.click('[data-v=source]');
@@ -265,6 +268,14 @@ export async function checkMatchingEditions(p) {
       await p.reload();
     }
     if (team) {
+      await p.waitForSelector('#teamPassword');
+      await p.fill('#teamPassword', 'invalid');
+      await p.press('#teamPassword', 'Enter');
+      await p.waitForSelector('#teamLogin [role=alert]:not(:empty)');
+      assert.equal(await p.evaluate(() => window.googleCalls.length + window.calls.length), 0);
+      assert.equal(await p.locator('#shopLine,#keyInput,#shopOpen').count(), 0);
+      await p.fill('#teamPassword', password);
+      await p.click('#teamLogin button');
       await p.waitForSelector('#shopLine svg');
       await p.waitForFunction(() => window.resumeGoogle?.length > 0);
       assert(await p.locator('[data-act=sync]').isDisabled());
@@ -1084,6 +1095,12 @@ export async function checkMatchingEditions(p) {
       await confirmReload('#restoreTeam');
       assert.deepEqual(await dashboard(), baseline);
       assert.equal(await savedId('skipImport'), undefined);
+      assert(!(await p.evaluate(() => localStorage.getItem('mqx-team-session-v1'))).includes(password));
+      const before = await p.evaluate(() => Date.now());
+      await p.clock.setFixedTime(new Date(before + 86400000));
+      await p.reload();
+      await p.waitForSelector('#teamPassword');
+      assert.equal(await p.evaluate(() => window.googleCalls.length + window.calls.length), 0);
     }
   }
   console.log(

@@ -1,9 +1,10 @@
 ﻿#Requires -Version 5.1
-param([switch]$Internal, [switch]$Local, [switch]$Team, [switch]$Rotate, [switch]$Both)
+param([switch]$Internal, [switch]$Local, [switch]$Team, [switch]$Rotate, [switch]$Both, [switch]$ChangePassword)
 $ErrorActionPreference='Stop'
 if($Both -and ($Team -or $Internal -or $Rotate)){throw 'Use -Both on its own.'}
 if(!$Internal -or $Team){$Local=$true}
 if($Rotate -and !$Team){throw 'Use -Team with -Rotate.'}
+if($ChangePassword -and (!$Team -or $Rotate)){throw 'Use -ChangePassword with -Team only.'}
 Set-Location (Join-Path $PSScriptRoot '..')
 New-Item -ItemType Directory -Force -Path build,dist | Out-Null
 if ($Local -and $Internal) { throw 'Choose one distribution.' }
@@ -36,11 +37,11 @@ function Build-DesktopVariant([bool]$PrivateBuild) {
     $output=Join-Path $teamDir '梦柒兮.exe'
     $mode='/define:LOCAL_SYNC,TEAM_SYNC'
     $resource=Join-Path $PWD ('build/private/'+[guid]::NewGuid().ToString('N')+'.bin')
-    $shopArgs+=@("/resource:$resource,team.bin", 'src\Team.cs')
+    $shopArgs+=@("/resource:$resource,team.bin", '/reference:System.Security.dll', 'src\Team.cs')
   }
   $target=if($PrivateBuild){"$resource.exe"}else{$output}
   try {
-  if($PrivateBuild){ & ./tools/team-resource.ps1 -Existing $output -Rotate:$Rotate -Destination $resource }
+  if($PrivateBuild){ & ./tools/team-resource.ps1 -Existing $output -Rotate:$Rotate -ChangePassword:$ChangePassword -Destination $resource }
   & $csc $mode /nologo /codepage:65001 /target:winexe /platform:x64 /optimize /win32icon:src\app.ico "/out:$target" /reference:System.Web.Extensions.dll "/reference:$ref.Core.dll" "/reference:$ref.WinForms.dll" "/resource:$ref.Core.dll,Microsoft.Web.WebView2.Core.dll" "/resource:$ref.WinForms.dll,Microsoft.Web.WebView2.WinForms.dll" '/resource:build\wv\runtimes\win-x64\native\WebView2Loader.dll,WebView2Loader.dll' "/resource:$folder\梦柒兮工作台.html,index.html" '/resource:build\wv\LICENSE.txt,LICENSE.txt' '/resource:build\wv\NOTICE.txt,NOTICE.txt' @shopArgs src\Desktop.cs
   if($LASTEXITCODE){throw 'Desktop build failed'}
   if($PrivateBuild){[IO.File]::Move($target,$output,$true)}

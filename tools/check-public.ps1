@@ -30,6 +30,8 @@ try {
     if ($page -match $portableMarker) { throw 'Portable team payload in public client.' }
     git grep --cached -a -q -E -e '"unlock"[[:space:]]*:[[:space:]]*"[A-Za-z0-9+/]{43}="' --
     if ($LASTEXITCODE -ne 1) { throw 'Portable resource scan failed or matched a team credential.' }
+    git grep --cached -a -q -E -e '"box"[[:space:]]*:[[:space:]]*"[A-Za-z0-9+/]{200,}' --
+    if ($LASTEXITCODE -ne 1) { throw 'Protected team resource in public files or scan failed.' }
     git grep --cached -a -q -E -e 'shp(ss|at|ca|pa)_[a-zA-Z0-9]{16,}|-----BEGIN (RSA )?PRIVATE KEY-----|[[:alnum:]._-]+@[[:alnum:]._-]+\.gserviceaccount\.com' --
     if ($LASTEXITCODE -ne 1) { throw 'Credential scan failed or found a potential secret.' }
     Write-Host 'PASS: staged distribution, resource allowlist, public client bytes and credential markers.'
