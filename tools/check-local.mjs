@@ -42,7 +42,7 @@ import { trendOptions, trendPeriod, periodsOverlap } from '../src/trend.mjs';
   }
 }
 {
-  const sku = 'A12B3412345BK', spu = '12345';
+  const sku = 'E06F1226384BK', spu = '26384';
   const base = [{ slug: 'test-bag', spu }, { slug: 'another-link', spu }];
   const item = { productId: '100', variantId: '101', handle: 'test-bag', sku };
   const lookup = productCodes([item], base, [{ H: '201', E: 'old', B: spu }]);

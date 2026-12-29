@@ -4,11 +4,13 @@ import { trendColor } from './chart-colors.mjs';
 import { icon } from './art.mjs';
 import { thumbnail, productImageButton, prepareProductImage } from './product-images.mjs';
 import { preference } from './preferences.mjs';
+import { productCodes } from './product-codes.mjs';
 const labels = {
   date: '日期',
   week: '周（周一）',
   month: '月份',
   sku: 'SKU',
+  spu: 'SPU（款号）',
   title: '商品',
   variant: '规格',
   net: '净销售额',
@@ -38,10 +40,10 @@ const fields = {
     ['net', 'total', 'orders', 'units'],
   ],
   sales: [
-    ['sku', 'title', 'variant', 'date', 'week', 'month'],
+    ['sku', 'spu', 'title', 'variant', 'date', 'week', 'month'],
     ['net', 'units', 'gross', 'discount', 'returns'],
   ],
-  catalog: [['title', 'sku', 'variant', 'stock', 'price', 'status', 'vendor', 'productId', 'variantId'], []],
+  catalog: [['title', 'sku', 'spu', 'variant', 'stock', 'price', 'status', 'vendor', 'productId', 'variantId'], []],
   orders: [['time', 'name', 'amount', 'quantity', 'payment', 'fulfillment', 'cancelled'], []],
 };
 const names = { home: '销售日报', sales: '商品销售', catalog: '商品库存', orders: '订单明细' };
@@ -92,9 +94,26 @@ export async function shopView(root, s, { dates, from, to }, { esc, chart, draw,
   if (!isCurrent()) return;
   disposeCharts();
   root.replaceChildren(panel);
-  const { missing } = result,
+  const codeRows = window.__local?.shop?.inv?.rows || [],
+    codeBase = window.__local?.tracking?.productBase || [],
+    codeHistory = window.__local?.tracking?.productHistory
+      ? [...window.__local.tracking.productHistory.values()].flat()
+      : [],
+    lookupCode = productCodes(codeRows, codeBase, codeHistory),
+    decorate = (row) => {
+      if (!row || page === 'home' || page === 'orders') return row;
+      const code = lookupCode(row.sku || row.variantId || row.productId);
+      return {
+        ...row,
+        sku: code.sku || (row.sku && row.sku !== '未标注' ? row.sku : '未标注'),
+        spu: code.spu || row.spu || '未匹配',
+      };
+    },
+    { missing } = result,
     stat = metrics.length > 0,
-    rows = stat ? result.rows.map((r) => ({ ...r, ...period(r.date) })) : result.rows;
+    rows = stat
+      ? result.rows.map((r) => ({ ...decorate(r), ...period(r.date) }))
+      : result.rows.map(decorate);
   const canCompare = previous?.missing.length === 0;
   const previousRows = canCompare ? previous.rows.map(r => ({ ...r, ...period(r.date) })) : [];
   const viewId = s.customOrigin ? 'custom-' + page : page;
@@ -105,7 +124,7 @@ export async function shopView(root, s, { dates, from, to }, { esc, chart, draw,
   const options = ((s.shopOptions ??= {})[viewId] ??= {
     keys: validKeys(saved?.keys) ? saved.keys :
       page === 'sales'
-        ? ['sku', 'title', 'net', 'units']
+        ? ['sku', 'spu', 'title', 'net', 'units']
         : page === 'home'
           ? ['date', ...metrics]
           : dims.slice(0, 7),

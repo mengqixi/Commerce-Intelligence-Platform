@@ -4,11 +4,16 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import { createDemoSource, total, groupBy, dates } from '../src/data.mjs';
 import { dateTicks, trendOptions } from '../src/trend.mjs';
-import { trendColor } from '../src/chart-colors.mjs';
+import { shareColor, trendColor } from '../src/chart-colors.mjs';
 {
   assert.equal(trendColor('cost'), '#c56c23');
   assert.equal(trendColor('cost'), trendColor('cost'));
   assert.notEqual(trendColor('cost'), trendColor('roas'));
+  assert.deepEqual(
+    ['手机', '平板', '电脑'].map(shareColor),
+    ['#2563eb', '#7c3aed', '#f08c00'],
+  );
+  assert.equal(new Set(['手机', '平板', '电脑'].map(shareColor)).size, 3);
   const lines = [
     { name: '本期', labels: ['2026-12'], values: [0] },
     { name: '上期', labels: ['2026-10', '2026-11'], values: [2, 4] },

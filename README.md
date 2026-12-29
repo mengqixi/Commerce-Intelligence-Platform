@@ -2,11 +2,11 @@
 
 美国独立站运营工作台。在 Windows 和 Mac 上同步 Shopify、Google Ads、GA4、Search Console 和 Merchant Center 数据，按美西日期分析商品、订单、流量和广告表现。
 
-**[下载 Windows x64 联网公开版 0.6.9](dist/独立站运营（公开版）/梦柒兮.exe)**
+**[下载 Windows x64 联网公开版 0.6.10](dist/独立站运营（公开版）/梦柒兮.exe)**
 
 [三端公开版下载](https://github.com/mengqixi/Commerce-Intelligence-Platform/releases/latest)提供 Windows x64、Mac Apple 芯片和 Mac Intel 版本。公开版首次使用需自行授权，不含团队密钥、店铺数据和原表。Windows 依赖 Edge WebView2，程序未签名。Mac 需要 macOS 13 及以上，使用本地签名，未经 Apple 公证。
 
-## 0.6.9 更新内容
+## 0.6.10 更新内容
 
 - 商品广告明细与商品销售、商品漏斗统一在表头显示「按款式」「按 SKU」，商品广告仍保留「多维对比」入口。
 - 趋势图和占比图按指标或名称固定颜色，切换筛选、排序和报表后颜色保持一致。
@@ -128,3 +128,10 @@ Mac 团队版用户在「关于本机」查看芯片，打开对应的 DMG，把
 
 [项目介绍](ABOUT.md) · [使用说明](docs/使用说明.txt) · [开发文档](docs/开发文档.md)
 
+
+## 0.6.10 更新内容
+
+- 商品销售和商品库存统一显示真实 SKU 与 SPU（款号），原始商品 ID 继续保留在原始数据页面。
+- 商品广告进入多维对比后，仍可直接切换「按款式」和「按 SKU」。
+- Windows 版本补齐应用图标与系统托盘入口。
+- 公开版继续不包含团队密钥、真实销售数据和原表。

@@ -1,4 +1,14 @@
-const fallbackColors = ['#15846c', '#537bdf', '#9071cf', '#e49845', '#298da6', '#cc7283', '#8b9889', '#526072', '#b7804a', '#65bba6', '#bac6ce'];
+const fallbackColors = ['#2563eb', '#d9485f', '#2f9e44', '#f08c00', '#7c3aed', '#0891b2', '#e45756', '#0f766e', '#c2410c', '#db2777', '#475569'];
+
+// 占比图使用高区分度的分类色。设备等常见维度有固定语义色，避免手机和电脑落到相近的橙色。
+const shareColorMap = Object.freeze({
+  手机: '#2563eb',
+  mobile: '#2563eb',
+  平板: '#7c3aed',
+  tablet: '#7c3aed',
+  电脑: '#f08c00',
+  desktop: '#f08c00',
+});
 
 export const trendColorMap = Object.freeze({
   sales: '#107962',
@@ -35,4 +45,9 @@ function stableIndex(value) {
 
 export function stableColor(value) {
   return fallbackColors[stableIndex(value)];
+}
+
+export function shareColor(value) {
+  const key = String(value ?? '').trim();
+  return shareColorMap[key] || stableColor(key);
 }

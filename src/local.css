@@ -628,12 +628,12 @@
 .ranked .ad-bar b { left: var(--start); width: var(--size); height: 100%; }
 .ranked .ad-bar strong { font-weight: 500; text-align: right; }
 .internal .ad-filters [hidden] { display: none; }
-.internal .ad-filters :is(.select:has(#camp, #adGroup), #rowSearch) {
+.internal .ad-filters :is(.select:has(#camp, #adGroup, #ad), #rowSearch) {
   flex: 1 1 115px;
   min-width: 0;
   max-width: 240px;
 }
-.internal .ad-filters :is(#camp, #adGroup) { width: 100%; }
+.internal .ad-filters :is(#camp, #adGroup, #ad) { width: 100%; }
 @media (min-width: 1241px) and (max-width: 1350px) {
   .internal .ad-filters { gap: 6px; }
   .internal .ad-filters label.compare { margin-left: 0; }

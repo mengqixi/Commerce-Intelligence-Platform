@@ -4,7 +4,7 @@ import { adChartData, adOptions, breakdownRows, breakdowns } from './ad-breakdow
 import { thumbnail } from './product-images.mjs';
 import { productCodes } from './product-codes.mjs';
 import { trendOptions, trendPeriod, periodButtons, bindPeriods, periodsOverlap } from './trend.mjs';
-import { stableColor, trendColor } from './chart-colors.mjs';
+import { shareColor, trendColor } from './chart-colors.mjs';
 import { icon as I, bag } from './art.mjs';
 import { freshness, rawView } from './raw-view.mjs';
 import { preference } from './preferences.mjs';
@@ -567,7 +567,7 @@ function adPicker(id, items, selected, active, current) {
   return `<span class="select"><select id="${id}" aria-label="${label}" ${current ? 'class="current-level"' : ''}>
     ${active
       ? `<option data-parent="${parent}">返回${group ? '系列' : '广告组'}汇总</option>`
-      : `<option disabled hidden selected>选择${label}</option>`}
+      : `<option disabled selected>选择${label}</option>`}
     <option value="" ${active && !selected ? 'selected' : ''}>${group ? '全部广告组' : '全部广告'}</option>
     ${items.map((key) => `<option value="${esc(key)}" ${key === selected ? 'selected' : ''}>${esc(key)}</option>`).join('')}
     </select>${I('ChevronDown', 14)}</span>`;
@@ -807,7 +807,10 @@ function chartArea() {
             : s.page === 'ad' ? 'ad' : x.grouped
               ? 'adGroup'
               : 'camp',
-    list = x.seo ? [] : groupBy(x.active, [dim])
+    chartRows = x.seo || !local || !['sku', 'spu'].includes(dim)
+      ? x.active
+      : x.active.map((row) => ({ ...row, [dim]: chartDimensionValue(row, dim) })),
+    list = x.seo ? [] : groupBy(chartRows, [dim])
       .filter((g) => Number.isFinite(g.a[metric]) && g.a[metric] !== 0)
       .sort((a, b) => b.a[metric] - a.a[metric]);
   const data = list
@@ -832,7 +835,7 @@ function chartArea() {
         : '系列'
   }占比</h2>${metricSelect('share', x.home ? ['sales', 'buys', 'cost', 'value', 'clicks', 'imps', 'orders'] : x.site ? ['views', 'buys', 'sales'] : x.only ? ['imps'] : ['cost', 'value', 'clicks', 'imps', 'orders'], metric)}</div><div class="donut">${invalid
     ? `<div class="chartEmpty">${invalid}</div>`
-    : `<div class="ring"><div id="pie"></div><div class="center"><small>${M[metric]}</small><b title="${fmt(metric, sum)}">${fmt(metric, sum)}</b></div></div><div class="legend">${data.map((t) => `<div title="${esc(t.name)} · ${fmt(metric, t.value)}"><i style="background:${stableColor(t.name)}"></i><span>${esc(t.name)}</span><b>${((t.value / sum) * 100).toFixed(1)}%</b></div>`).join('')}</div>`}</div></section>`;
+    : `<div class="ring"><div id="pie"></div><div class="center"><small>${M[metric]}</small><b title="${fmt(metric, sum)}">${fmt(metric, sum)}</b></div></div><div class="legend">${data.map((t) => `<div title="${esc(t.name)} · ${fmt(metric, t.value)}"><i style="background:${shareColor(t.name)}"></i><span>${esc(t.name)}</span><b>${((t.value / sum) * 100).toFixed(1)}%</b></div>`).join('')}</div>`}</div></section>`;
   const line = `<section><div class="boxhead"><h2>${local && x.trends.length === 1 ? M[x.trends[0]] + '趋势' : '表现趋势'}</h2>${
     local
       ? sel(
@@ -856,7 +859,7 @@ function chartArea() {
       lineChart();
       if (x.seo || invalid) return;
       chart('pie', {
-        color: data.map((t) => stableColor(t.name)),
+        color: data.map((t) => shareColor(t.name)),
         tooltip: {
           trigger: 'item',
           confine: true,
@@ -925,6 +928,11 @@ function productCaption(k, id, items) {
   return [sku && `SKU ${sku}`, ['product', 'pivot'].includes(state.page) && spu && `SPU ${spu}`]
     .filter(Boolean).join(' · ');
 }
+function chartDimensionValue(row, dimension) {
+  if (!local || !['sku', 'spu'].includes(dimension)) return row[dimension];
+  const code = codes(row.sku);
+  return code[dimension] || row[dimension] || row.sku;
+}
 function cell(k, v, items) {
   if (['spu', 'sku'].includes(k)) {
     const p = cat.find((x) => x[k] === v);
@@ -941,7 +949,12 @@ function cell(k, v, items) {
       const code = productCaption(k, v, items);
       return `<div class="item">${image}<div><b title="${esc(p.name)}">${esc(p.name)}</b><small class="product-code">${esc(code)}</small><small>${esc(v)}${variant ? ' · ' + esc(variant) : ''}</small></div></div>`;
     }
-    return `<div class="item">${bag(p, k === 'spu')}<div><b>${p.name}${k === 'sku' ? ' · ' + p.color : ''}</b><small>${v}${k === 'spu' ? '　' + uniq(ctx.active.filter((x) => x.spu === v).map((x) => x.sku)).length + ' 个 SKU' : ''}</small></div></div>`;
+    const code = productCaption(k, v, items);
+    const display = k === 'sku' ? (codes(v).sku || v) : (code.replace(/^SPU\s+/, '') || v);
+    const title = p?.name || display;
+    const icon = p ? bag(p, k === 'spu') : '';
+    const count = k === 'spu' ? '　' + uniq(ctx.active.filter((x) => x.spu === v).map((x) => x.sku)).length + ' 个 SKU' : '';
+    return `<div class="item">${icon}<div><b>${esc(title)}${k === 'sku' && p?.color ? ' · ' + esc(p.color) : ''}</b><small class="product-code">${esc(code || (k === 'sku' ? `SKU ${display}` : `SPU ${display}`))}</small><small>${esc(display)}${count}</small></div></div>`;
   }
   if (live && k === 'date' && isBucket(state.page)) return esc(endDate(v, true)) + ' PT';
   if (live && ['term', 'page', 'query', 'placement', 'camp', 'adGroup', 'ad', 'region'].includes(k))
@@ -971,7 +984,7 @@ function matrix() {
     }
     return columns.map((v) => values.get(v));
   });
-  return `<section class="list matrix"><div class="boxhead"><h2>横向对比</h2><div class="grow"></div><small>行</small>${pick('mrow', s.mrow, s.mcol)}<small>列</small>${pick('mcol', s.mcol, s.mrow)}<small>指标</small>${metricSelect('mval', adKeys, s.mval)}</div><div class="scroller"><table><thead><tr><th>${D[s.mrow]} / ${D[s.mcol]}</th>${columns.map((v) => `<th>${esc(v)}</th>`).join('')}<th>整体</th></tr></thead><tbody>${groups.map((g, i) => `<tr><td>${esc(label(s.mrow, g.labels[0]))}</td>${cells[i].map((v) => `<td style="background:rgba(29,158,119,${v == null ? 0 : 0.02 + (0.23 * v) / (max || 1)})">${fmt(s.mval, v)}</td>`).join('')}<td><b>${fmt(s.mval, g.a[s.mval])}</b></td></tr>`).join('')}</tbody></table></div><div class="pager"><small>颜色越深数值越高 · “—” 表示无数据或分母为零</small></div></section>`;
+  return `<section class="list matrix"><div class="boxhead"><h2>横向对比</h2>${s.page === 'product' ? productLevels(true) : ''}<div class="grow"></div><small>行</small>${pick('mrow', s.mrow, s.mcol)}<small>列</small>${pick('mcol', s.mcol, s.mrow)}<small>指标</small>${metricSelect('mval', adKeys, s.mval)}</div><div class="scroller"><table><thead><tr><th>${D[s.mrow]} / ${D[s.mcol]}</th>${columns.map((v) => `<th>${esc(v)}</th>`).join('')}<th>整体</th></tr></thead><tbody>${groups.map((g, i) => `<tr><td>${esc(label(s.mrow, g.labels[0]))}</td>${cells[i].map((v) => `<td style="background:rgba(29,158,119,${v == null ? 0 : 0.02 + (0.23 * v) / (max || 1)})">${fmt(s.mval, v)}</td>`).join('')}<td><b>${fmt(s.mval, g.a[s.mval])}</b></td></tr>`).join('')}</tbody></table></div><div class="pager"><small>颜色越深数值越高 · “—” 表示无数据或分母为零</small></div></section>`;
 }
 function reportValues(a) {
   return state.cols

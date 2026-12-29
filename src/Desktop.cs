@@ -9,8 +9,8 @@ using System.Web.Script.Serialization;
 using System.Collections.Generic;
 using Microsoft.Web.WebView2.WinForms;
 using Microsoft.Web.WebView2.Core;
-[assembly: AssemblyVersion("0.6.9.0")]
-[assembly: AssemblyFileVersion("0.6.9.0")]
+[assembly: AssemblyVersion("0.6.10.0")]
+[assembly: AssemblyFileVersion("0.6.10.0")]
 
 static class Launcher {
   [DllImport("user32.dll")] static extern bool SetProcessDpiAwarenessContext(IntPtr value);
@@ -33,9 +33,21 @@ class Dashboard:Form{
   const string Origin="https://harbor.localhost/";
 #endif
   readonly bool test; public int Result=1;
-  readonly WebView2 view=new WebView2();readonly Timer watchdog=new Timer();
+  readonly WebView2 view=new WebView2();readonly Timer watchdog=new Timer();readonly NotifyIcon tray=new NotifyIcon();
+  readonly ContextMenuStrip trayMenu=new ContextMenuStrip();
   readonly string root=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"HarborCommerce");
   public Dashboard(bool testing){test=testing;Text="梦柒兮 · 女包经营工作台";Icon=Icon.ExtractAssociatedIcon(Application.ExecutablePath);StartPosition=FormStartPosition.CenterScreen;MinimumSize=new Size(820,600);Size=new Size(1440,940);WindowState=test?FormWindowState.Normal:FormWindowState.Maximized;Controls.Add(view);view.Dock=DockStyle.Fill;
+    FormClosed+=(s,e)=>{tray.Visible=false;trayMenu.Dispose();tray.Dispose();};
+    if(!test && Icon!=null){
+      tray.Icon=(Icon)Icon.Clone();
+      tray.Text="梦柒兮 · 独立站运营";
+      tray.Visible=true;
+      trayMenu.Items.Add("打开工作台",null,(s,e)=>ShowDashboard());
+      trayMenu.Items.Add(new ToolStripSeparator());
+      trayMenu.Items.Add("退出",null,(s,e)=>{tray.Visible=false;Close();});
+      tray.ContextMenuStrip=trayMenu;
+      tray.DoubleClick+=(s,e)=>ShowDashboard();
+    }
     if(test){ShowInTaskbar=false;Opacity=0;watchdog.Interval=25000;
 #if TEAM_SYNC
     watchdog.Interval=300000;
@@ -216,6 +228,11 @@ class Dashboard:Form{
       }catch(Exception ex){Fail(ex);}};
       Result=test?1:0;core.Navigate(Origin);
     }catch(Exception ex){Fail(ex);}};
+  }
+  void ShowDashboard(){
+    if(IsDisposed)return;
+    if(WindowState==FormWindowState.Minimized)WindowState=FormWindowState.Normal;
+    Show();Activate();BringToFront();
   }
   void Fail(Exception error){Result=1;if(test)File.WriteAllText("desktop-check.txt",error.ToString());else MessageBox.Show("无法启动桌面版。请检查 Microsoft Edge WebView2 运行时及文件夹写入权限。\n"+error.Message,"梦柒兮工作台");Close();}
 }
