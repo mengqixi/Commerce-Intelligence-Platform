@@ -4,6 +4,16 @@ import { dailyAds } from './live.mjs';
 import { icon as I } from './art.mjs';
 import { adsRange, endDate, shift, west } from './pacific.mjs';
 const stamp = (v) => v ? west.format(new Date(v)) : '暂无时间';
+export function googleGaps(local) {
+  // Coverage spans the whole cache, even when the user is viewing a shorter period.
+  const days = local.missing.filter(date => !local.repairs?.has(date));
+  const details = local.missing.length - days.length;
+  const notes = [];
+  if (days.length === 1) notes.push(`${days[0]} 日报待补`);
+  else if (days.length) notes.push(`历史日报待补 ${days.length} 天（最早 ${days[0]}）`);
+  if (details) notes.push(`广告明细待补 ${details} 天`);
+  return { days, note: notes.join(' · ') };
+}
 export function freshness(el, db, local, state, usingShop, selectedEnd) {
   el.replaceChildren();
   function label(text, warning = false) {
@@ -36,6 +46,7 @@ export function freshness(el, db, local, state, usingShop, selectedEnd) {
     const latest =
       coverage.length && coverage.every((c) => c.last) ? coverage.map((c) => c.last).sort()[0] : null;
     const google = local.shopOnly ? null : local.dates.at(-1);
+    const gaps = googleGaps(local);
     const googleStatus = local.googleBusy
       ? '同步中'
       : !local.googleConnected
@@ -46,7 +57,7 @@ export function freshness(el, db, local, state, usingShop, selectedEnd) {
           ? '同步失败'
           : !google
             ? '未同步'
-            : local.missing.length || google !== target
+            : gaps.days.length || google !== target
               ? '待补齐'
               : '已齐全';
     const tracking = local.tracking?.rawTables || [];
@@ -69,20 +80,20 @@ export function freshness(el, db, local, state, usingShop, selectedEnd) {
                   : '已齐全',
         !!shop?.meta,
       ],
-      ['Google Ads', google && end(google), googleStatus, google],
-      ['GA4', google && end(google), local.gaReportsFailed && !local.googleBusy ? '部分未更新' : googleStatus, google],
+      ['Google Ads', google && end(google), googleStatus === '已齐全' && gaps.note ? '明细待补齐' : googleStatus, google],
+      ['GA4', google && end(google), local.gaReportsFailed && googleStatus === '已齐全' ? '部分未更新' : googleStatus, google],
       ['GSC', google && end(google), googleStatus, google],
       [
         'GMC',
         local.gmc?.date && local.gmc.date + ' 快照',
-        local.merchantError
-          ? '同步失败'
-          : local.gmcReportsFailed && !local.googleBusy
-            ? '部分未更新'
-            : !local.googleConnected
-              ? local.gmc ? '仅缓存' : '未连接'
-              : local.googleBusy
-                ? '同步中'
+        local.googleBusy
+          ? '同步中'
+          : !local.googleConnected
+            ? local.gmc ? '仅缓存' : '未连接'
+            : local.merchantError
+              ? '同步失败'
+              : local.gmcReportsFailed
+                ? '部分未更新'
                 : local.gmc?.date === today ? '已齐全' : '待更新',
         local.gmc,
       ],
@@ -137,15 +148,14 @@ export function freshness(el, db, local, state, usingShop, selectedEnd) {
   }
   const all = combined || page === 'tracking';
   if (!local.shopOnly && (all || !usingShop)) {
-    const last = local.dates.at(-1),
-      missing = local.missing.length;
+    const last = local.dates.at(-1);
     const date = (all && usingShop) || page === 'tracking' ? last : through(last);
     const period = dailyAds(page) ? adsRange(db.dates[state.from], date) : 'Google 日报至美西 ' + end(date);
-    label(
-      period +
-        (!local.googleConnected ? ' · 仅缓存' : missing ? ` · 缺 ${missing} 天` : last !== target ? ' · 目标 ' + target : ''),
-      !local.googleConnected || last !== target || !!missing,
-    );
+    // While a batch is running, the previous scan is stale. The shared progress
+    // indicator already shows that the displayed data is being updated.
+    const note = !local.googleConnected ? '仅缓存' : local.googleBusy ? ''
+      : googleGaps(local).note || (last !== target ? '目标 ' + target : '');
+    label(period + (note ? ' · ' + note : ''), !!note);
     const dimensions = [...state.dimensions, ...Object.keys(state.filters), state.pieDim];
     if (page === 'pivot') dimensions.push(state.mrow, state.mcol);
     if (
@@ -279,7 +289,11 @@ export function rawView(root, db, local, esc, sendCSV, provider) {
     details.innerHTML = `<summary>同步明细</summary><div></div><button data-act="connection">本机同步</button>`;
     local.refreshRaw = details.ontoggle = () => {
       if (!details.open) return;
+      const { days, note } = googleGaps(local);
+      const summary = local.googleBusy ? 'Google 日报同步中'
+        : `Google 日报已保存 ${local.googleDays - days.length} / ${local.googleDays} 天${note ? ' · ' + note : ''}`;
       details.querySelector('div').innerHTML =
+        (local.googleConnected || local.code ? `<p>${esc(summary)}</p>` : '') +
         `<p>${esc(local.shop?.status || '')}</p><div class="shopCoverage">${(local.shop?.coverage || []).map(({ label, first, saved, total }) => `<div><strong>${label}</strong><span>${saved} / ${total} 天</span><progress value="${saved}" max="${total}"></progress><small>${first ? '首个缺口 ' + first : '已齐全'}</small></div>`).join('')}</div><p>${local.code ? 'Google 校验码 ' + local.code : ''}</p>${local.gmc ? `<p>GMC 校验码 ${esc(local.gmc.hash.slice(0, 12))}</p>` : ''}${db.notes.map((n) => `<p>${esc(n)}</p>`).join('')}`;
     };
     root.append(details);

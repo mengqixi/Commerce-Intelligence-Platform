@@ -75,8 +75,30 @@
   font-size: 15px;
 }
 #teamLogin input { border: 1px solid var(--border); padding: 0 14px; }
+#teamPasswordChange {
+  display: grid;
+  gap: 16px;
+  width: 310px;
+}
+#teamPasswordChange input, #teamPasswordChange button {
+  height: 44px;
+  border-radius: 8px;
+  font-size: 15px;
+}
+#teamPasswordChange input { border: 1px solid var(--border); padding: 0 14px; }
+.teamLoginActions {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 10px;
+}
+.teamLoginActions button:not(.primary) {
+  border: 1px solid var(--border);
+  background: #fff;
+  color: var(--ink);
+}
 #welcome #teamLogin p { color: #af3c34; font-size: 13px; margin-top: -8px; }
-#teamLogin p:empty { display: none; }
+#teamLogin p:empty, #teamPasswordChange p:empty { display: none; }
+#welcome #teamPasswordChange p { color: #af3c34; font-size: 13px; margin-top: -8px; }
 .setupBrand {
   display: flex;
   align-items: center;

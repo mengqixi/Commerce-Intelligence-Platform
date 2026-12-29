@@ -54,10 +54,12 @@ const start = '2026-10-26',
 const keyName = 'mqx-local-v1',
   productImagesKey = 'product-images-v1',
   pendingInsights = new Map(),
+  retryGoogleDays = new Set(),
   memory = {};
 let db,
   identity,
   syncStarted,
+  retryDirectory = false,
   manifest = {},
   working = false,
   ready = false,
@@ -329,7 +331,9 @@ async function coverage() {
   }
   memory.repairs = repairs;
   memory.placementDays = placementDays.sort();
-  memory.missing = days(start, cutoff()).filter((d) => !have.has(d) || repairs.has(d));
+  const expected = days(start, cutoff());
+  memory.googleDays = expected.length;
+  memory.missing = expected.filter((d) => !have.has(d) || repairs.has(d));
   return have;
 }
 async function sync(force = false, c = identity, remember, keyInput, refreshLatest = false) {
@@ -341,8 +345,9 @@ async function sync(force = false, c = identity, remember, keyInput, refreshLate
   syncStarted?.();
   const refreshCurrent = ready && !memory.auto && remember === undefined;
   working = true;
-  shopStatus();
   memory.googleBusy = !!c;
+  shopStatus();
+  if (document.querySelector('.sourceDetails[open]')) memory.refreshRaw?.();
   const shopSync =
     !force && remember === undefined && memory.shop?.connected
       ? memory.shop.sync({ force, manual: ready && !memory.auto, refreshLatest })
@@ -356,10 +361,12 @@ async function sync(force = false, c = identity, remember, keyInput, refreshLate
   try {
     if (c) {
       const have = await coverage(), end = cutoff();
+      // Keep the previous cache readable, but don't count it as a successful retry.
       if (refreshLatest) {
-        // Re-read only the newest complete day. Keep its old snapshot until all requests succeed.
-        have.delete(end);
+        retryGoogleDays.add(end);
+        retryDirectory = true;
       }
+      for (const day of retryGoogleDays) have.delete(day);
       const plan = ranges(start, end, force ? new Set() : have);
       if (!force) for (const key of new Set(memory.repairs.values())) {
         const skip = new Set(days(start, end).filter((date) => !have.has(date) || memory.repairs.get(date) !== key));
@@ -376,21 +383,23 @@ async function sync(force = false, c = identity, remember, keyInput, refreshLate
           if (remember) navigator.storage?.persist?.().catch(() => {});
         }
       }
-      if (force || refreshLatest || !memory.gmc?.images || memory.gmc.date !== shift(end, 4)) {
+      if (force || retryDirectory || !memory.gmc?.images || memory.gmc.date !== shift(end, 4)) {
         directory = (async () => {
           try {
             status('正在读取商品目录…');
             const latest = await merchant(c);
             if (memory.gmc && memory.gmc.account !== latest.account)
               throw Error('GMC 账号已更改，请先确认店铺。');
-            if (refreshLatest && latest.date === memory.gmc?.date && latest.hash === memory.gmc.hash &&
-              JSON.stringify(latest.images) === JSON.stringify(memory.gmc.images)) return;
-            await storage([], [['gmc', latest]]);
-            memory.gmc = latest;
-            changed = true;
+            if (latest.date !== memory.gmc?.date || latest.hash !== memory.gmc.hash ||
+              JSON.stringify(latest.images) !== JSON.stringify(memory.gmc.images)) {
+              await storage([], [['gmc', latest]]);
+              memory.gmc = latest;
+              changed = true;
+            }
           } catch (e) {
             merchantError = e.message;
           }
+          retryDirectory = !!merchantError;
           memory.merchantError = merchantError;
         })();
       }
@@ -416,8 +425,11 @@ async function sync(force = false, c = identity, remember, keyInput, refreshLate
           n++;
           if (!repair) report();
         }, previous, repair);
-        if (refreshLatest && from === end && to === end && !repair && !memory.missing.includes(end) &&
-            chunks[0].hash === manifest.index[end]?.hash && chunks[0].warning === manifest.index[end].warning) continue;
+        if (retryGoogleDays.has(from) && to === from && !repair && !memory.missing.includes(from) &&
+            chunks[0].hash === manifest.index[from]?.hash && chunks[0].warning === manifest.index[from].warning) {
+          retryGoogleDays.delete(from);
+          continue;
+        }
         const m = { ...manifest, id: api.id, email: c.email, index: { ...manifest.index } };
         const writes = [];
         for (let i = 0; i < chunks.length; i += 5) {
@@ -433,6 +445,7 @@ async function sync(force = false, c = identity, remember, keyInput, refreshLate
           );
         }
         await storage([], [...writes, ['manifest', m]]);
+        if (!repair) for (const { date } of chunks) retryGoogleDays.delete(date);
         manifest = m;
         changed = true;
         if (!ready && !memory.shop?.busy && to !== end) await show();
@@ -456,6 +469,7 @@ async function sync(force = false, c = identity, remember, keyInput, refreshLate
     }
   } catch (e) {
     googleError = e.message;
+    memory.googleFailed = true;
   } finally {
     try {
       await shopSync;

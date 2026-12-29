@@ -12,8 +12,35 @@ import { adsRange, endDate } from '../src/pacific.mjs';
 import { adChartData, adOptions, breakdownRows } from '../src/ad-breakdowns.mjs';
 import { productValue } from '../src/product-fields.mjs';
 import { productCodes } from '../src/product-codes.mjs';
+import { googleGaps, freshness } from '../src/raw-view.mjs';
 import { trendOptions, trendPeriod, periodsOverlap } from '../src/trend.mjs';
 
+{
+  const missing = days('2026-10-26', '2026-12-24');
+  const repairs = new Map(missing.slice(0, -1).map(d => [d, 'adGroup']));
+  const local = { missing, repairs, googleConnected: true, googleBusy: true,
+    dates: missing.slice(0, -1), cutoff: () => missing.at(-1) };
+  assert.equal(googleGaps(local).note, '2026-12-24 日报待补 · 广告明细待补 59 天');
+  const previous = globalThis.document;
+  try {
+    globalThis.document = { createElement: () => ({}) };
+    const el = { replaceChildren() {}, append(part) { this.part = part; } };
+    const draw = () => freshness(el, {}, local, { page: 'home', dimensions: [], filters: {} }, false, '2026-12-23');
+    draw();
+    assert.equal(el.part.textContent, 'Google 日报至美西 2026-12-23 23:59:59');
+    assert(!el.part.className);
+    local.googleBusy = false;
+    draw();
+    assert.match(el.part.textContent, /2026-12-24 日报待补 · 广告明细待补 59 天/);
+    local.dates = missing;
+    local.missing = [];
+    draw();
+    assert(!el.part.className);
+  } finally {
+    if (previous === undefined) delete globalThis.document;
+    else globalThis.document = previous;
+  }
+}
 {
   const sku = 'A12B3412345BK', spu = '12345';
   const base = [{ slug: 'test-bag', spu }, { slug: 'another-link', spu }];
@@ -161,6 +188,14 @@ import { trendOptions, trendPeriod, periodsOverlap } from '../src/trend.mjs';
   };
   assert.deepEqual(await syncInsights(fake, null, false, false), ['brands']);
   assert.deepEqual(visited.sort(), ['arrivals', 'benchmark', 'best', 'brands', 'channels', 'diagnosis', 'exposure', 'rivals', 'suggested']);
+  const retried = [];
+  const original = fake.insight;
+  fake.insight = async (id, from, to, refresh) => { if (refresh) retried.push(id); };
+  assert.deepEqual(await syncInsights(fake, null, false, false), []);
+  assert.deepEqual(retried, ['brands']);
+  await syncInsights(fake, null, false, false);
+  assert.deepEqual(retried, ['brands']);
+  fake.insight = original;
   visited.length = 0;
   delete fake.gmc;
   await syncInsights(fake, null, false, false);

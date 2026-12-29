@@ -111,6 +111,8 @@ export async function checkMatchingEditions(p) {
       window.googleCalls = [];
       window.fetch = async (url, options) => {
         window.googleCalls.push(url);
+        if (sessionStorage.getItem('failCachedRefresh') && (url.endsWith('/query') || url.includes('/products?')))
+          return { ok: false, status: 403, json: async () => ({ error: { status: 'PERMISSION_DENIED' } }) };
         if (url.endsWith('/query') && sessionStorage.getItem('holdGoogle'))
           await new Promise((resolve) => (window.resumeGoogle ??= []).push(resolve));
         const result = (data) => ({ ok: true, json: async () => data });
@@ -245,7 +247,7 @@ export async function checkMatchingEditions(p) {
     return result;
   };
   await p.evaluate(() => sessionStorage.setItem('fullAccess', '1'));
-  let baseline;
+  let baseline, teamLoginPassword = password;
   for (const team of [false, true]) {
     if (team)
       await p.evaluate(() => {
@@ -274,7 +276,39 @@ export async function checkMatchingEditions(p) {
       await p.waitForSelector('#teamLogin [role=alert]:not(:empty)');
       assert.equal(await p.evaluate(() => window.googleCalls.length + window.calls.length), 0);
       assert.equal(await p.locator('#shopLine,#keyInput,#shopOpen').count(), 0);
+      await p.click('#changeTeamPassword');
+      await p.fill('#teamMasterPassword', password);
+      await p.fill('#teamNewPassword', 'team-change-1');
+      await p.fill('#teamConfirmPassword', 'team-change-1');
+      await p.click('#teamPasswordChange button.primary');
+      await p.waitForSelector('#teamLogin [role=alert]:has-text("密码已修改")');
+      assert.equal(await p.evaluate(() => Object.keys(localStorage).filter((key) => key.startsWith('mqx-team-password-v1-')).length), 1);
+      const passwordCheck = await p.evaluate(async ({ packageSalt, password, nextPassword }) => {
+        const b64 = value => Uint8Array.from(atob(value), c => c.charCodeAt(0));
+        const keyName = `mqx-team-password-v1-${btoa(String.fromCharCode(...b64(packageSalt)))}`;
+        const record = JSON.parse(localStorage.getItem(keyName));
+        const tryPassword = async value => {
+          const source = await crypto.subtle.importKey('raw', new TextEncoder().encode(value), 'PBKDF2', false, ['deriveBits']);
+          const raw = await crypto.subtle.deriveBits({ name: 'PBKDF2', hash: 'SHA-256', salt: b64(record.salt), iterations: 600000 }, source, 256);
+          try {
+            await crypto.subtle.decrypt({ name: 'AES-GCM', iv: b64(record.iv) }, await crypto.subtle.importKey('raw', raw, 'AES-GCM', false, ['decrypt']), b64(record.data));
+            return true;
+          } catch { return false; }
+        };
+        return { old: await tryPassword(password), next: await tryPassword(nextPassword) };
+      }, { packageSalt: salt.toString('base64'), password, nextPassword: 'team-change-1' });
+      assert.deepEqual(passwordCheck, { old: false, next: true });
       await p.fill('#teamPassword', password);
+      await p.click('#teamLogin button.primary');
+      await p.waitForFunction(() => document.querySelector('#teamLogin [role=alert]')?.textContent.includes('密码不正确'));
+      await p.click('#changeTeamPassword');
+      await p.fill('#teamMasterPassword', password);
+      await p.fill('#teamNewPassword', 'team-change-2');
+      await p.fill('#teamConfirmPassword', 'team-change-2');
+      await p.click('#teamPasswordChange button.primary');
+      await p.waitForSelector('#teamLogin [role=alert]:has-text("密码已修改")');
+      teamLoginPassword = 'team-change-2';
+      await p.fill('#teamPassword', teamLoginPassword);
       await p.click('#teamLogin button');
       await p.waitForSelector('#shopLine svg');
       await p.waitForFunction(() => window.resumeGoogle?.length > 0);
@@ -372,6 +406,29 @@ export async function checkMatchingEditions(p) {
       assert.deepEqual(afterDecemberRecovery, beforeDecemberRecovery);
       assert(!await p.evaluate(() => window.repairQueries.some(q => q.includes('2026-11-05'))));
       assert(await p.evaluate(() => window.googleCalls.some((url) => url.includes('runReport'))));
+      // When a refresh fails, the old cache must not count as a successful retry.
+      await p.evaluate(() => sessionStorage.setItem('failCachedRefresh', '1'));
+      await p.reload();
+      await p.waitForFunction(() => window.__local?.googleFailed && window.__local.merchantError && !window.__local.auto);
+      assert.equal(await p.evaluate(() => window.__local.code), view.code);
+      await p.evaluate(() => { window.googleCalls = []; });
+      await p.click('[data-act=sync]');
+      await p.waitForSelector('[data-act=sync]:enabled');
+      const retried = await p.evaluate(() => ({
+        daily: window.googleCalls.some(url => url.endsWith('/query')),
+        gmc: window.googleCalls.some(url => url.includes('/products?')),
+        failed: !!window.__local.error,
+      }));
+      assert.deepEqual(retried, { daily: true, gmc: true, failed: true });
+      await p.evaluate(() => {
+        sessionStorage.removeItem('failCachedRefresh');
+        window.googleCalls = [];
+        window.dispatchEvent(new Event('online'));
+      });
+      await p.waitForFunction(() => !window.__local.auto && !window.__local.error);
+      assert(await p.evaluate(() => !window.__local.merchantError && !window.__local.googleFailed &&
+        window.googleCalls.some(url => url.endsWith('/query')) && window.googleCalls.some(url => url.includes('/products?'))));
+      assert.deepEqual(await dashboard(), view);
     }
     if (team) assert.deepEqual(view, baseline);
     else baseline = view;
@@ -1170,6 +1227,7 @@ export async function checkMatchingEditions(p) {
       await p.clock.setFixedTime(new Date(before + 86400000));
       await p.evaluate(() => window.dispatchEvent(new Event('mqx-sync-tick')));
       await p.waitForSelector('#teamPassword');
+      await p.fill('#teamPassword', teamLoginPassword);
       assert.equal(await p.evaluate(() => window.googleCalls.length + window.calls.length), 0);
     }
   }

@@ -1,47 +1,157 @@
 const idleLimit = 24 * 60 * 60 * 1000;
 const sessionName = 'mqx-team-session-v1';
+const passwordName = 'mqx-team-password-v1';
 const encoder = new TextEncoder();
 const bytes = s => Uint8Array.from(atob(s), c => c.charCodeAt(0));
 const encode = data => btoa(String.fromCharCode(...new Uint8Array(data)));
 const valid = (now, last) => Number.isSafeInteger(last) && now >= last && now - last < idleLimit;
 const aesKey = (raw, uses) => crypto.subtle.importKey('raw', raw, 'AES-GCM', false, uses);
+const derive = async (password, salt) => {
+  const source = await crypto.subtle.importKey('raw', encoder.encode(password), 'PBKDF2', false, ['deriveBits']);
+  return new Uint8Array(await crypto.subtle.deriveBits(
+    { name: 'PBKDF2', hash: 'SHA-256', salt, iterations: 600000 }, source, 256));
+};
+const passwordRecord = salt => `${passwordName}-${encode(salt)}`;
+const readPasswordRecord = salt => {
+  try {
+    const record = JSON.parse(localStorage.getItem(passwordRecord(salt)));
+    if (
+      record?.version !== 1 ||
+      bytes(record.salt).length !== 16 ||
+      bytes(record.iv).length !== 12 ||
+      bytes(record.data).length <= 16
+    ) return null;
+    return record;
+  } catch {
+    return null;
+  }
+};
+async function savePassword(raw, password, packageSalt) {
+  const salt = crypto.getRandomValues(new Uint8Array(16));
+  const iv = crypto.getRandomValues(new Uint8Array(12));
+  const key = await derive(password, salt);
+  try {
+    const data = await crypto.subtle.encrypt(
+      { name: 'AES-GCM', iv },
+      await aesKey(key, ['encrypt']),
+      raw,
+    );
+    localStorage.setItem(passwordRecord(packageSalt), JSON.stringify({
+      version: 1,
+      salt: encode(salt),
+      iv: encode(iv),
+      data: encode(data),
+    }));
+  } finally {
+    key.fill(0);
+  }
+}
 
 async function promptLogin(openBox, salt) {
   const section = document.querySelector('#welcome section');
   const original = [...section.children];
-  const form = document.createElement('form');
-  form.id = 'teamLogin';
-  form.innerHTML = `<div class="setupBrand"><span class="brandIcon" aria-hidden="true"></span>梦柒兮 · 团队版</div>
-    <h1>登录工作台</h1>
-    <input id="teamPassword" type="password" aria-label="团队密码" placeholder="请输入团队密码" autocomplete="off" required>
-    <p role="alert"></p><button class="primary" type="submit">登录</button>`;
-  section.replaceChildren(form);
-  const input = form.querySelector('input'), button = form.querySelector('button');
-  input.focus();
   return new Promise(resolve => {
-    form.onsubmit = async event => {
-      event.preventDefault();
-      if (button.disabled || !input.value) return;
-      button.disabled = input.disabled = true;
-      const password = encoder.encode(input.value);
-      input.value = '';
-      let raw;
-      try {
-        const source = await crypto.subtle.importKey('raw', password, 'PBKDF2', false, ['deriveBits']);
-        raw = new Uint8Array(await crypto.subtle.deriveBits(
-          { name: 'PBKDF2', hash: 'SHA-256', salt, iterations: 600000 }, source, 256));
-        const buffer = await openBox(raw);
-        section.replaceChildren(...original);
-        resolve({ raw, buffer });
-      } catch {
-        raw?.fill(0);
-        form.querySelector('p').textContent = '密码不正确，请重新输入。';
-        button.disabled = input.disabled = false;
-        input.focus();
-      } finally {
-        password.fill(0);
-      }
+    const showLogin = message => {
+      const form = document.createElement('form');
+      form.id = 'teamLogin';
+      form.innerHTML = `<div class="setupBrand"><span class="brandIcon" aria-hidden="true"></span>梦柒兮 · 团队版</div>
+        <h1>登录工作台</h1>
+        <input id="teamPassword" type="password" aria-label="团队密码" placeholder="请输入团队密码" autocomplete="off" required>
+        <p role="alert">${message || ''}</p>
+        <div class="teamLoginActions"><button class="primary" type="submit">登录</button><button id="changeTeamPassword" type="button">修改密码</button></div>`;
+      section.replaceChildren(form);
+      const input = form.querySelector('input');
+      const button = form.querySelector('.primary');
+      const status = form.querySelector('p');
+      input.focus();
+      form.onsubmit = async event => {
+        event.preventDefault();
+        if (button.disabled || !input.value) return;
+        button.disabled = input.disabled = true;
+        const password = input.value;
+        input.value = '';
+        let raw, buffer;
+        try {
+          const saved = readPasswordRecord(salt);
+          if (saved) {
+            const key = await derive(password, bytes(saved.salt));
+            try {
+              raw = new Uint8Array(await crypto.subtle.decrypt(
+                { name: 'AES-GCM', iv: bytes(saved.iv) },
+                await aesKey(key, ['decrypt']),
+                bytes(saved.data),
+              ));
+            } finally {
+              key.fill(0);
+            }
+            buffer = await openBox(raw);
+          } else {
+            raw = await derive(password, salt);
+            buffer = await openBox(raw);
+          }
+          section.replaceChildren(...original);
+          resolve({ raw, buffer });
+        } catch {
+          raw?.fill(0);
+          status.textContent = '密码不正确，请重新输入。';
+          button.disabled = input.disabled = false;
+          input.focus();
+        }
+      };
+      form.querySelector('#changeTeamPassword').onclick = () => showChange();
     };
+    const showChange = () => {
+      const form = document.createElement('form');
+      form.id = 'teamPasswordChange';
+      form.innerHTML = `<div class="setupBrand"><span class="brandIcon" aria-hidden="true"></span>梦柒兮 · 团队版</div>
+        <h1>修改团队密码</h1>
+        <input id="teamMasterPassword" type="password" aria-label="默认密码" placeholder="请输入默认密码" autocomplete="off" required>
+        <input id="teamNewPassword" type="password" aria-label="新密码" placeholder="请输入新密码（至少 8 位）" autocomplete="new-password" minlength="8" required>
+        <input id="teamConfirmPassword" type="password" aria-label="确认新密码" placeholder="再次输入新密码" autocomplete="new-password" minlength="8" required>
+        <p role="alert"></p>
+        <div class="teamLoginActions"><button class="primary" type="submit">保存密码</button><button id="cancelTeamPassword" type="button">返回登录</button></div>`;
+      section.replaceChildren(form);
+      const master = form.querySelector('#teamMasterPassword');
+      const next = form.querySelector('#teamNewPassword');
+      const confirm = form.querySelector('#teamConfirmPassword');
+      const button = form.querySelector('.primary');
+      const status = form.querySelector('p');
+      master.focus();
+      form.querySelector('#cancelTeamPassword').onclick = () => showLogin();
+      form.onsubmit = async event => {
+        event.preventDefault();
+        if (button.disabled) return;
+        if (next.value.length < 8) {
+          status.textContent = '新密码至少需要 8 位。';
+          next.focus();
+          return;
+        }
+        if (next.value !== confirm.value) {
+          status.textContent = '两次输入的新密码不一致。';
+          confirm.focus();
+          return;
+        }
+        button.disabled = master.disabled = next.disabled = confirm.disabled = true;
+        const password = master.value;
+        const newPassword = next.value;
+        master.value = next.value = confirm.value = '';
+        let raw, verified = false;
+        try {
+          raw = await derive(password, salt);
+          await openBox(raw);
+          verified = true;
+          await savePassword(raw, newPassword, salt);
+          raw.fill(0);
+          showLogin('密码已修改，请使用新密码登录。');
+        } catch {
+          raw?.fill(0);
+          status.textContent = verified ? '密码保存失败，请检查本机存储权限。' : '默认密码不正确，密码未修改。';
+          button.disabled = master.disabled = next.disabled = confirm.disabled = false;
+          master.focus();
+        }
+      };
+    };
+    showLogin();
   });
 }
 

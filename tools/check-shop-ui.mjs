@@ -24,6 +24,7 @@ await assert.rejects(
 const file = pathToFileURL('build/client/梦柒兮工作台.html').href;
 const query = readFileSync('src/shopify-queries.json', 'utf8');
 assert(!/mutation|customer\s*\{|shippingAddress|billingAddress|email|phone/i.test(query));
+assert.match(JSON.parse(query).inventory, /product\s*\{\s*id\s+handle\s+title\b/);
 async function checkScrolling(p) {
   const dates = days('2026-06-03', '2027-01-11').reverse();
   const grid = p.locator('#shopRows .report-grid');
@@ -96,6 +97,8 @@ for (const engine of [chromium, webkit]) {
           return queueMicrotask(() => window.mqxShopReply({ id, error: window.loginIssue }));
         const { q, after } = JSON.parse(variables);
         window.calls.push([action, q]);
+        if (action === 'inventory' && window.inventoryError)
+          return queueMicrotask(() => window.mqxShopReply({ id, body: JSON.stringify({ errors: [window.inventoryError] }) }));
         let data = {};
         if (action === 'profile')
           data = {
@@ -296,6 +299,27 @@ for (const engine of [chromium, webkit]) {
     await checkSourcePosition();
     await p.setViewportSize({ width: 1190, height: 880 });
     assert.equal(await p.locator('#shopRows tbody tr').count(), 2);
+    for (const [error, message] of [
+      [{ message: 'syntax error, unexpected end of file' }, '库存查询格式错误，请更新工作台'],
+      [{ extensions: { code: 'ACCESS_DENIED' } }, '库存权限不足，请检查应用授权'],
+    ]) {
+      await p.evaluate(e => { window.inventoryError = e; }, error);
+      await p.click('[data-act=sync]');
+      await p.locator('#syncBar .shopStatus').filter({ hasText: message }).waitFor();
+      assert.equal(await p.locator('#shopRows tbody tr').count(), 2);
+    }
+    await p.evaluate(() => {
+      window.calls = [];
+      window.dispatchEvent(new Event('online'));
+    });
+    await p.waitForFunction(() => !window.__local.auto);
+    assert(await p.evaluate(() => window.calls.some(([kind]) => kind === 'inventory') && window.__local.shop.failed),
+      'A reconnect must retry failed inventory even when a snapshot exists for today');
+    assert(!await p.evaluate(() => window.calls.some(([kind]) => ['sales', 'orders'].includes(kind))));
+    await p.evaluate(() => { window.inventoryError = null; });
+    await p.click('[data-act=sync]');
+    await p.waitForFunction(() => !window.__local.shop.busy && !window.__local.shop.failed);
+    await p.waitForSelector('#shopRows td');
     await p.locator('#shopRows [data-product-image]').first().evaluate(el => el.click());
     await p.locator('#shopImageFile').setInputFiles({
       name: 'broken.png', mimeType: 'image/png', buffer: Buffer.from('broken'),

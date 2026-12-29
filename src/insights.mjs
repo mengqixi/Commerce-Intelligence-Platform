@@ -290,10 +290,11 @@ export async function syncInsights(local, login, refreshAll, refreshCurrent) {
     if (pages.includes(current)) pages.unshift(...pages.splice(pages.indexOf(current), 1));
     for (const page of pages) {
       const active = local.activeInsight;
+      const refresh = refreshAll || !!local.failedInsights?.includes(page);
       try {
         const result = active?.pages.includes(page)
-          ? await active.load(page, refreshAll || active === manualPage, shared)
-          : await local.insight(page, from, to, refreshAll, shared);
+          ? await active.load(page, refresh || active === manualPage, shared)
+          : await local.insight(page, from, to, refresh, shared);
         if (result?.problem) failed.push(page);
       } catch {
         failed.push(page);
@@ -301,6 +302,7 @@ export async function syncInsights(local, login, refreshAll, refreshCurrent) {
     }
   }
   await Promise.all([run(true), local.gmc?.account && run(false)]);
+  local.failedInsights = failed;
   return failed;
 }
 export function insightView(root, page, from, to, local, esc) {

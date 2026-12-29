@@ -132,9 +132,12 @@ async function api(action, variables) {
       await new Promise((ok) => setTimeout(ok, 1500 * (i + 1)));
       continue;
     }
-    throw Error(
-      `${{ sales: '销售报表', inventory: '库存', orders: '订单', profile: '店铺' }[action]}查询失败，请检查应用授权`,
-    );
+    const name = { sales: '销售报表', inventory: '库存', orders: '订单', profile: '店铺' }[action];
+    if (r.errors?.some(e => e.extensions?.code === 'ACCESS_DENIED'))
+      throw Error(`${name}权限不足，请检查应用授权`);
+    if (r.errors?.some(e => /syntax error|unexpected token/i.test(e.message)))
+      throw Error(`${name}查询格式错误，请更新工作台`);
+    throw Error(`${name}查询失败，请稍后点「立即更新」重试`);
   }
   throw Error('Shopify 限流，请稍后重试');
 }
@@ -207,7 +210,7 @@ export async function shopify(storage, legacyStart, notify, teamAuth, onHome) {
     const dates = cachedDates;
     return { dates, ...dateRange(dates, selection || preference(periodKey)) };
   }
-  const damaged = new Set();
+  const damaged = new Set(), retryLatest = new Set();
   function coverage(keys) {
     const { dates } = calendar();
     shop.coverage = ['home', 'sales', 'orders'].map((type, i) => {
@@ -256,6 +259,7 @@ export async function shopify(storage, legacyStart, notify, teamAuth, onHome) {
     saved = auth = null;
     shop.connected = false;
     shop.failed = false;
+    retryLatest.clear();
     await native('logout');
     update('已忘记 Shopify 授权，保留本机报表');
   }
@@ -324,6 +328,10 @@ export async function shopify(storage, legacyStart, notify, teamAuth, onHome) {
     }
     const today = shift(cutoff(), 4),
       end = shift(today, -1);
+    // Reconnects must actually retry a failed refresh, even with a same-day snapshot.
+    const retry = shop.failed;
+    if (refreshLatest) for (const type of ['home', 'sales', 'orders', 'catalog']) retryLatest.add(type);
+    if (manual && !data) retryLatest.add('catalog');
     shop.failed = false;
     update('正在检查 Shopify…', true);
     let stage = '连接',
@@ -351,13 +359,15 @@ export async function shopify(storage, legacyStart, notify, teamAuth, onHome) {
           first,
           end,
           new Set(force ? [] : days(first, end).filter((d) =>
-            !(refreshLatest && d === end) && keys.has(keyFor(type, d)))),
+            !(retryLatest.has(type) && d === end) && keys.has(keyFor(type, d)))),
           type === 'home',
         );
       const eligible = () =>
         shop.meta.all ? shop.meta.opened : [shop.meta.opened, shift(today, -59)].sort().at(-1);
       if (
         !data &&
+        !retry &&
+        !retryLatest.size &&
         !refreshLatest &&
         !manual &&
         !force &&
@@ -402,12 +412,14 @@ export async function shopify(storage, legacyStart, notify, teamAuth, onHome) {
       shop.connected = true;
       const problems = [];
       const jobs = ['home', 'sales', 'catalog', 'orders'].flatMap((type) => {
-        if (type === 'catalog') return manual || force || refreshLatest || shop.inv?.date !== today || !shop.inv?.images ? [{ type }] : [];
+        if (type === 'catalog') return manual || force || retryLatest.has(type) || shop.inv?.date !== today || !shop.inv?.images ? [{ type }] : [];
         return plan(type, type === 'orders' ? eligible() : opened).map(([a, b]) => ({ type, a, b }));
       });
       for (const [index, { type, a, b }] of jobs.entries()) {
         stage = { home: '销售日报', sales: 'SKU 销售', catalog: '商品库存', orders: '订单明细' }[type];
         const progress = `Shopify ${index + 1}/${jobs.length} · ${stage}`;
+        const latest = type === 'catalog' || b === end;
+        if (latest) retryLatest.delete(type);
         try {
           if (type === 'catalog') {
             update(progress, true);
@@ -447,6 +459,7 @@ export async function shopify(storage, legacyStart, notify, teamAuth, onHome) {
             await onHome();
           }
         } catch (e) {
+          if (latest) retryLatest.add(type);
           if (!problems.some((p) => p.startsWith(stage)))
             problems.push(stage + ' · ' + (a ? a + ' · ' : '') + e.message);
         }

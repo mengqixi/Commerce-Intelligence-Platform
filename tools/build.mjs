@@ -38,6 +38,18 @@ if (internal && local) throw Error('Choose one distribution');
 const folder = local ? 'build/client' : internal ? 'build/private/offline' : 'build/demo';
 let output = page;
 if (local) {
+  // The native hosts send these static queries verbatim, outside the browser mocks.
+  const queries = JSON.parse(read('src/shopify-queries.json'));
+  for (const action of ['profile', 'sales', 'inventory', 'orders']) {
+    const query = queries[action] || '';
+    const stack = [];
+    const pairs = { '(': ')', '{': '}', '[': ']' };
+    for (const c of query) {
+      if (pairs[c]) stack.push(pairs[c]);
+      else if (')}]'.includes(c) && stack.pop() !== c) throw Error(`Shopify ${action} 查询括号不匹配`);
+    }
+    if (stack.length || !/^query\b.*\}\s*$/s.test(query)) throw Error(`Shopify ${action} 查询不完整`);
+  }
   const client = (
     await build({
       entryPoints: ['src/local.mjs'],
