@@ -58,7 +58,8 @@ if __name__ == "__main__":
     elif mode == "test":
         personalize(Path(paths[0]), Path(paths[1]), {
             "teamPackage": {"salt": "AAAAAAAAAAAAAAAAAAAAAA==", "iv": "AAAAAAAAAAAAAAAA",
-                            "teamPasswords": json.dumps({"admin": "fixture-admin", "passwords": ["fixture"]}),
+                            "teamPasswords": json.dumps({"admin": "fixture-admin", "fallback": "fixture",
+                                                         "passwords": ["fixture"]}),
                             "box": "AAAAAAAAAAAAAAAAAAAAAAA="},
             "trackingImport": {"name": "test.xlsx", "workbook": "dGVzdA=="}})
     elif mode == "team":
