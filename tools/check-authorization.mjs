@@ -3,6 +3,20 @@ import { generateKeyPairSync, randomBytes, createCipheriv, pbkdf2Sync } from 'no
 import { trendColor } from '../src/chart-colors.mjs';
 const fixedCostColor = trendColor('cost');
 
+export async function checkNumberedChoices(labels) {
+  const badges = await labels.evaluateAll(items => items.map(label => {
+    const input = label.querySelector('input');
+    const before = getComputedStyle(label, '::before');
+    return { checked: input.checked, number: Number(label.dataset.order),
+      single: getComputedStyle(input).opacity === '0' && getComputedStyle(label, '::after').content === 'none',
+      visible: before.content === JSON.stringify(label.dataset.order) && parseFloat(before.height) >= 18 &&
+        before.display !== 'none' && label.offsetWidth > 0 };
+  }));
+  assert(badges.length && badges.every(b => b.single && b.visible && b.checked === !!b.number));
+  const numbers = badges.filter(b => b.checked).map(b => b.number).sort((a,b) => a-b);
+  assert.deepEqual(numbers, numbers.map((_,i) => i+1));
+}
+
 async function checkCatalogColumns(p) {
   const dialog = p.locator('dialog.catalog-columns');
   const open = () => p.click('#selectFields');
@@ -14,6 +28,7 @@ async function checkCatalogColumns(p) {
   assert(await dialog.isVisible());
   assert(await p.locator('#fieldResults table').isVisible());
   assert.equal(await dialog.locator('[data-pick]').count(), 13);
+  await checkNumberedChoices(dialog.locator('label[data-order]'));
   if (process.env.MQX_PREVIEW && p.context().browser().browserType().name() === 'chromium') {
     await p.locator('#toast.show').waitFor({ state: 'hidden' });
     await p.screenshot({ path: 'build/playwright/catalog-columns.png' });
@@ -57,6 +72,7 @@ async function checkCatalogColumns(p) {
   await open();
   await p.check('[data-pick=brand]');
   await p.evaluate(() => window.__local.refreshImages());
+  await checkNumberedChoices(dialog.locator('label[data-order]'));
   assert(await dialog.isVisible());
   assert.deepEqual(await selected(), before);
   await p.click('#getFields');
@@ -211,7 +227,8 @@ export async function checkMatchingEditions(p) {
         window.__team = true;
         if (mac) {
           window.webkit.messageHandlers.teamResource = {
-            postMessage: async (key) => boot[key],
+            postMessage: async (key) => key === 'teamPackage'
+              ? { ...boot.teamPackage, teamPasswords: boot.teamPasswords } : boot[key],
           };
           return;
         }
@@ -224,6 +241,8 @@ export async function checkMatchingEditions(p) {
     {
       mac: p.context().browser().browserType().name() === 'webkit',
       boot: {
+        teamPasswords: JSON.stringify({ startMonth: '2027-01', admin: 'fixture-admin', fallback: password,
+          passwords: [{month: '2027-01', password: 'fixture-month'}] }),
         teamPackage: { iv: iv.toString('base64'), box: box.toString('base64'),
           salt: salt.toString('base64'), deviceKey: randomBytes(32).toString('base64') },
       },
@@ -285,6 +304,12 @@ export async function checkMatchingEditions(p) {
       assert.equal(await p.evaluate(() => window.googleCalls.length + window.calls.length), 0);
       assert.equal(await p.locator('#shopLine,#keyInput,#shopOpen').count(), 0);
       await p.click('#changeTeamPassword');
+      await p.fill('#teamMasterPassword', 'invalid');
+      await p.fill('#teamNewPassword', 'team-change-1');
+      await p.fill('#teamConfirmPassword', 'team-change-1');
+      await p.click('#teamPasswordChange button.primary');
+      await p.waitForSelector('#teamPasswordChange [role=alert]:not(:empty)');
+      assert.equal(await p.evaluate(() => Object.keys(localStorage).filter(k => k.startsWith('mqx-team-password-v1-')).length), 0);
       await p.fill('#teamMasterPassword', password);
       await p.fill('#teamNewPassword', 'team-change-1');
       await p.fill('#teamConfirmPassword', 'team-change-1');
@@ -724,6 +749,8 @@ export async function checkMatchingEditions(p) {
         window.restoreFixture = () => local.replaceReport(snapshot);
       });
       await navigate('camp');
+      assert.equal(await p.locator('[data-act=trendToggle]').count(), 0);
+      assert(await p.locator('.trend-panel svg').isVisible());
       await p.selectOption('#camp', 'Sample 11');
       await p.click('[data-act=openGroups]');
       assert.equal(await p.locator('[data-act=openGroup]').count(), 2);
@@ -766,7 +793,7 @@ export async function checkMatchingEditions(p) {
       await dimension('placement');
       assert.match(await p.innerText('.ad-report'), /不支持广告组/);
       await dimension('hour');
-      if (await p.locator('[data-act=trendToggle]').count()) await p.click('[data-act=trendToggle]');
+      await p.click('[data-act=trendToggle]');
       assert(await p.locator('.heat').isVisible());
       assert.match(await p.locator('.heat button:enabled').getAttribute('title'), /\$5\.00/);
       const beforeResize = p.viewportSize();
@@ -857,6 +884,7 @@ export async function checkMatchingEditions(p) {
       await p.click('#selectFields');
       await p.check('#onlyPicked');
       assert.equal(await p.locator('[data-pick]:checked').count(), expected.length);
+      await checkNumberedChoices(p.locator('#fieldList label[data-order]'));
       assert.deepEqual(await p.locator('#fieldList [data-pick]').evaluateAll(nodes =>
         nodes.map(n => [n.dataset.pick, Number(n.parentElement.dataset.order)])), expected.map((k,i) => [k,i+1]));
       await p.click('#selectFields');
@@ -874,6 +902,7 @@ export async function checkMatchingEditions(p) {
       };
       await p.click('[data-act=cols]');
       assert.equal(await p.locator('.metric-choices input').count(), 11);
+      await checkNumberedChoices(p.locator('.metric-choices label'));
       assert.equal(await p.locator('.metric-choices [data-target=cards]').count(), 11);
       if (process.env.MQX_PREVIEW && p.context().browser().browserType().name() === 'chromium')
         await p.screenshot({path:'build/playwright/display-options.png'});
@@ -939,7 +968,7 @@ export async function checkMatchingEditions(p) {
       await p.click('.kpi[data-v=cost]');
       assert.equal(await p.locator('.kpi[aria-pressed=true]').count(), 4);
       assert.equal(await p.locator('.trend-panel svg').count(), 1);
-      if (await p.locator('[data-act=trendToggle]').count()) await p.click('[data-act=trendToggle]');
+      assert.equal(await p.locator('[data-act=trendToggle]').count(), 0);
       await p.click('.kpi[data-v=value]');
       assert.equal(await p.locator('.trend-labels button').count(), 3);
       await p.click('[data-act=dates]');

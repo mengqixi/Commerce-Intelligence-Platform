@@ -29,11 +29,22 @@ function rotationPassword(teamPasswords, now = new Date()) {
 function parseTeamPasswords(value) {
   if (!value) return null;
   try {
-    const parsed = typeof value === 'string' ? JSON.parse(value) : value;
-    return parsed && Array.isArray(parsed.passwords) ? parsed : null;
-  } catch {
-    return null;
-  }
+    const parsed = typeof value === 'string' ? JSON.parse(value.trim()) : value;
+    if (parsed?.passwords?.length && Array.isArray(parsed.passwords) &&
+        parsed.admin && parsed.fallback && rotationPassword(parsed)) return parsed;
+  } catch {}
+  throw Error('团队密码配置无效');
+}
+function passwordCandidates(teamPasswords) {
+  if (!teamPasswords) return [];
+  const list = [];
+  const add = value => {
+    if (typeof value === 'string' && value && !list.includes(value)) list.push(value);
+  };
+  add(rotationPassword(teamPasswords));
+  add(teamPasswords.fallback);
+  add(teamPasswords.admin);
+  return list;
 }
 const readPasswordRecord = salt => {
   try {
@@ -109,20 +120,29 @@ async function promptLogin(openBox, salt, teamPasswords) {
             }
             buffer = await openBox(raw);
           } else {
-            const candidates = [rotationPassword(teamPasswords), teamPasswords?.fallback, password]
-              .filter(Boolean)
-              .filter((value, index, all) => all.indexOf(value) === index);
-            for (const candidate of candidates) {
-              raw = await derive(candidate, salt);
-              try {
-                buffer = await openBox(raw);
-                break;
-              } catch {
-                raw.fill(0);
-                raw = null;
+            if (!teamPasswords) {
+              raw = await derive(password, salt);
+              buffer = await openBox(raw);
+            } else {
+              const known = passwordCandidates(teamPasswords);
+              if (!known.includes(password) && password.length < 8) throw Error('invalid password');
+              const candidates = [...known, password]
+                .filter((value, index, all) => value && all.indexOf(value) === index);
+              let lastError;
+              for (const candidate of candidates) {
+                const candidateRaw = await derive(candidate, salt);
+                try {
+                  const candidateBuffer = await openBox(candidateRaw);
+                  raw = candidateRaw;
+                  buffer = candidateBuffer;
+                  break;
+                } catch (error) {
+                  lastError = error;
+                  candidateRaw.fill(0);
+                }
               }
+              if (!buffer) throw lastError || Error('invalid password');
             }
-            if (!buffer) throw Error('invalid password');
           }
           section.replaceChildren(...original);
           resolve({ raw, buffer });
@@ -172,21 +192,30 @@ async function promptLogin(openBox, salt, teamPasswords) {
         master.value = next.value = confirm.value = '';
         let raw, verified = false;
         try {
-          const candidates = [teamPasswords?.admin, rotationPassword(teamPasswords), teamPasswords?.fallback, password]
-            .filter(Boolean)
-            .filter((value, index, all) => all.indexOf(value) === index);
-          for (const candidate of candidates) {
-            raw = await derive(candidate, salt);
+          const known = teamPasswords ? passwordCandidates(teamPasswords) : [];
+          if (teamPasswords && !known.includes(password) && password.length < 8)
+            throw Error('invalid password');
+          const candidates = teamPasswords
+            ? [...known, password]
+            : [password];
+          const uniqueCandidates = candidates.filter(
+            (value, index, all) => value && all.indexOf(value) === index,
+          );
+          let verifiedPassword = '';
+          for (const candidate of uniqueCandidates) {
+            const candidateRaw = await derive(candidate, salt);
             try {
-              await openBox(raw);
-              verified = true;
+              const candidateBuffer = await openBox(candidateRaw);
+              new Uint8Array(candidateBuffer).fill(0);
+              raw = candidateRaw;
+              verifiedPassword = candidate;
               break;
             } catch {
-              raw.fill(0);
-              raw = null;
+              candidateRaw.fill(0);
             }
           }
-          if (!verified) throw Error('invalid password');
+          if (!raw || !verifiedPassword) throw Error('invalid password');
+          verified = true;
           await savePassword(raw, newPassword, salt);
           raw.fill(0);
           showLogin('密码已修改，请使用新密码登录。');

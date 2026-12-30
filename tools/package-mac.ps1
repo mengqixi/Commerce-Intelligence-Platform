@@ -18,6 +18,16 @@ try {
         throw 'Both native hosts must pass tests before and after mounting.'
     }
     $team = (Resolve-Path -LiteralPath 'dist/独立站运营/梦柒兮.exe').Path
+    $app = [Reflection.Assembly]::Load([IO.File]::ReadAllBytes($team))
+    foreach ($entry in @{'team-passwords.json'='src/team-passwords.json'; 'index.html'='build/client/梦柒兮工作台.html'}.GetEnumerator()) {
+        $stream = $app.GetManifestResourceStream($entry.Key)
+        if (!$stream) { throw "Missing Windows resource: $($entry.Key)" }
+        try {
+            if ((Get-FileHash -InputStream $stream).Hash -ne (Get-FileHash -LiteralPath $entry.Value).Hash) {
+                throw "Windows resource mismatch: $($entry.Key)"
+            }
+        } finally { $stream.Dispose() }
+    }
     $private = (Resolve-Path -LiteralPath 'build/private').Path
     $work = (New-Item -ItemType Directory -Path (Join-Path $private ([guid]::NewGuid().ToString('N')))).FullName
     $targets = [ordered]@{'arm64'='Apple 芯片'; 'x86_64'='Intel'}

@@ -1,4 +1,4 @@
-import { checkMatchingEditions } from './check-authorization.mjs';
+import { checkMatchingEditions, checkNumberedChoices } from './check-authorization.mjs';
 import assert from 'node:assert/strict';
 import { chromium, webkit } from 'playwright';
 import { pathToFileURL } from 'node:url';
@@ -292,7 +292,13 @@ for (const engine of [chromium, webkit]) {
     await p.waitForSelector('#shopRows td');
     await checkSourcePosition();
     await p.click('#shopPick');
+    const variant = p.locator('#shopFields input[value=variant]');
+    const initialRect = await variant.boundingBox();
     await p.check('#shopFields input[value=variant]');
+    assert.deepEqual(await variant.boundingBox(), initialRect);
+    await checkNumberedChoices(p.locator('#shopFields label'));
+    if (process.env.MQX_PREVIEW && engine === chromium)
+      await p.locator('#shopFields').screenshot({ path: 'build/playwright/shop-order.png' });
     await p.waitForSelector('[data-order=variant]');
     await p.uncheck('#shopFields input[value=net]');
     await p.check('#shopFields input[value=net]');
@@ -307,6 +313,20 @@ for (const engine of [chromium, webkit]) {
     assert.equal(await p.locator('bag').count(), 0);
     await p.click('[data-v=catalog]');
     await p.waitForSelector('#shopRows td');
+    await p.click('#shopPick');
+    for (const field of ['price','stock']) {
+      await p.uncheck(`#shopFields input[value=${field}]`);
+      await p.check(`#shopFields input[value=${field}]`);
+    }
+    const catalogOrder = ['title','sku','spu','variant','status','price','stock'];
+    const shopHeaders = () => p.locator('#shopRows th button').evaluateAll(nodes => nodes.map(n => n.dataset.order));
+    assert.deepEqual(await shopHeaders(), catalogOrder);
+    await p.click('[data-v=sales]');
+    await p.waitForSelector('#shopRows [data-order=net]');
+    assert.deepEqual(await shopHeaders(), fieldOrder);
+    await p.click('[data-v=catalog]');
+    await p.waitForSelector('#shopRows [data-order=stock]');
+    assert.deepEqual(await shopHeaders(), catalogOrder);
     await p.setViewportSize({ width: 820, height: 740 });
     await checkBrand();
     await checkSourcePosition();

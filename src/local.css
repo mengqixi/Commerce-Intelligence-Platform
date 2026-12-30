@@ -605,7 +605,6 @@
 }
 .shopSource,
 .shopTools,
-#shopFields:not([hidden]),
 .shopPanel .boxhead {
   display: flex;
   flex-wrap: wrap;
@@ -618,8 +617,7 @@
   border-color: #68b298;
 }
 .shopTools,
-.shopPanel small,
-#shopFields {
+.shopPanel small {
   color: #526e65;
   font-size: 12px;
 }
@@ -631,19 +629,43 @@
 #shopFields {
   margin-bottom: 10px;
 }
-#shopFields {
+.shopPanel {
+  container-type: inline-size;
+}
+#shopFields:not([hidden]) {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
   background: #fff;
   border: 1px solid #deebe5;
-  padding: 14px;
+  padding: 12px;
   border-radius: 10px;
-  gap: 16px;
+  gap: 8px;
+}
+@container (min-width: 971px) {
+  #shopFields:not([hidden]) { grid-template-columns: repeat(7, minmax(0, 1fr)); }
+}
+@container (min-width: 836px) {
+  #shopFields[data-page=catalog] { grid-template-columns: repeat(5, minmax(0, 1fr)); }
+  #shopFields[data-page=sales] { grid-template-columns: repeat(6, minmax(0, 1fr)); }
 }
 #shopFields label {
-  display: inline-flex;
+  display: flex;
   align-items: center;
-  gap: 6px;
-  cursor: pointer;
+  gap: 9px;
+  min-height: 38px;
+  padding: 6px 10px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  font-size: 13px;
+  color: #405b55;
 }
+#shopFields label:has(:checked) {
+  background: var(--wash);
+  border-color: #add6c8;
+  color: var(--g);
+  font-weight: 600;
+}
+#shopFields label:is(:hover,:focus-within) { border-color: var(--g); }
 .shopPanel,
 .shopPanel .list,
 .shopPanel .special {

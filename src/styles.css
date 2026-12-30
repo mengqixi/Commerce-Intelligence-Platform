@@ -1109,26 +1109,46 @@ dialog:has(.metric-tabs) {
 .fields .choices label:focus-within {
   background: #f5faf8;
 }
-.metric-choices label[data-order]:not([data-order=""])::after,
-.fields .choices label[data-order]:not([data-order=""])::after,
-#shopFields label[data-order]:not([data-order=""])::after {
+/* The checkbox remains keyboard accessible. Its number is the selected state. */
+label[data-order] {
+  position: relative;
+}
+label[data-order] > input[type='checkbox'] {
+  position: absolute;
+  left: 10px;
+  width: 20px;
+  height: 20px;
+  opacity: 0;
+}
+label[data-order]::before {
   content: attr(data-order);
   flex: none;
   min-width: 20px;
   height: 20px;
-  margin-left: auto;
-  padding-inline: 3px;
+  padding-inline: 2px;
   box-sizing: border-box;
-  border-radius: 10px;
+  border: 1px solid #b3c6c0;
+  border-radius: 6px;
+  background: #fff;
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 18px;
+  font-variant-numeric: tabular-nums;
+  text-align: center;
+  pointer-events: none;
+}
+label[data-order]:not([data-order=""])::before {
+  border-color: var(--g);
   background: var(--g);
   color: white;
-  font-size: 11px;
-  line-height: 20px;
-  text-align: center;
 }
-.fields .choices label::after {
+label[data-order]:has(:focus-visible)::before {
+  outline: 2px solid #35a388;
+  outline-offset: 2px;
+}
+.fields .choices label[data-order]::before {
   position: absolute;
-  right: 7px;
+  left: 10px;
 }
 .internal .fields #fieldList .choices {
   max-height: none;
@@ -1136,10 +1156,6 @@ dialog:has(.metric-tabs) {
 }
 .fields .choices .field-pair b {
   overflow-wrap: anywhere;
-}
-.fields .choices input {
-  position: absolute;
-  left: 8px;
 }
 .catalog-columns {
   max-width: min(760px, 94vw);
@@ -1194,7 +1210,7 @@ dialog:has(.metric-tabs) {
   min-height: 59px;
   border: 1px solid var(--border);
   border-radius: 9px;
-  padding: 6px 31px;
+  padding: 6px 34px;
 }
 .catalog-columns .choices label:has(:checked) {
   background: var(--wash);

@@ -100,15 +100,12 @@ final class App: NSObject, NSApplicationDelegate, WKUIDelegate, WKNavigationDele
                   let data = try? Data(contentsOf:url),
                   var package = try? JSONDecoder().decode([String:[String:String]].self, from:data),
                   package["teamPackage"]?["salt"] != nil, package["teamPackage"]?["unlock"] == nil,
+                  package["teamPackage"]?["teamPasswords"]?.isEmpty == false,
                   package["trackingImport"]?["workbook"] != nil else { continue }
             let name = "TeamSessionDeviceKeyV1"
             let deviceKey = UserDefaults.standard.data(forKey:name) ?? SymmetricKey(size:.bits256).withUnsafeBytes { Data($0) }
             if !testing { UserDefaults.standard.set(deviceKey, forKey:name) }
             package["teamPackage"]?["deviceKey"] = deviceKey.base64EncodedString()
-            if let file = Bundle.main.url(forResource:"team-passwords", withExtension:"json"),
-               let passwords = try? String(contentsOf:file, encoding:.utf8) {
-                package["teamPackage"]?["teamPasswords"] = passwords
-            }
             resources = package
             return true
         }
@@ -185,7 +182,8 @@ final class App: NSObject, NSApplicationDelegate, WKUIDelegate, WKNavigationDele
             if (fixture) {
               const t = await h.teamResource.postMessage('teamPackage');
               const w = await h.teamResource.postMessage('trackingImport');
-              return !!(t.salt && !t.unlock && atob(w.workbook) === 'test' && document.querySelector('#teamPassword') &&
+              return !!(t.salt && !t.unlock && JSON.parse(t.teamPasswords).admin === 'fixture-admin' &&
+                atob(w.workbook) === 'test' && document.querySelector('#teamPassword') &&
                 !window.__local && !document.querySelector('#keyInput,#shopLine'));
             }
             return !!(window.isSecureContext && crypto.subtle && document.querySelector('#keyInput') &&

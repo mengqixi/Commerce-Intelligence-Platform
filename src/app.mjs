@@ -301,6 +301,8 @@ function restoreReport(s, keepLevel) {
     if (typeof saved[k] === (['asc','matrix','chartsOpen','shopSource'].includes(k) ? 'boolean' : 'string'))
       s[k] = saved[k];
   }
+  // Old profiles could hide trends before the collapse action was removed.
+  if (!breakdownOptions(s)) s.chartsOpen = true;
   if (!local.shop) s.shopSource = false;
   if (!['week','month','quarter','year','date'].includes(s.unit)) s.unit = 'date';
   if (!Object.hasOwn(M, s.adMetric)) s.adMetric = 'imps';
@@ -640,10 +642,7 @@ function shell() {
     local.status(local.statusText || '正在检查日期…', local.error);
     if (local.shop) local.updateShopStatus();
   }
-  // The connected local app must show the source-status table even before a
-  // Google report snapshot exists. The status page is driven by local sync
-  // state and should not depend on the demo/live report flag.
-  if (live || (local && s.page === 'source')) {
+  if (live) {
     if (!$('#freshness')) $('#heading').insertAdjacentHTML('beforebegin', '<div id="freshness"></div>');
     const update = () => freshness($('#freshness'), db, local, s, usingShop(), selectedPeriod(s).to);
     if (local) local.fresh = update;

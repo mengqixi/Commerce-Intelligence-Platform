@@ -41,6 +41,12 @@ def private_data(resource):
     book = (folder / name).read_bytes()
     if hashlib.sha256(book).hexdigest().upper() != digest:
         raise ValueError("Bound workbook hash mismatch")
+    # This file is available only on the private packaging machine.
+    passwords = Path("src/team-passwords.json").read_text(encoding="utf-8-sig")
+    config = json.loads(passwords)
+    if not config.get("admin") or not config.get("fallback") or not config.get("passwords"):
+        raise ValueError("Incomplete team login configuration")
+    package["teamPasswords"] = passwords
     return {"teamPackage": package, "trackingImport": {
         "name": name, "workbook": base64.b64encode(book).decode("ascii")}}
 
@@ -52,6 +58,7 @@ if __name__ == "__main__":
     elif mode == "test":
         personalize(Path(paths[0]), Path(paths[1]), {
             "teamPackage": {"salt": "AAAAAAAAAAAAAAAAAAAAAA==", "iv": "AAAAAAAAAAAAAAAA",
+                            "teamPasswords": json.dumps({"admin": "fixture-admin", "passwords": ["fixture"]}),
                             "box": "AAAAAAAAAAAAAAAAAAAAAAA="},
             "trackingImport": {"name": "test.xlsx", "workbook": "dGVzdA=="}})
     elif mode == "team":

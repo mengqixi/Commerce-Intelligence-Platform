@@ -11,6 +11,7 @@ try {
     if ($tracked -match '(^|/)(历史记录|独立站运营|private|build|.*团队版.*)/|\.(xlsx|csv|pem|key|device|owner|bin|dmg|zip)$') {
         throw 'Unexpected private file in Git index.'
     }
+    if ($tracked -match '(^|/)team-passwords\.json$|团队版密码表.*\.docx$') { throw 'Team login file in Git index.' }
     $staged = git rev-parse ":$exe"
     if (!$staged -or $staged -ne (git hash-object -- $exe)) { throw 'Stage the verified public build.' }
     $assembly = [Reflection.Assembly]::Load([IO.File]::ReadAllBytes((Resolve-Path -LiteralPath $exe)))
