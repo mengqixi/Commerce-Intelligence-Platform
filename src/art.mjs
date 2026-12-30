@@ -57,6 +57,7 @@ import {
   Package,
   BarChart3,
   ListFilter,
+  ShieldAlert,
 } from 'lucide';
 const icons = {
   Layers,
@@ -117,6 +118,7 @@ const icons = {
   Package,
   BarChart3,
   ListFilter,
+  ShieldAlert,
 };
 export const icon = (name, size = 17) =>
   `<svg viewBox="0 0 24 24" height="${size}" width="${size}" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${icons[

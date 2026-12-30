@@ -311,7 +311,7 @@ export function insightView(root, page, from, to, local, esc) {
   const spec = reports[page], prices = pricing.includes(page), pages = prices ? pricing : [page];
   const fields = prices ? { ...reports.benchmark.fields, ...reports.suggested.fields } : spec.fields;
   const keys = Object.keys(fields), headers = Object.values(fields);
-  root.innerHTML = `<section class="special list insights"><div class="rawTools"><strong>${prices ? '商品价格对比' : spec.scope}</strong><div class="grow"></div><input id="insightSearch" type="search" placeholder="搜索当前表" aria-label="搜索当前表"><button data-act="insightFields">${I('Database', 15)}API 字段</button></div><small role="status"></small><div class="scroller"></div><div class="pager"></div></section>`;
+   root.innerHTML = `<section class="special list insights"><div class="rawTools"><strong>${prices ? '商品价格对比' : spec.scope}</strong><div class="grow"></div><input id="insightSearch" type="search" placeholder="搜索商品名称、SKU、SPU 或表格内容" aria-label="搜索商品名称、SKU、SPU 或表格内容"><button data-act="insightFields">${I('Database', 15)}API 字段</button></div><small role="status"></small><div class="scroller"></div><div class="pager"></div></section>`;
   const panel = root.firstElementChild,
     search = panel.querySelector('input'),
     note = panel.querySelector('small'),

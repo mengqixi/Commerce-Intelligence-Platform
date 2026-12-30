@@ -193,6 +193,170 @@
 .home-detail .boxhead h2 {
   color: #176b5d;
 }
+.risk-page {
+  display: grid;
+  gap: 14px;
+}
+.risk-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 18px;
+  padding: 18px 20px;
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: 14px;
+}
+.risk-head h2 {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0;
+}
+.risk-head p,
+.risk-note {
+  margin: 6px 0 0;
+  color: var(--sub);
+  font-size: 12px;
+}
+.risk-head-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: min(420px, 42%);
+}
+.risk-head-actions input {
+  min-width: 0;
+  flex: 1;
+}
+.risk-tabs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 7px;
+}
+.risk-tabs button {
+  min-height: 34px;
+  padding: 0 13px;
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  background: var(--panel);
+  color: var(--sub);
+}
+.risk-tabs button[aria-pressed='true'] {
+  border-color: var(--g);
+  background: var(--wash);
+  color: var(--g);
+  font-weight: 650;
+}
+.risk-meta {
+  color: var(--sub);
+  font-size: 12px;
+}
+.risk-table-wrap {
+  overflow: auto;
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  background: var(--panel);
+}
+.risk-table {
+  width: 100%;
+  min-width: 980px;
+  border-collapse: collapse;
+}
+.risk-table th,
+.risk-table td {
+  padding: 11px 13px;
+  border-bottom: 1px solid var(--line);
+  text-align: right;
+  white-space: nowrap;
+}
+.risk-table th {
+  background: var(--wash);
+  color: var(--sub);
+  font-size: 12px;
+  font-weight: 650;
+}
+.risk-table th:first-child,
+.risk-table td:first-child,
+.risk-table th:nth-child(2),
+.risk-table td:nth-child(2) {
+  text-align: left;
+}
+.risk-table tbody tr:last-child td {
+  border-bottom: 0;
+}
+.risk-product {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  min-width: 210px;
+}
+.risk-product .product-thumb {
+  width: 38px;
+  height: 38px;
+  flex: 0 0 38px;
+  object-fit: contain;
+}
+.risk-product b,
+.risk-product small {
+  display: block;
+  overflow: hidden;
+  max-width: 220px;
+  text-overflow: ellipsis;
+}
+.risk-product small {
+  margin-top: 3px;
+  color: var(--sub);
+  font-size: 11px;
+}
+.risk-table code {
+  color: var(--dark);
+  font-size: 12px;
+}
+.risk-spark {
+  display: inline-flex;
+  align-items: end;
+  gap: 2px;
+  width: 92px;
+  height: 32px;
+  padding: 2px 0;
+  vertical-align: middle;
+}
+.risk-spark i {
+  display: block;
+  width: 5px;
+  min-height: 2px;
+  border-radius: 3px 3px 0 0;
+  background: var(--g);
+  opacity: .82;
+}
+.risk-status {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 12px;
+  font-weight: 650;
+}
+.risk-status.ok {
+  color: var(--g);
+}
+.risk-status.warn {
+  color: #b14d25;
+}
+.risk-empty {
+  padding: 36px !important;
+  color: var(--sub);
+  text-align: center !important;
+}
+@media (max-width: 900px) {
+  .risk-head {
+    flex-direction: column;
+  }
+  .risk-head-actions {
+    width: 100%;
+    min-width: 0;
+  }
+}
 .product-thumb {
   object-fit: contain;
   flex: none;
@@ -959,12 +1123,65 @@ body[data-page='source'] #freshness {
   content: '';
 }
 .sourceDetails {
-  margin-top: 4px;
+  display: grid;
+  grid-template-columns: 1fr auto;
+  align-items: start;
+  gap: 10px 16px;
+  margin-top: 10px;
+  padding: 12px 14px;
+  border: 1px solid #deebe5;
+  border-radius: 12px;
+  background: #fff;
   color: var(--sub);
   font-size: 13px;
 }
 .sourceDetails summary {
+  grid-column: 1;
   cursor: pointer;
+  color: var(--dark);
+  font-weight: 650;
+  list-style-position: inside;
+}
+.sourceDetails > button {
+  grid-column: 2;
+  grid-row: 1 / span 2;
+  align-self: center;
+}
+.sourceDetails > div {
+  grid-column: 1 / -1;
+}
+.sync-cards {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+  gap: 8px;
+}
+.sync-card {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  gap: 3px 10px;
+  padding: 10px 12px;
+  border: 1px solid #edf2ef;
+  border-radius: 9px;
+  background: #fbfdfc;
+}
+.sync-card span {
+  color: var(--sub);
+}
+.sync-card i {
+  grid-column: 2;
+  grid-row: 1 / span 2;
+  align-self: center;
+  color: var(--g);
+  font-style: normal;
+  font-size: 12px;
+}
+.sync-card i.problem {
+  color: #b14d25;
+}
+.sync-note {
+  display: block;
+  margin-top: 8px;
+  color: #b14d25;
 }
 .trackHead .trackFilter {
   padding: 0;

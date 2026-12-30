@@ -273,7 +273,7 @@ export async function fields(root, s, dates, login, storage) {
     <div class="boxhead">
       ${merged ? `<select id="adLevel" aria-label="广告数据层级"><option value="camp">广告系列</option><option value="adGroup">广告组</option></select>` : `<h2>${catalog ? '商品目录' : escape(s.customReportTitle || 'API 字段')}</h2>`}${sourceBadge}
       <div class="grow"></div>
-      <div id="resultSearch" hidden>${searchBox('searchRows', catalog ? '搜索商品' : '搜索结果')}</div>
+       <div id="resultSearch" hidden>${searchBox('searchRows', catalog ? '搜索商品名称、SKU、SPU、规格或商品 ID' : '搜索字段名称、中文名或返回值')}</div>
       <button id="selectFields" aria-controls="fieldEditor" hidden>${I('SlidersHorizontal', 15)}<span></span></button>
       ${s.customOrigin ? `<button id="saveCustomProfile">${I('Save', 15)}保存方案</button>` : ''}
       ${s.customOrigin || !catalog ? `<button class="ghost" data-act="${s.customOrigin ? 'backCustom' : 'apiFields'}">${I('ArrowLeft', 15)}${s.customOrigin ? '返回自定义' : '返回常规报表'}</button>` : ''}

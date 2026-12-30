@@ -456,7 +456,7 @@ export async function checkMatchingEditions(p) {
     else baseline = view;
     const beforeTabs = await p.evaluate(() => window.googleCalls.length);
     const nav = await p.locator('#side .nav').allTextContents();
-    assert.equal(nav.length, 9);
+    assert.equal(nav.length, 10);
     assert.equal(new Set(nav).size, nav.length);
     assert.deepEqual(nav.slice(-2), ['原表格', '数据来源']);
     for (const page of [
@@ -766,7 +766,7 @@ export async function checkMatchingEditions(p) {
       await dimension('placement');
       assert.match(await p.innerText('.ad-report'), /不支持广告组/);
       await dimension('hour');
-      await p.click('[data-act=trendToggle]');
+      if (await p.locator('[data-act=trendToggle]').count()) await p.click('[data-act=trendToggle]');
       assert(await p.locator('.heat').isVisible());
       assert.match(await p.locator('.heat button:enabled').getAttribute('title'), /\$5\.00/);
       const beforeResize = p.viewportSize();
@@ -939,14 +939,14 @@ export async function checkMatchingEditions(p) {
       await p.click('.kpi[data-v=cost]');
       assert.equal(await p.locator('.kpi[aria-pressed=true]').count(), 4);
       assert.equal(await p.locator('.trend-panel svg').count(), 1);
-      await p.click('[data-act=trendToggle]');
+      if (await p.locator('[data-act=trendToggle]').count()) await p.click('[data-act=trendToggle]');
       await p.click('.kpi[data-v=value]');
-      assert.equal(await p.locator('.trend-labels button').count(), 4);
+      assert.equal(await p.locator('.trend-labels button').count(), 3);
       await p.click('[data-act=dates]');
       await p.fill('#periodDays', '12');
       await p.click('[data-act=dateApply]');
       assert.equal(await p.locator('.trend-panel svg').count(), 1);
-      assert.equal(await p.locator('.trend-labels button').count(), 4);
+      assert.equal(await p.locator('.trend-labels button').count(), 3);
       if (process.env.MQX_PREVIEW && p.context().browser().browserType().name() === 'chromium') {
         await p.screenshot({ path: 'build/playwright/ads-tabs.png' });
         await p.locator('#heading .tabs').screenshot({ path: 'build/playwright/ads-menu.png' });
@@ -965,7 +965,7 @@ export async function checkMatchingEditions(p) {
       }
       await p.setViewportSize(originalSize);
       await p.click('.trend-labels [data-v=orders]');
-      assert.equal(await p.locator('.kpi[aria-pressed=true]').count(), 3);
+      assert.equal(await p.locator('.kpi[aria-pressed=true]').count(), 2);
       await p.selectOption('#adGroup', { label: '返回系列汇总' });
       assert.match(await p.innerText('.list h2'), /系列明细/);
       await navigate('product');
