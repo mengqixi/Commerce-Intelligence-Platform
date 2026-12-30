@@ -125,11 +125,9 @@ async function promptLogin(openBox, salt, teamPasswords) {
               buffer = await openBox(raw);
             } else {
               const known = passwordCandidates(teamPasswords);
-              if (!known.includes(password) && password.length < 8) throw Error('invalid password');
-              const candidates = [...known, password]
-                .filter((value, index, all) => value && all.indexOf(value) === index);
+              if (!known.includes(password)) throw Error('invalid password');
               let lastError;
-              for (const candidate of candidates) {
+              for (const candidate of known) {
                 const candidateRaw = await derive(candidate, salt);
                 try {
                   const candidateBuffer = await openBox(candidateRaw);
@@ -193,16 +191,10 @@ async function promptLogin(openBox, salt, teamPasswords) {
         let raw, verified = false;
         try {
           const known = teamPasswords ? passwordCandidates(teamPasswords) : [];
-          if (teamPasswords && !known.includes(password) && password.length < 8)
-            throw Error('invalid password');
-          const candidates = teamPasswords
-            ? [...known, password]
-            : [password];
-          const uniqueCandidates = candidates.filter(
-            (value, index, all) => value && all.indexOf(value) === index,
-          );
+          if (teamPasswords && !known.includes(password)) throw Error('invalid password');
+          const candidates = teamPasswords ? known : [password];
           let verifiedPassword = '';
-          for (const candidate of uniqueCandidates) {
+          for (const candidate of candidates) {
             const candidateRaw = await derive(candidate, salt);
             try {
               const candidateBuffer = await openBox(candidateRaw);

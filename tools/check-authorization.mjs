@@ -275,6 +275,7 @@ export async function checkMatchingEditions(p) {
   };
   await p.evaluate(() => sessionStorage.setItem('fullAccess', '1'));
   let baseline, teamLoginPassword = password;
+  const teamAdminPassword = 'fixture-admin';
   for (const team of [false, true]) {
     if (team)
       await p.evaluate(() => {
@@ -302,6 +303,10 @@ export async function checkMatchingEditions(p) {
       await p.press('#teamPassword', 'Enter');
       await p.waitForSelector('#teamLogin [role=alert]:not(:empty)');
       assert.equal(await p.evaluate(() => window.googleCalls.length + window.calls.length), 0);
+      await p.fill('#teamPassword', 'invalid12345');
+      await p.press('#teamPassword', 'Enter');
+      await p.waitForSelector('#teamLogin [role=alert]:not(:empty)');
+      assert.equal(await p.evaluate(() => window.googleCalls.length + window.calls.length), 0);
       assert.equal(await p.locator('#shopLine,#keyInput,#shopOpen').count(), 0);
       await p.click('#changeTeamPassword');
       await p.fill('#teamMasterPassword', 'invalid');
@@ -310,7 +315,7 @@ export async function checkMatchingEditions(p) {
       await p.click('#teamPasswordChange button.primary');
       await p.waitForSelector('#teamPasswordChange [role=alert]:not(:empty)');
       assert.equal(await p.evaluate(() => Object.keys(localStorage).filter(k => k.startsWith('mqx-team-password-v1-')).length), 0);
-      await p.fill('#teamMasterPassword', password);
+      await p.fill('#teamMasterPassword', teamAdminPassword);
       await p.fill('#teamNewPassword', 'team-change-1');
       await p.fill('#teamConfirmPassword', 'team-change-1');
       await p.click('#teamPasswordChange button.primary');
@@ -335,7 +340,7 @@ export async function checkMatchingEditions(p) {
       await p.click('#teamLogin button.primary');
       await p.waitForFunction(() => document.querySelector('#teamLogin [role=alert]')?.textContent.includes('密码不正确'));
       await p.click('#changeTeamPassword');
-      await p.fill('#teamMasterPassword', password);
+      await p.fill('#teamMasterPassword', teamAdminPassword);
       await p.fill('#teamNewPassword', 'team-change-2');
       await p.fill('#teamConfirmPassword', 'team-change-2');
       await p.click('#teamPasswordChange button.primary');
