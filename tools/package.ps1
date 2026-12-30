@@ -37,7 +37,7 @@ function Build-DesktopVariant([bool]$PrivateBuild) {
     $output=Join-Path $teamDir '梦柒兮.exe'
     $mode='/define:LOCAL_SYNC,TEAM_SYNC'
     $resource=Join-Path $PWD ('build/private/'+[guid]::NewGuid().ToString('N')+'.bin')
-    $shopArgs+=@("/resource:$resource,team.bin", '/reference:System.Security.dll', 'src\Team.cs')
+    $shopArgs+=@("/resource:$resource,team.bin", '/resource:src\team-passwords.json,team-passwords.json', '/reference:System.Security.dll', 'src\Team.cs')
   }
   $target=if($PrivateBuild){"$resource.exe"}else{$output}
   try {

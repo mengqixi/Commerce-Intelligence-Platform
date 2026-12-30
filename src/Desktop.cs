@@ -79,7 +79,7 @@ class Dashboard:Form{
       core.WebResourceRequested+=(o,r)=>{r.Response=r.Request.Uri==Origin?env.CreateWebResourceResponse(new MemoryStream(Launcher.Bytes("index.html")),200,"OK","Content-Type: text/html; charset=UTF-8\r\nCache-Control: no-store"):env.CreateWebResourceResponse(null,404,"Missing","");};
       await core.AddScriptToExecuteOnDocumentCreatedAsync("window.__desktop=true");
 #if LOCAL_SYNC
-      // A minimized WebView may defer JavaScript timers. The page decides when a sync is due.
+      // The native pulse only checks team session expiry in a suspended WebView.
       if(!test){
         var pulse=new Timer { Interval=60000 };
         pulse.Tick+=async(sender,tick)=>{
@@ -171,8 +171,8 @@ class Dashboard:Form{
           await System.Threading.Tasks.Task.Delay(100);
         }
         for(int i=0;i<560;i++){
-          if(first=="" && await core.ExecuteScriptAsync("!!document.querySelector('#shopLine svg')")=="true")first=await core.ExecuteScriptAsync("Math.round(performance.now())");
-          string ready=await core.ExecuteScriptAsync("!!(window.__local?.team && !__local.auto && __local.shop.meta && !__local.shop.busy && __local.gmc && !__local.shopOnly && !__local.error && !__local.missing.length && __local.shop.coverage?.every(c=>c.saved===c.total) && !document.querySelector('#keyInput') && document.querySelector('#freshness') && !document.querySelector('#freshness .stale') && document.querySelector('[data-v=tracking]') && document.querySelector('#shopLine svg') && document.querySelector('[data-act=sync]:enabled'))");
+          if(first=="" && await core.ExecuteScriptAsync("!!document.querySelector('#freshness .sourceList')")=="true")first=await core.ExecuteScriptAsync("Math.round(performance.now())");
+          string ready=await core.ExecuteScriptAsync("!!(window.__local?.team && !__local.auto && __local.shop.meta && !__local.shop.busy && __local.gmc && !__local.shopOnly && !__local.error && !__local.missing.length && __local.shop.coverage?.every(c=>c.saved===c.total) && !document.querySelector('#keyInput') && document.querySelector('#freshness .sourceList') && !document.querySelector('#freshness .stale') && document.querySelector('[data-v=tracking]') && document.querySelector('[data-act=sync]:enabled'))");
           if(ready=="true"){
             string summary=await core.ExecuteScriptAsync("document.querySelector('#freshness').innerText");
             if(!summary.Contains("23:59:59"))throw new Exception("Missing reporting cutoff");
@@ -198,7 +198,7 @@ class Dashboard:Form{
                     summary+=" "+name+"="+hasRows;
                   }
                 }
-                File.WriteAllText("desktop-check.txt","PASS: team startup, settings, Google, GMC, Shopify, coverage, raw. Chart by "+first+"ms, sheets="+tables+", tracking gaps="+gaps+" "+summary);
+                File.WriteAllText("desktop-check.txt","PASS: team startup, settings, Google, GMC, Shopify, coverage, raw. Sources by "+first+"ms, sheets="+tables+", tracking gaps="+gaps+" "+summary);
                 Result=0;BeginInvoke(new Action(Close));return;
               }
               await System.Threading.Tasks.Task.Delay(200);

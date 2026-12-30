@@ -194,7 +194,13 @@ for (const engine of [chromium, webkit]) {
     await p.fill('#shopSecret', 'test-only');
     assert(await p.isChecked('#shopRemember'));
     await p.click('#shopLink');
-    await p.waitForSelector('#shopLine svg');
+    const startHome = async () => {
+      await p.waitForSelector('#freshness .sourceList');
+      assert.equal(await p.getAttribute('body', 'data-page'), 'source');
+      await p.click('#side [data-v=home]');
+      await p.waitForSelector('#shopLine svg');
+    };
+    await startHome();
     await p.waitForSelector('[data-act=sync]:enabled');
     await p.waitForFunction(() => !window.__local.shop.busy);
     assert.equal(await p.locator('#shopRows tbody td').first().innerText(), '2027-01-11');
@@ -288,6 +294,13 @@ for (const engine of [chromium, webkit]) {
     await p.click('#shopPick');
     await p.check('#shopFields input[value=variant]');
     await p.waitForSelector('[data-order=variant]');
+    await p.uncheck('#shopFields input[value=net]');
+    await p.check('#shopFields input[value=net]');
+    const fieldOrder = await p.locator('#shopFields input:checked').evaluateAll(nodes =>
+      nodes.sort((a,b) => +a.parentElement.dataset.order - +b.parentElement.dataset.order).map(n => n.value));
+    assert.equal(fieldOrder.at(-1), 'net');
+    assert.deepEqual(await p.locator('#shopRows th button').evaluateAll(nodes => nodes.map(n => n.dataset.order)), fieldOrder);
+    assert.deepEqual(await p.locator('.shopCards button').evaluateAll(nodes => nodes.map(n => n.dataset.metric)), ['units', 'net']);
     await p.fill('#shopFind', 'brown');
     assert.match(await p.innerText('#shopRows'), /=BAG/);
     assert.equal(await p.locator('#shopCSV,[data-act=export]').count(), 0);
@@ -313,8 +326,8 @@ for (const engine of [chromium, webkit]) {
       window.dispatchEvent(new Event('online'));
     });
     await p.waitForFunction(() => !window.__local.auto);
-    assert(await p.evaluate(() => window.calls.some(([kind]) => kind === 'inventory') && window.__local.shop.failed),
-      'A reconnect must retry failed inventory even when a snapshot exists for today');
+    assert(await p.evaluate(() => !window.calls.length && window.__local.shop.failed),
+      'Reconnecting must not trigger a second automatic update');
     assert(!await p.evaluate(() => window.calls.some(([kind]) => ['sales', 'orders'].includes(kind))));
     await p.evaluate(() => { window.inventoryError = null; });
     await p.click('[data-act=sync]');
@@ -395,7 +408,7 @@ for (const engine of [chromium, webkit]) {
       s: { page: 'home', shopSource: true, shopRange: {from: '2026-10-01', to: '2026-10-10'} },
     }])));
     await p.reload();
-    await p.waitForSelector('#shopLine svg');
+    await startHome();
     assert.equal(await p.innerText('#shopTrend'), '净销售件数趋势');
     await p.click('[data-v=custom]');
     await p.click('.saved-queries summary');
@@ -411,51 +424,25 @@ for (const engine of [chromium, webkit]) {
     assert(await p.locator('[data-act=openView]').isVisible());
     await p.evaluate(() => localStorage.removeItem('mqx-local-v1-custom-profiles'));
     await p.reload();
-    await p.waitForSelector('#shopLine svg');
+    await startHome();
+    assert.match(await p.innerText('[data-act=dates]'), /2026\/10\/01.*10\/10/);
+    await p.click('[data-act=dates]');
+    await p.click('[data-act=period]:last-child');
+    await p.click('[data-act=dateApply]');
+    await p.waitForSelector('#shopRows .report-pager select');
     assert.match(await p.locator('[data-act=dates]').innerText(), /2026\/06\/03.*2027\/01\/11/);
-    await p.waitForFunction(() => window.__local.shop.status.includes('已获全量订单权限'));
+    assert(await p.evaluate(() => window.__local.shop.meta.all));
     await p.evaluate(() => { window.originalChart = document.querySelector('#shopLine svg'); });
     await checkScrolling(p);
     await p.click('#shopRows [data-step=next]');
     assert(await p.evaluate(() => window.originalChart === document.querySelector('#shopLine svg')));
     await p.click('#shopRows [data-step=prev]');
-    const latestOnly = async () => {
-      const calls = await p.evaluate(() => window.calls);
-      assert.equal(calls.filter(([k]) => k === 'login').length, 1);
-      assert.equal(calls.filter(([k]) => k === 'inventory').length, 2);
-      const sales = calls.filter(([k]) => k === 'sales');
-      assert.equal(sales.length, 2);
-      assert(sales.every(([, q]) => q.includes('SINCE 2027-01-11 UNTIL 2027-01-11')));
-      const orders = calls.filter(([k]) => k === 'orders');
-      assert.equal(orders.length, 1);
-      assert.match(orders[0][1], /2027-01-11T08:00:00.*2027-01-12T08:00:00/);
-      await p.evaluate(() => { window.calls = []; });
-    };
-    await p.waitForFunction(() => !window.__local.auto);
-    await latestOnly();
-    const tick = () => p.evaluate(() => window.dispatchEvent(new Event('mqx-sync-tick')));
-    const at = time => p.clock.setFixedTime(new Date(`2027-01-12T${time}Z`));
-    await at('20:59:59');
-    await p.keyboard.press('Shift');
-    await tick();
-    await at('21:00:00');
-    await tick();
     assert.equal(await p.evaluate(() => window.calls.length), 0);
-    await at('21:05:00');
-    await tick();
-    await tick();
-    await p.waitForFunction(() => window.calls.length && !window.__local.auto);
-    await latestOnly();
-    await at('22:04:59');
-    await p.keyboard.press('Shift');
-    await p.evaluate(() => Object.defineProperty(document, 'hidden', { value: true, configurable: true }));
-    await tick();
+    await p.clock.setFixedTime(new Date('2027-01-12T23:05:00Z'));
+    await p.evaluate(() => {
+      for (const type of ['blur', 'focus', 'online', 'mqx-sync-tick']) window.dispatchEvent(new Event(type));
+    });
     assert.equal(await p.evaluate(() => window.calls.length), 0);
-    await at('22:05:00');
-    await tick();
-    await p.waitForFunction(() => window.calls.length && !window.__local.auto);
-    await latestOnly();
-    await p.evaluate(() => { delete document.hidden; });
     await p.evaluate(
       () =>
         new Promise((ok, fail) => {
@@ -470,7 +457,9 @@ for (const engine of [chromium, webkit]) {
         }),
     );
     await p.reload();
-    await p.waitForSelector('#shopLine svg');
+    await startHome();
+    assert.equal(await p.evaluate(() => window.calls.length), 0);
+    await p.click('[data-act=sync]');
     await p.waitForFunction(() => window.__local.shop.status.includes('已同步至'));
     const qs = await p.evaluate(() => window.calls.filter(([k,q]) => k === 'sales' && !q.includes('2027-01-11')));
     assert.equal(qs.length, 1);
@@ -522,6 +511,9 @@ for (const engine of [chromium, webkit]) {
       window.calls = [];
       window.dispatchEvent(new Event('focus'));
     });
+    assert.equal(await p.evaluate(() => window.calls.length), 0);
+    await p.reload();
+    await p.waitForSelector('#freshness .sourceList');
     await p.waitForFunction(() => !window.__local.auto && window.__local.shop.meta.checked === '2027-01-13');
     const rollover = await p.evaluate(() => window.calls.filter(([k]) => k === 'sales' || k === 'orders'));
     assert.equal(rollover.length, 3);
@@ -548,7 +540,7 @@ for (const engine of [chromium, webkit]) {
     assert.equal(await p.locator('#shopSecret,#keyInput').count(), 0);
     p.once('dialog', (d) => d.accept());
     await Promise.all([p.waitForEvent('load'), p.click('#purge')]);
-    await p.waitForSelector('#shopLine svg');
+    await startHome();
     await p.waitForFunction(() => !window.__local.auto);
     assert(await p.evaluate(() => window.calls.some(([k]) => k === 'sales')));
     assert.equal(await p.locator('#keyInput').count(), 0);
@@ -560,7 +552,7 @@ for (const engine of [chromium, webkit]) {
     await p.waitForFunction(() => !window.__local.shop.connected);
     await p.click('#dismiss');
     await p.reload();
-    await p.waitForSelector('#shopLine svg');
+    await startHome();
     assert.equal(await p.evaluate(() => window.calls.length), 0);
     await p.click('[data-act=sync]');
     await p.waitForSelector('#connection[open] #shopDomain');
@@ -576,7 +568,7 @@ for (const engine of [chromium, webkit]) {
     assert.deepEqual(errors, []);
     console.log(
       engine.name(),
-      'PASS: Shopify sync, restart, hourly idle/background, permission upgrade, day gap, SKU filters, CSV, paging, forget',
+      'PASS: Shopify sync, restart, daily startup only, permission upgrade, day gap, SKU filters, CSV, paging, forget',
     );
   } finally {
     await browser.close();

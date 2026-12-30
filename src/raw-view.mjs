@@ -1,4 +1,5 @@
 import { pagination } from './pagination.mjs';
+import { uiSettings, pageLength, savedRange, dateRange } from './preferences.mjs';
 import { thumbnail } from './product-images.mjs';
 import { dailyAds } from './live.mjs';
 import { icon as I } from './art.mjs';
@@ -333,6 +334,16 @@ export function rawView(root, db, local, esc, sendCSV, provider) {
     local.fresh();
   } else root.prepend(panel);
   const $ = (id) => panel.querySelector('#raw' + id);
+  const providerView = local && uiSettings('raw-provider-' + provider);
+  if (tables.some(t => t.type === providerView?.saved.type)) $('Table').value = providerView.saved.type;
+  const tableView = () => uiSettings('raw-' + provider + '-' + table.type);
+  function remember() {
+    if (!local || !panel.isConnected) return;
+    const { dates } = table;
+    const period = savedRange(dates, dates.indexOf($('From').value), dates.indexOf($('To').value));
+    if (dates.length && !period) return;
+    tableView().save({ search: $('Search').value, period, size });
+  }
   let size = 25;
   let rows = [],
     filtered = [],
@@ -355,6 +366,7 @@ export function rawView(root, db, local, esc, sendCSV, provider) {
     range.mount($('Pager'), (next, rowsPerPage) => {
       page = next;
       size = rowsPerPage;
+      remember();
       display();
     }, renderRows, current => { page = current; });
     if (loading) $('Pager').replaceChildren();
@@ -452,26 +464,31 @@ export function rawView(root, db, local, esc, sendCSV, provider) {
   function choose() {
     table = tables.find((t) => t.type === $('Table').value);
     const { dates } = table;
-    $('Search').value = '';
+    if (local) providerView.save({ type: table.type });
+    const prefs = local ? tableView().saved : {};
+    size = pageLength(prefs.size, 25);
+    $('Search').value = typeof prefs.search === 'string' ? prefs.search : '';
     $('Dates').hidden = !dates.length;
     if (dates.length) {
       for (const input of [$('From'), $('To')]) {
         input.min = dates[0];
         input.max = dates.at(-1);
       }
-      $('From').value = dates.at(-28) || dates[0];
-      $('To').value = dates.at(-1);
+      const range = dateRange(dates, prefs.period);
+      $('From').value = dates[range.from];
+      $('To').value = dates[range.to];
     }
     load();
   }
   $('Table').onchange = choose;
-  $('From').onchange = $('To').onchange = () => load();
+  $('From').onchange = $('To').onchange = () => { remember(); load(); };
   $('All').onclick = () => {
     $('From').value = table.dates[0];
     $('To').value = table.dates.at(-1);
+    remember();
     load();
   };
-  $('Search').oninput = () => filter();
+  $('Search').oninput = () => { remember(); filter(); };
   $('CSV').onclick = () => {
     const csv = [
       fields.map((k) => csvCell(heading(k))).join(','),

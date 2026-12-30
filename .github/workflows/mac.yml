@@ -44,6 +44,7 @@ jobs:
           mkdir -p "$app/Contents/"{MacOS,Resources}
           cp 'build/client/梦柒兮工作台.html' "$app/Contents/Resources/index.html"
           cp src/shopify-queries.json "$app/Contents/Resources/shopify.json"
+          cp src/team-passwords.json "$app/Contents/Resources/team-passwords.json"
           mkdir build/AppIcon.iconset
           python3 - <<'PY'
           from pathlib import Path
@@ -114,6 +115,7 @@ jobs:
           mkdir build/public
           app="build/public/梦柒兮.app"
           ditto "build/mac/独立站运营/梦柒兮.app" "$app"
+          rm -f "$app/Contents/Resources/team-passwords.json"
           plutil -replace CFBundleIdentifier -string com.mengqixi.commerce.public "$app/Contents/Info.plist"
           codesign --force --sign - --identifier com.mengqixi.commerce.public "$app"
           ln -s /Applications build/public/Applications

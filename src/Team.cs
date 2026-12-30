@@ -29,7 +29,8 @@ sealed class Team {
     if (!System.Text.RegularExpressions.Regex.IsMatch(id, "^[A-F0-9]{64}$") || !package.ContainsKey("salt") || package.ContainsKey("unlock"))
       throw new InvalidDataException();
     package["deviceKey"]=DeviceKey(root);
-    bootstrap = serializer.Serialize(new { teamPackage = package });
+    var passwords = Encoding.UTF8.GetString(Launcher.Bytes("team-passwords.json"));
+    bootstrap = serializer.Serialize(new { teamPackage = package, teamPasswords = passwords });
   }
   public string Bootstrap() { return bootstrap; }
 }

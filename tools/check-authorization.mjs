@@ -21,6 +21,7 @@ async function checkCatalogColumns(p) {
   await p.fill('#findField', '品牌');
   assert.equal(await dialog.locator('[data-pick]').count(), 1);
   await p.check('[data-pick=brand]');
+  assert.equal(await dialog.locator('label:has([data-pick=brand])').getAttribute('data-order'), '8');
   await p.click('#cancelColumns');
   assert.deepEqual(await selected(), before);
   await open();
@@ -88,6 +89,9 @@ export async function checkMatchingEditions(p) {
     const link = p.locator(`[data-act=nav][data-v="${id}"]`).first();
     assert(await link.isVisible(), id);
     await link.click();
+    if (id === 'camp' && await p.locator('#adGroup option[data-parent=camp]').count() &&
+        await p.getAttribute('body','data-page') !== 'camp')
+      await p.selectOption('#adGroup', { label: '返回系列汇总' });
   };
   const google = {
     type: 'service_account',
@@ -236,6 +240,8 @@ export async function checkMatchingEditions(p) {
     await Promise.all([p.waitForEvent('load'), p.click(button)]);
   };
   const dashboard = async () => {
+    await p.waitForSelector('#side [data-v=home]');
+    if (await p.getAttribute('body', 'data-page') === 'source') await p.click('#side [data-v=home]');
     const snapshot = await p.waitForFunction(() => {
       const main = document.querySelector('main');
       if (!window.__local?.shop || window.__local.auto || window.__local.googleBusy || window.__local.shop.busy ||
@@ -312,7 +318,7 @@ export async function checkMatchingEditions(p) {
       teamLoginPassword = 'team-change-2';
       await p.fill('#teamPassword', teamLoginPassword);
       await p.click('#teamLogin button');
-      await p.waitForSelector('#shopLine svg');
+      await p.waitForSelector('#freshness .sourceList');
       await p.waitForFunction(() => window.resumeGoogle?.length > 0);
       assert(await p.locator('[data-act=sync]').isDisabled());
       await p.click('[data-v=tracking]');
@@ -409,7 +415,19 @@ export async function checkMatchingEditions(p) {
       assert(!await p.evaluate(() => window.repairQueries.some(q => q.includes('2026-11-05'))));
       assert(await p.evaluate(() => window.googleCalls.some((url) => url.includes('runReport'))));
       // When a refresh fails, the old cache must not count as a successful retry.
-      await p.evaluate(() => sessionStorage.setItem('failCachedRefresh', '1'));
+      await p.evaluate(async () => {
+        sessionStorage.setItem('failCachedRefresh', '1');
+        // Simulate the first launch after a previous day's successful update.
+        await new Promise((resolve,reject) => {
+          const req = indexedDB.open('mqx-local-v1');
+          req.onsuccess = () => {
+            const tx = req.result.transaction('cache','readwrite');
+            tx.objectStore('cache').delete('startup-sync-pt-v1');
+            tx.oncomplete = () => { req.result.close(); resolve(); };
+            tx.onabort = () => reject(tx.error);
+          };
+        });
+      });
       await p.reload();
       await p.waitForFunction(() => window.__local?.googleFailed && window.__local.merchantError && !window.__local.auto);
       assert.equal(await p.evaluate(() => window.__local.code), view.code);
@@ -427,7 +445,9 @@ export async function checkMatchingEditions(p) {
         window.googleCalls = [];
         window.dispatchEvent(new Event('online'));
       });
-      await p.waitForFunction(() => !window.__local.auto && !window.__local.error);
+      assert.equal(await p.evaluate(() => window.googleCalls.length), 0);
+      await p.click('[data-act=sync]');
+      await p.waitForFunction(() => !window.__local.auto && !window.__local.googleBusy && !window.__local.error);
       assert(await p.evaluate(() => !window.__local.merchantError && !window.__local.googleFailed &&
         window.googleCalls.some(url => url.endsWith('/query')) && window.googleCalls.some(url => url.includes('/products?'))));
       assert.deepEqual(await dashboard(), view);
@@ -531,6 +551,13 @@ export async function checkMatchingEditions(p) {
       );
       assert.equal(await p.locator('#moreActions,[data-act=save],[data-act=help],[data-v=saved],#top [data-act=connection]').count(), 0, page);
       assert.equal(await p.getByRole('button', { name: '导出 CSV', exact: true }).count(), 0, page);
+      if (page === 'home') {
+        if (await p.locator('#localOptions').count()) {
+          assert.deepEqual(await p.locator('#localOptions button').allTextContents(), ['筛选与显示']);
+          assert.equal(await p.locator('#localOptions [data-act=apiFields]').count(), 0);
+        }
+        if (await p.locator('.home-detail').count()) assert.equal(await p.locator('.home-detail').count(), 1);
+      }
       for (const action of ['dims', 'cols', 'reset', 'apiFields'])
         assert((await p.locator(`#content [data-act="${action}"]`).count()) <= 1, page + ':' + action);
       const snapshot = ['best', 'brands', 'benchmark', 'suggested', 'diagnosis'].includes(page);
@@ -697,6 +724,20 @@ export async function checkMatchingEditions(p) {
         window.restoreFixture = () => local.replaceReport(snapshot);
       });
       await navigate('camp');
+      await p.selectOption('#camp', 'Sample 11');
+      await p.click('[data-act=openGroups]');
+      assert.equal(await p.locator('[data-act=openGroup]').count(), 2);
+      assert.equal(await p.innerText('.kpi[data-v=cost] strong'), '$17.00');
+      await p.locator('tr[data-act=detail]').filter({ hasText: 'Other' }).locator('[data-act=openGroup]').click();
+      assert.equal(await p.inputValue('#adGroup'), 'Other');
+      assert.equal(await p.innerText('.kpi[data-v=cost] strong'), '$5.00');
+      assert.equal(await p.locator('.trend-panel svg').count(), 1);
+      await p.click('.ad-back');
+      assert.equal(await p.locator('[data-act=openGroup]').count(), 2);
+      await p.click('.ad-back');
+      assert.equal(await p.inputValue('#camp'), 'Sample 11');
+      assert.equal(await p.innerText('.kpi[data-v=cost] strong'), '$12.00');
+      await p.selectOption('#camp', '');
       await navigate('hour');
       const body = p.locator('.ad-report .list tbody');
       const dimension = (key) => p.click('[data-act=adDimension][data-v='+key+']');
@@ -759,7 +800,11 @@ export async function checkMatchingEditions(p) {
       for (const [key, label] of [['gender','女性'], ['age','25–34'], ['term','tote <bag>']]) {
         await dimension(key);
         assert.equal(await p.inputValue('#adGroup'), 'Group 11');
-        if (key === 'term') assert.equal(await p.inputValue('#rowSearch'), '');
+        if (key === 'term') {
+          assert.equal(await p.inputValue('#rowSearch'), '女性');
+          await p.fill('#rowSearch', '');
+          await p.waitForSelector('.ad-report tbody');
+        }
         else assert.equal(await p.locator('#rowSearch').count(), 0);
         assert.match(await body.innerText(), /\$12\.00/);
         assert((await p.innerText('.ad-bars')).includes(label));
@@ -785,12 +830,15 @@ export async function checkMatchingEditions(p) {
       await p.evaluate(() => { window.testProductFields = true; });
       await p.click('#getFields');
       await p.waitForSelector('#lines');
-      const expected = ['segments.date','segments.product_item_id','segments.product_brand','segments.product_category_level3',
-        'segments.product_condition','segments.product_custom_attribute0','metrics.cost_micros','metrics.clicks'];
+      const added = ['segments.product_brand', 'segments.product_category_level3',
+        'segments.product_condition', 'segments.product_custom_attribute0'];
+      const dims = ['segments.date','segments.product_item_id'], metrics = ['metrics.cost_micros','metrics.clicks'];
+      const expected = [...dims, ...metrics, ...added];
+      const queryColumns = [...dims, ...added, ...metrics];
       assert.deepEqual(await p.locator('#lines th small').allTextContents(), expected);
-      assert((await p.evaluate(() => window.productQuery)).startsWith(`SELECT ${expected.join(', ')} FROM shopping_performance_view `));
+      assert((await p.evaluate(() => window.productQuery)).startsWith(`SELECT ${queryColumns.join(', ')} FROM shopping_performance_view `));
       assert.deepEqual(await p.locator('#lines tbody td').allTextContents(),
-        ['2027-01-08','BAG-101','Example','手提包','全新','—','3.5','0']);
+        ['2027-01-08','BAG-101','3.5','0','Example','手提包','全新','—']);
       assert.match(await p.innerText('#fieldInfo'), /1 列无返回值/);
       await p.fill('#searchRows','手提包');
       assert.equal(await p.locator('#lines tbody tr').count(), 1);
@@ -809,6 +857,8 @@ export async function checkMatchingEditions(p) {
       await p.click('#selectFields');
       await p.check('#onlyPicked');
       assert.equal(await p.locator('[data-pick]:checked').count(), expected.length);
+      assert.deepEqual(await p.locator('#fieldList [data-pick]').evaluateAll(nodes =>
+        nodes.map(n => [n.dataset.pick, Number(n.parentElement.dataset.order)])), expected.map((k,i) => [k,i+1]));
       await p.click('#selectFields');
       assert.deepEqual(await p.locator('#lines th small').allTextContents(), expected);
       await p.click('[data-act=apiFields]');
@@ -830,6 +880,7 @@ export async function checkMatchingEditions(p) {
       await tick('clicks', 'cards');
       await tab('filters');
       assert.equal(await p.locator('#fl-device,#fl-date,#fl-camp').count(), 0);
+      assert(await p.locator('.picklist select').evaluateAll(nodes => new Set(nodes.map(n => n.offsetWidth)).size === 1));
       await p.selectOption('#fl-adGroup', 'Group 0');
       await p.selectOption('#fl-month', { index: 1 });
       await tab('cards');
@@ -1181,11 +1232,7 @@ export async function checkMatchingEditions(p) {
     assert.deepEqual(await checkedCards(), ['sales', 'buyRate']);
     await p.reload();
     assert.deepEqual(await dashboard(), baseline);
-    assert(await p.evaluate(() => window.googleCalls.some(url => url.includes('/products?')) &&
-      window.googleCalls.some(url => url.endsWith(':runReport')) &&
-      window.googleCalls.some(url => url.endsWith('/query')) &&
-      window.googleCalls.some(url => url.endsWith(':search')) &&
-      window.calls.some(([action]) => action === 'inventory')));
+    assert.equal(await p.evaluate(() => window.googleCalls.length + window.calls.length), 0);
     await p.evaluate(() => { window.calls = []; window.googleCalls = []; });
     await openSales();
     assert.equal(await selectedPeriod(), 'previous');
@@ -1196,7 +1243,7 @@ export async function checkMatchingEditions(p) {
     assert.deepEqual(await checkedCards(), allSales);
     await p.click('[data-v=source]');
     await p.click('[data-act=keys]');
-    // A network reconnect during a dialog must repair the gap once the dialog closes.
+    // A network reconnect and closing the dialog must not repair the gap before a manual update.
     await p.evaluate(async () => {
       await new Promise((resolve, reject) => {
         const open = indexedDB.open('mqx-local-v1');
@@ -1212,6 +1259,8 @@ export async function checkMatchingEditions(p) {
     });
     assert.equal(await p.evaluate(() => window.calls.length), 0);
     await p.click('#dismiss');
+    assert.equal(await p.evaluate(() => window.calls.length + window.googleCalls.length), 0);
+    await p.click('[data-act=sync]');
     await p.waitForFunction(() => window.calls.some(([action]) => action === 'sales') && !window.__local.auto);
     assert.equal(await p.evaluate(() => window.calls.filter(([action]) => action === 'sales').length), 1);
     await p.click('[data-act=keys]');

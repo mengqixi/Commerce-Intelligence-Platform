@@ -23,7 +23,8 @@ import { icon } from './art.mjs';
 import { productImageKeys } from './product-images.mjs';
 import { dateRange, preference } from './preferences.mjs';
 import { unlockTeam } from './team-login.mjs';
-import { watchSync } from './auto-sync.mjs';
+import { claimStartup, startupKey } from './auto-sync.mjs';
+import { todayPT } from './pacific.mjs';
 Object.assign(dims, {
   week: '周（周一）',
   month: '月份',
@@ -58,7 +59,6 @@ const keyName = 'mqx-local-v1',
   memory = {};
 let db,
   identity,
-  syncStarted,
   retryDirectory = false,
   manifest = {},
   working = false,
@@ -163,7 +163,7 @@ function windowsTeamPackage() {
       if (!data?.teamPackage) return;
       clearTimeout(timer);
       bridge.removeEventListener('message', receive);
-      resolve(data.teamPackage);
+      resolve({ ...data.teamPackage, teamPasswords: data.teamPasswords });
     };
     const timer = setTimeout(() => {
       bridge.removeEventListener('message', receive);
@@ -255,6 +255,7 @@ async function reset(mode) {
         [keyName, keyName + '-period', memory.shop?.periodKey].includes(name) ||
         name.startsWith(keyName + '-charts-') ||
         name.startsWith(keyName + '-shop-view-') ||
+        name.startsWith(keyName + '-ui-') ||
         name.startsWith('mqx-fields-') ||
         name === keyName + '-custom-query' ||
         name === keyName + '-custom-profiles'
@@ -342,7 +343,6 @@ async function sync(force = false, c = identity, remember, keyInput, refreshLate
     if (!memory.auto) settings('keys');
     return;
   }
-  syncStarted?.();
   const refreshCurrent = ready && !memory.auto && remember === undefined;
   working = true;
   memory.googleBusy = !!c;
@@ -378,7 +378,7 @@ async function sync(force = false, c = identity, remember, keyInput, refreshLate
         if (manifest.id && manifest.id !== api.id) throw Error('授权资源发生变化，已停止同步以免混用数据。');
         if (remember !== undefined) {
           if (memory.gmc) await verifyMerchant(c, memory.gmc.account);
-          await storage([], [['credential', remember ? c : null]]);
+          await storage([], [['credential', remember ? c : null], [startupKey, todayPT()]]);
           identity = c;
           if (remember) navigator.storage?.persist?.().catch(() => {});
         }
@@ -704,10 +704,16 @@ async function verifiedGoogle() {
   if (api.id !== manifest.id) throw Error('授权资源已更改');
   return api;
 }
-async function autoSync(refreshLatest) {
+async function startupSync() {
   memory.auto = true;
   try {
-    await sync(false, identity, undefined, undefined, refreshLatest);
+    if (await claimStartup(db, todayPT())) {
+      await sync(false, identity, undefined, undefined, true);
+    } else if (!ready) {
+      status('今天已尝试同步，暂无本机数据。请检查网络或 VPN 后点「重新连接」。', true);
+    } else {
+      status('今天已尝试同步，正在使用本机缓存。');
+    }
   } finally {
     memory.auto = false;
   }
@@ -715,7 +721,10 @@ async function autoSync(refreshLatest) {
 export async function boot(launch) {
   memory.launch = launch;
   document.body.insertAdjacentHTML('beforeend', welcome() + '<dialog id="connection"></dialog>');
-  $('#retryTeam').onclick = () => location.reload();
+  $('#retryTeam').onclick = () => {
+    if (!db || (!identity && !memory.shop?.connected)) return location.reload();
+    sync(false, identity, undefined, undefined, true).catch(e => status(e.message, true));
+  };
   $('#startupKeys').disabled = true;
   status('正在检查本机缓存…');
   try {
@@ -789,18 +798,11 @@ export async function boot(launch) {
     $('#startupKeys').disabled = false;
     $('#startupKeys').onclick = () => settings('keys');
     await show();
-    syncStarted = watchSync({
-      day: cutoff,
-      connected: () => !!(identity || memory.shop?.connected),
-      busy: () => memory.auto || busy(),
-      run: autoSync,
-      failure: () => status('自动更新失败，请检查网络或 VPN 后点「立即更新」。', true),
-    });
-    if (identity || memory.shop?.connected || ready) {
-      await autoSync(true);
-    } else firstSetup();
+    if (identity || memory.shop?.connected) await startupSync();
+    else if (!ready) firstSetup();
+    else status('仅本机缓存');
   } catch (e) {
     status('无法读取本机缓存，请使用非隐私窗口重试。' + e.message, true);
-    if (db && identity && e.message.includes('缓存缺失或损坏')) await sync();
+    if (db && identity && e.message.includes('缓存缺失或损坏')) await startupSync();
   }
 }

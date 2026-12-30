@@ -22,8 +22,11 @@ function Read-DesktopResources([string]$Folder) {
 }
 $public = Read-DesktopResources '独立站运营（公开版）'
 $team = Read-DesktopResources '独立站运营'
-if ($public.ContainsKey('team.bin') -or !$team.ContainsKey('team.bin')) { throw 'Invalid authorization packaging.' }
+if ($public.ContainsKey('team.bin') -or $public.ContainsKey('team-passwords.json') -or !$team.ContainsKey('team.bin') -or !$team.ContainsKey('team-passwords.json')) {
+    throw 'Invalid authorization packaging.'
+}
 $team.Remove('team.bin')
+$team.Remove('team-passwords.json')
 if (!$public['index.html'] -or !$public['shopify.json'] -or $public.Count -ne $team.Count) {
     throw 'Resource list mismatch.'
 }

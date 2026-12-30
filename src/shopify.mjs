@@ -2,6 +2,7 @@ import { cutoff, shift, days, ranges, digest } from './google.mjs';
 import { shopView } from './shop-view.mjs';
 import { thumbnailURL } from './product-images.mjs';
 import { dateRange, preference } from './preferences.mjs';
+import { startupKey } from './auto-sync.mjs';
 import { PT as zone, west as pt } from './pacific.mjs';
 
 export function midnight(date) {
@@ -404,7 +405,7 @@ export async function shopify(storage, legacyStart, notify, teamAuth, onHome) {
       const credential = data ? (remember ? await seal(data) : null) : saved;
       cached = refreshLatest && shop.meta?.checked === today && shop.meta.all === next.all;
       const writes = [['shop', next]];
-      if (data) writes.push(['shopAuth', credential]);
+      if (data) writes.push(['shopAuth', credential], [startupKey, today]);
       await storage([], writes);
       shop.meta = next;
       saved = credential;

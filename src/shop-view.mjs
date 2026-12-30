@@ -3,7 +3,7 @@ import { trendOptions, trendPeriod, periodButtons, bindPeriods, periodsOverlap }
 import { trendColor } from './chart-colors.mjs';
 import { icon } from './art.mjs';
 import { thumbnail, productImageButton, prepareProductImage } from './product-images.mjs';
-import { preference } from './preferences.mjs';
+import { preference, pageLength } from './preferences.mjs';
 import { productCodes } from './product-codes.mjs';
 const labels = {
   date: '日期',
@@ -64,7 +64,7 @@ function group(rows, dims, metrics) {
   for (const r of map.values()) for (const k of metrics) r[k] /= 100;
   return [...map.values()];
 }
-export async function shopView(root, s, { dates, from, to }, { esc, chart, draw, period, isCurrent, disposeCharts }) {
+export async function shopView(root, s, { dates, from, to }, { esc, chart, period, isCurrent, disposeCharts }) {
   const page = s.page,
     shop = this,
     range = dates.slice(from, to + 1),
@@ -128,24 +128,32 @@ export async function shopView(root, s, { dates, from, to }, { esc, chart, draw,
         : page === 'home'
           ? ['date', ...metrics]
           : dims.slice(0, 7),
-    sort: page === 'home' ? 'date' : stat ? 'net' : page === 'orders' ? 'time' : 'stock',
-    asc: false,
+    sort: [...dims,...metrics].includes(saved?.sort) ? saved.sort :
+      page === 'home' ? 'date' : stat ? 'net' : page === 'orders' ? 'time' : 'stock',
+    asc: saved?.asc === true,
+    search: typeof saved?.search === 'string' ? saved.search : '',
+    pageSize: pageLength(saved?.pageSize, 50),
     trend: saved?.trend,
     periodMode: saved?.periodMode,
   });
   function remember() {
-    try { localStorage.setItem(prefKey, JSON.stringify({ keys: options.keys, trend: options.trend, periodMode: options.periodMode })); }
+    const { keys, trend, periodMode, sort, asc, search, pageSize } = options;
+    try { localStorage.setItem(prefKey, JSON.stringify({ keys, trend, periodMode, sort, asc, search, pageSize })); }
     catch { notice('显示设置未保存，请检查本机存储空间。'); }
   }
   if (s.openShopFields) {
     options.open = true;
     delete s.openShopFields;
   }
-  const keys = options.keys.filter((k) => [...dims, ...metrics].includes(k)),
-    selected = dims.filter((d) => keys.includes(d)),
-    measures = metrics.filter((m) => keys.includes(m));
+  let keys, selected, measures;
+  function setKeys(pick) {
+    keys = options.keys = [...new Set(pick.filter(k => dims.includes(k) || metrics.includes(k)))];
+    selected = keys.filter(k => dims.includes(k));
+    measures = keys.filter(k => metrics.includes(k));
+  }
+  setKeys(options.keys);
   if (!stat) panel.classList.add('shop-detail');
-  panel.innerHTML = `<div class="shopTools">${stat ? '' : '<h2>' + names[page] + '</h2><div class="grow"></div>'}<input type="search" id="shopFind" placeholder="搜索当前报表" aria-label="搜索当前报表" value="${esc(options.search || '')}"><button id="shopPick">${icon('SlidersHorizontal', 15)}选择字段</button></div><div id="shopFields" hidden>${[...dims, ...metrics].map((k) => `<label><input type="checkbox" value="${k}" ${keys.includes(k) ? 'checked' : ''}>${labels[k]}</label>`).join('')}</div>${missing.length ? `<p class="shopGap">${missing.length} 天未同步（首个缺口 ${missing[0]}），仅展示已读取的日期。${page === 'orders' && !shop.meta.all ? '店铺尚未授予全部历史订单权限。' : ''}</p>` : ''}${page === 'catalog' ? '<input id="shopImageFile" type="file" accept="image/jpeg,image/png,image/webp" hidden>' : ''}<div id="shopRows"></div>`;
+  panel.innerHTML = `<div class="shopTools">${stat ? '' : '<h2>' + names[page] + '</h2><div class="grow"></div>'}<input type="search" id="shopFind" placeholder="搜索当前报表" aria-label="搜索当前报表" value="${esc(options.search || '')}"><button id="shopPick">${icon('SlidersHorizontal', 15)}选择字段</button></div><div id="shopFields" hidden>${[...dims, ...metrics].map((k) => { const order = keys.indexOf(k); return `<label data-order="${order < 0 ? '' : order + 1}"><input type="checkbox" value="${k}" ${order >= 0 ? 'checked' : ''}>${labels[k]}</label>`; }).join('')}</div>${missing.length ? `<p class="shopGap">${missing.length} 天未同步（首个缺口 ${missing[0]}），仅展示已读取的日期。${page === 'orders' && !shop.meta.all ? '店铺尚未授予全部历史订单权限。' : ''}</p>` : ''}${page === 'catalog' ? '<input id="shopImageFile" type="file" accept="image/jpeg,image/png,image/webp" hidden>' : ''}<div id="shopRows"></div>`;
   const $ = (q) => panel.querySelector(q);
   function notice(text) {
     let el = $('.shopNotice');
@@ -162,17 +170,21 @@ export async function shopView(root, s, { dates, from, to }, { esc, chart, draw,
     $('#shopFields').hidden = !options.open;
   };
   $('#shopFields').onchange = (e) => {
-    const pick = [...panel.querySelectorAll('#shopFields input:checked')].map((el) => el.value);
+    const pick = options.keys.filter(k => k !== e.target.value);
+    if (e.target.checked) pick.push(e.target.value);
     if (!validKeys(pick)) {
       e.target.checked = true;
       notice(stat ? '请至少保留一个分组维度和一个指标。' : '请至少保留一列。');
       return;
     }
     options.index = 0;
-    options.keys = pick;
+    setKeys(pick);
+    for (const input of panel.querySelectorAll('#shopFields input'))
+      input.parentElement.dataset.order = keys.indexOf(input.value) + 1 || '';
     options.open = true;
+    $('.shopNotice')?.remove();
     remember();
-    draw();
+    render();
   };
   $('#shopFields').hidden = !options.open;
   let imageTarget = null;
@@ -295,6 +307,7 @@ export async function shopView(root, s, { dates, from, to }, { esc, chart, draw,
     part.mount(list.querySelector('.pager'), (page, size) => {
       options.index = page;
       options.pageSize = size;
+      remember();
       renderTable(sort);
     }, renderRows, page => { options.index = page; });
     list.querySelector('.scroller').scrollLeft = left;
@@ -303,6 +316,7 @@ export async function shopView(root, s, { dates, from, to }, { esc, chart, draw,
         options.asc = b.dataset.order === sort ? !options.asc : false;
         options.index = 0;
         options.sort = b.dataset.order;
+        remember();
         sortTable();
       };
   }
@@ -360,6 +374,7 @@ export async function shopView(root, s, { dates, from, to }, { esc, chart, draw,
   $('#shopFind').oninput = (e) => {
     options.index = 0;
     options.search = e.target.value;
+    remember();
     render();
   };
   render();

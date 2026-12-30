@@ -105,6 +105,10 @@ final class App: NSObject, NSApplicationDelegate, WKUIDelegate, WKNavigationDele
             let deviceKey = UserDefaults.standard.data(forKey:name) ?? SymmetricKey(size:.bits256).withUnsafeBytes { Data($0) }
             if !testing { UserDefaults.standard.set(deviceKey, forKey:name) }
             package["teamPackage"]?["deviceKey"] = deviceKey.base64EncodedString()
+            if let file = Bundle.main.url(forResource:"team-passwords", withExtension:"json"),
+               let passwords = try? String(contentsOf:file, encoding:.utf8) {
+                package["teamPackage"]?["teamPasswords"] = passwords
+            }
             resources = package
             return true
         }
@@ -155,7 +159,7 @@ final class App: NSObject, NSApplicationDelegate, WKUIDelegate, WKNavigationDele
         if !testing {
             window.makeKeyAndOrderFront(nil)
             NSApp.activate(ignoringOtherApps: true)
-            // WKWebView can throttle its own timers while the window is hidden.
+            // Check team session expiry while hidden. This pulse never starts a sync.
             Timer.scheduledTimer(withTimeInterval: 60, repeats: true) { [weak self] _ in
                 self?.web.evaluateJavaScript("window.dispatchEvent(new Event('mqx-sync-tick'))", completionHandler: nil)
             }

@@ -4,7 +4,7 @@ import { productConflict, productNames, productValue } from './product-fields.mj
 import { thumbnail, productImageButton, prepareProductImage } from './product-images.mjs';
 import { analytics, consoleRows, digest, pacific, shift } from './google.mjs';
 import { icon as I } from './art.mjs';
-import { preference } from './preferences.mjs';
+import { preference, pageLength, uiSettings } from './preferences.mjs';
 const escape = (x) =>
   String(x ?? '—').replace(
     /[&<>"']/g,
@@ -233,7 +233,7 @@ export async function fields(root, s, dates, login, storage) {
   const saved = s.customFields || s.picks?.[id] || preference('mqx-fields-' + id);
   const prefs = Array.isArray(saved?.d) && Array.isArray(saved?.m) &&
     [...saved.d, ...saved.m].every((k) => typeof k === 'string')
-    ? { d: [...saved.d], m: [...saved.m] } : null;
+    ? { d: [...new Set(saved.d)], m: [...new Set(saved.m)] } : null;
   const savedColumns = catalog ? [...new Set(prefs?.d.filter((k) => Object.hasOwn(gmc, k)))] : [];
   let d = catalog
     ? savedColumns.length ? savedColumns : ['sku', 'title', 'gcolor', 'price', 'sale', 'availability', 'shopping']
@@ -259,6 +259,11 @@ export async function fields(root, s, dates, login, storage) {
           : s.page === 'placement'
             ? ['metrics.impressions']
             : ['metrics.cost_micros', 'metrics.clicks']);
+  // Queries and cached rows keep dimensions before metrics. Only the UI interleaves them.
+  const selectedKeys = [...d, ...m];
+  const previousOrder = Array.isArray(saved?.order) ? saved.order.filter(k => selectedKeys.includes(k)) : [];
+  const order = [...new Set([...previousOrder, ...selectedKeys])];
+  const selection = () => catalog ? { d: [...d], m: [] } : { d: [...d], m: [...m], order: [...order] };
   const searchBox = (id, text) =>
     `<label class="field-search">${I('Search', 15)}<input type="search" id="${id}" aria-label="${text}" placeholder="${text}"></label>`;
   const sourceBadge = s.page === 'home'
@@ -301,16 +306,23 @@ export async function fields(root, s, dates, login, storage) {
   const panel = root.firstElementChild,
     $ = (k) => panel.querySelector('#' + k);
   window.__local.fresh();
+  const view = uiSettings('fields-' + id);
+  let sortKey = view.saved.sortKey;
+  const rememberView = () => {
+    sortKey = [...d, ...m][sort];
+    view.save({ sortKey, asc, pageSize, search: $('searchRows').value });
+  };
   let meta = {},
     api, columnDraft,
     names = {},
     raw = [],
     idx = 0,
-    pageSize = 20,
+    pageSize = pageLength(view.saved.pageSize, 20),
     chartKeys = new Set(),
-    query = '',
+    query = typeof view.saved.search === 'string' ? view.saved.search.toLowerCase() : '',
     sort = -1,
-    asc = false;
+    asc = view.saved.asc === true;
+  if (typeof view.saved.search === 'string') $('searchRows').value = view.saved.search;
   if (merged) {
     $('adLevel').value = report;
     $('adLevel').onchange = (e) => {
@@ -343,6 +355,7 @@ export async function fields(root, s, dates, login, storage) {
   }
   function paint(preserve = false) {
     const headers = [...d, ...m];
+    const columns = (catalog ? d : order).map(k => headers.indexOf(k));
     const active = raw.filter((r) => !query || r.join(' ').toLowerCase().includes(query) ||
       (product && d.some((_, i) => String(cell(r[i], i)).toLowerCase().includes(query))));
     const range = pagination(active.length, idx, pageSize, preserve && $('lines').querySelector('.scroller'));
@@ -363,7 +376,8 @@ export async function fields(root, s, dates, login, storage) {
     const idColumn = product ? d.indexOf('segments.product_item_id') : -1;
     const renderRows = (start, end) => active.slice(start, end).map((r) => {
         const image = catalog ? `<td class="product-image-cell">${productImageButton(r.product, escape)}</td>` : '';
-        return '<tr>' + image + r.map((v, i) => {
+        return '<tr>' + image + columns.map(i => {
+          const v = r[i];
           const text = cell(v, i);
           const title = text !== v ? `title="${escape(v)}"` : '';
           const bar = peaks.get(i) && v != null && Number.isFinite(Number(v))
@@ -374,17 +388,18 @@ export async function fields(root, s, dates, login, storage) {
         }).join('') + '</tr>';
       }).join('');
     $('lines').innerHTML =
-      `<div class="scroller"><table><thead><tr>${catalog ? '<th>图片</th>' : ''}${headers.map(column).join('')}</tr></thead><tbody>${renderRows(range.start, range.end)}</tbody></table></div><div class="pager"></div>`;
+      `<div class="scroller"><table><thead><tr>${catalog ? '<th>图片</th>' : ''}${columns.map(i => column(headers[i], i)).join('')}</tr></thead><tbody>${renderRows(range.start, range.end)}</tbody></table></div><div class="pager"></div>`;
     range.mount($('lines').querySelector('.pager'), (page, size) => {
       idx = page;
       pageSize = size;
+      rememberView();
       paint();
     }, renderRows, page => { idx = page; });
     if (!catalog) $('lines').querySelector('.pager .grow').before(statusLine);
     const scroller = $('lines').querySelector('.scroller');
     if (product) {
       scroller.classList.add('product-fields');
-      if (idColumn >= 0) scroller.querySelector('thead tr').cells[idColumn].classList.add('pinned-id');
+      if (idColumn >= 0) scroller.querySelector('thead tr').cells[columns.indexOf(idColumn)].classList.add('pinned-id');
     }
     scroller.scrollLeft = scrollLeft;
     for (const b of panel.querySelectorAll('[data-sortcol]'))
@@ -392,6 +407,7 @@ export async function fields(root, s, dates, login, storage) {
         const k = +b.dataset.sortcol;
         asc = k === sort ? !asc : false;
         sort = k;
+        rememberView();
         idx = 0;
         paint();
       };
@@ -409,17 +425,16 @@ export async function fields(root, s, dates, login, storage) {
     let saved;
     try { saved = JSON.parse(localStorage.getItem(barsKey)); } catch {}
     chartKeys = new Set(Array.isArray(saved) ? m.filter((k) => saved.includes(k)) : m.slice(0, 1));
-    query = '';
-    sort = -1;
+    sort = [...d, ...m].indexOf(sortKey);
     const empty = product && raw.length ? [...d, ...m].filter((_, i) =>
       raw.every(r => missing(r[i]))) : [];
     const status = !raw.length ? '当前日期没有记录' : empty.length ? `${empty.length} 列无返回值` : '';
     info(catalog ? '' : [where, status, product ? '' : result.note].filter(Boolean).join(' · '));
     statusLine.title = [empty.map(k => fieldName(k, meta)).join('、'), product && result.note].filter(Boolean).join(' · ');
-    $('searchRows').value = '';
     $('fieldResults').innerHTML = '<div id="lines"></div>';
     $('searchRows').oninput = (e) => {
       query = e.target.value.toLowerCase();
+      rememberView();
       idx = 0;
       paint();
     };
@@ -468,37 +483,44 @@ export async function fields(root, s, dates, login, storage) {
   }
   function updateCount() {
     if (!catalog) {
+      panel.dataset.period = platform === 'Google Ads' && !d.includes('segments.hour') && !regroup() ? 'ads' : 'day';
       $('pickedCount').textContent = d.length + m.length;
+      for (const el of $('fieldList').querySelectorAll('[data-total]')) {
+        const dims = el.dataset.total === 'dims';
+        el.textContent = dims ? `${d.length} / ${meta.dims.length}` : `${m.length} / ${meta.metrics.length}`;
+      }
       return;
     }
     $('getFields').disabled = !columnDraft.length;
     $('pickedCount').textContent = columnDraft.length ? `已选 ${columnDraft.length} / ${meta.dims.length} 列` : '请至少选择一列';
   }
   function show() {
-    panel.dataset.period = platform === 'Google Ads' && !d.includes('segments.hour') && !regroup() ? 'ads' : 'day';
     const q = $('findField').value.trim().toLowerCase();
     const only = $('onlyPicked').checked;
-    updateCount();
-    $('fieldList').innerHTML = [
-      ['维度', meta.dims, catalog ? columnDraft : d],
-      ['指标', meta.metrics, m],
-    ].map(([title, keys, selected]) => {
+    if (catalog && !columnDraft) columnDraft = [...d];
+    const selectedOrder = catalog ? columnDraft : order;
+    const groups = only ? [['', selectedOrder]] : [
+      ['维度', meta.dims],
+      ['指标', meta.metrics],
+    ];
+    $('fieldList').innerHTML = groups.map(([title, keys]) => {
       const visible = keys.filter((k) => {
-        if (only && !selected.includes(k)) return false;
         const label = catalog ? gmc[k] : fieldName(k, meta);
         return !q || k.toLowerCase().includes(q) || label.toLowerCase().includes(q) ||
           label.replace(/[一二三四五]级(?=类目|类型)/g, '').includes(q);
       });
       if (!visible.length) return '';
-      return `${catalog ? '' : `<h3>${I(title === '指标' ? 'ChartBar' : 'Grid2X2', 15)}${title}<small>${selected.length} / ${keys.length}</small></h3>`}
-        <div class="choices">${visible.map((k) =>
-          `<label title="${escape(k)}"><input type="checkbox" data-pick="${escape(k)}" ${selected.includes(k) ? 'checked' : ''}>${fieldPair(k, meta, catalog)}</label>`,
-        ).join('')}</div>`;
+      return `${catalog || only ? '' : `<h3>${I(title === '指标' ? 'ChartBar' : 'Grid2X2', 15)}${title}<small data-total="${title === '指标' ? 'metrics' : 'dims'}"></small></h3>`}
+        <div class="choices">${visible.map(k => {
+          const number = selectedOrder.indexOf(k) + 1;
+          return `<label title="${escape(k)}" data-order="${number || ''}"><input type="checkbox" data-pick="${escape(k)}" ${number ? 'checked' : ''}>${fieldPair(k, meta, catalog)}</label>`;
+        }).join('')}</div>`;
     }).join('') || `<p>${only && !(catalog ? columnDraft.length : d.length + m.length) ? '还没有选中字段' : '没有匹配的字段'}</p>`;
+    updateCount();
   }
   const remember = () => {
     s.picks ??= {};
-    const args = { d: [...d], m: [...m] };
+    const args = selection();
     s.picks[id] = args;
     // A query may finish after switching to another report in the same group.
     if (s.customOrigin && panel.isConnected) s.customFields = args;
@@ -530,7 +552,7 @@ export async function fields(root, s, dates, login, storage) {
       report,
       aud: report === 'age' ? s.aud : undefined,
       reportTitle: s.customReportTitle || resource,
-      fields: { d: [...d], m: [...m] },
+      fields: selection(),
       updatedAt: new Date().toISOString(),
     };
     if (existing >= 0) list.splice(existing, 1);
@@ -545,21 +567,26 @@ export async function fields(root, s, dates, login, storage) {
   });
   $('fieldList').onchange = (e) => {
     const k = e.target.dataset.pick,
-      list = catalog ? columnDraft : meta.dims.includes(k) ? d : m;
-    if (e.target.checked) list.push(k);
-    else list.splice(list.indexOf(k), 1);
-    if (catalog) {
-      if ($('onlyPicked').checked) show();
-      else updateCount();
-      return;
+      list = catalog ? columnDraft : d.includes(k) || meta.dims.includes(k) ? d : m;
+    for (const keys of catalog ? [list] : [list, order]) {
+      const index = keys.indexOf(k);
+      if (e.target.checked && index < 0) keys.push(k);
+      if (!e.target.checked && index >= 0) keys.splice(index, 1);
     }
+    if ($('onlyPicked').checked) show();
+    else {
+      const selected = catalog ? columnDraft : order;
+      for (const input of $('fieldList').querySelectorAll('[data-pick]'))
+        input.parentElement.dataset.order = selected.indexOf(input.dataset.pick) + 1 || '';
+      updateCount();
+    }
+    if (catalog) return;
     remember();
     $('fieldResults').innerHTML = '';
     delete panel.dataset.cutoff;
     window.__local.fresh();
     info(product ? productConflict(d, m) : '');
     edit(true);
-    show();
   };
   $('selectFields').onclick = () => edit(catalog || $('fieldEditor').hidden);
   $('findField').oninput = $('onlyPicked').onchange = () => {
@@ -634,6 +661,7 @@ export async function fields(root, s, dates, login, storage) {
       if (!columnDraft?.length) return;
       sort = columnDraft.indexOf(d[sort]);
       d = columnDraft;
+      rememberView();
       remember();
       refreshCatalog();
       edit(false);

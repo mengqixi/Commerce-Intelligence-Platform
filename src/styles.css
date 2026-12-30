@@ -981,15 +981,44 @@ dialog::backdrop {
   gap: 10px;
   margin: 15px 0;
 }
+dialog:has(.metric-tabs) {
+  max-width: min(650px, 95vw);
+}
 .picklist {
-  grid-template-columns: 1fr 1fr;
-  gap: 14px;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px 20px;
+  margin: 0;
 }
-.picklist label {
-  justify-content: space-between;
+.picklist .filter-item {
+  display: grid;
+  grid-template-columns: 8.25em minmax(0, 1fr);
+  font-size: 13px;
+  align-items: center;
+  gap: 8px;
+  margin: 0;
 }
-.picklist select {
-  max-width: 158px;
+.picklist select:focus {
+  border-color: #75bda9;
+  outline: none;
+  box-shadow: 0 0 0 3px #0f766e14;
+}
+.picklist select:not(:has(option:first-child:checked)) {
+  border-color: #94cbbb;
+  color: var(--g);
+  background: var(--wash);
+}
+.picklist .filter-label {
+  min-width: 0;
+  color: #526e65;
+  font-size: 13px;
+  overflow-wrap: anywhere;
+}
+.picklist .filter-item .select,
+.picklist .filter-item select {
+  width: 100%;
+  min-width: 0;
+  max-width: none;
+  text-overflow: ellipsis;
 }
 .choices label,
 .detail > div {
@@ -1080,6 +1109,34 @@ dialog::backdrop {
 .fields .choices label:focus-within {
   background: #f5faf8;
 }
+.metric-choices label[data-order]:not([data-order=""])::after,
+.fields .choices label[data-order]:not([data-order=""])::after,
+#shopFields label[data-order]:not([data-order=""])::after {
+  content: attr(data-order);
+  flex: none;
+  min-width: 20px;
+  height: 20px;
+  margin-left: auto;
+  padding-inline: 3px;
+  box-sizing: border-box;
+  border-radius: 10px;
+  background: var(--g);
+  color: white;
+  font-size: 11px;
+  line-height: 20px;
+  text-align: center;
+}
+.fields .choices label::after {
+  position: absolute;
+  right: 7px;
+}
+.internal .fields #fieldList .choices {
+  max-height: none;
+  overflow: visible;
+}
+.fields .choices .field-pair b {
+  overflow-wrap: anywhere;
+}
 .fields .choices input {
   position: absolute;
   left: 8px;
@@ -1134,10 +1191,10 @@ dialog::backdrop {
   overflow: visible;
 }
 .catalog-columns .choices label {
-  height: 59px;
+  min-height: 59px;
   border: 1px solid var(--border);
   border-radius: 9px;
-  padding: 6px 24px;
+  padding: 6px 31px;
 }
 .catalog-columns .choices label:has(:checked) {
   background: var(--wash);

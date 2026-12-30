@@ -7,7 +7,7 @@ import { trendOptions, trendPeriod, periodButtons, bindPeriods, periodsOverlap }
 import { shareColor, trendColor } from './chart-colors.mjs';
 import { icon as I, bag } from './art.mjs';
 import { freshness, rawView } from './raw-view.mjs';
-import { preference } from './preferences.mjs';
+import { preference, uiSettings, dateRange, savedRange, pageLength } from './preferences.mjs';
 import {
   createDemoSource,
   total,
@@ -194,7 +194,7 @@ const defaults = () => ({
   mcol: 'device',
   mval: 'roas',
 });
-let state = defaults(),
+let state = { ...defaults(), ...(local ? { page: 'source' } : {}) },
   charts = [],
   ctx,
   rows = [],
@@ -249,7 +249,12 @@ const metricSelect = (id, keys, v) =>
     v,
     '切换指标',
   );
-const label = (k, v) => (['spu', 'sku'].includes(k) ? cat.find((x) => x[k] === v).name + ' ' + v : v);
+const label = (k, v) => {
+  if (!['spu', 'sku'].includes(k)) return v;
+  const item = cat.find(x => x[k] === v);
+  if (!item) return v;
+  return item.name + ' ' + v;
+};
 function toast(msg) {
   const t = $('#toast');
   (mainDialog.open ? mainDialog : document.body).append(t);
@@ -264,13 +269,72 @@ function modal(title, html, action = '', cta = '应用') {
   el.innerHTML = `<div class="mtitle"><h2>${title}</h2>${b('close', I('X'), '', 'ghost')}</div><div class="mbody">${html}</div>${action ? `<div class="mfoot">${b('close', '取消')}${b(action, cta, 'Check', 'primary')}</div>` : ''}`;
   if (!el.open) el.showModal();
 }
+const reportOptions = s => uiSettings('report-' + (s.customOrigin ? 'custom-' : '') + s.page, viewKey);
+const breakdownOptions = s => {
+  const group = !s.customOrigin && Object.keys(breakdowns).find(k => breakdowns[k].includes(s.page));
+  return group ? uiSettings('breakdown-' + group, viewKey) : null;
+};
+const viewFields = ['device', 'camp', 'adGroup', 'ad', 'search', 'sort', 'asc', 'unit', 'pieDim', 'share',
+  'trend', 'adMetric', 'matrix', 'mrow', 'mcol', 'mval', 'chartsOpen', 'shopSource', 'apiSource'];
+const reportPage = s => !['source', 'custom', 'tracking', 'saved'].includes(s.page);
+function rememberReport() {
+  const s = state;
+  if (!local || !reportPage(s) || (history.length && !history.at(-1).adBack)) return;
+  const values = Object.fromEntries(viewFields.map(k => [k, s[k]]));
+  const ok = reportOptions(s).save({ ...values, filters: s.filters, skus: s.skus, pageSize,
+    period: s.period, shopRange: s.shopRange,
+    groupList: s.page === 'camp' && s.dimensions.length === 1 && s.dimensions[0] === 'adGroup' && !s.autoGroup });
+  if (!ok) toast('当前筛选未保存，请检查本机存储空间');
+  breakdownOptions(s)?.save({ camp: s.camp, adGroup: s.adGroup });
+  if (!s.customOrigin && adLevels.includes(s.page)) uiSettings('ad-level').save({ page: s.page });
+}
+function restoreReport(s, keepLevel) {
+  const { saved } = reportOptions(s);
+  const base = defaults();
+  const inherited = keepLevel ? { camp: s.camp, adGroup: s.adGroup, ad: s.ad, device: s.device,
+    filters: s.filters, from: s.from, to: s.to, period: s.period } : null;
+  for (const k of ['device','camp','adGroup','ad','unit','adMetric','mrow','mcol','mval','apiSource'])
+    s[k] = base[k] ?? '';
+  for (const k of viewFields) {
+    if (s.customOrigin && k === 'shopSource') continue;
+    if (typeof saved[k] === (['asc','matrix','chartsOpen','shopSource'].includes(k) ? 'boolean' : 'string'))
+      s[k] = saved[k];
+  }
+  if (!local.shop) s.shopSource = false;
+  if (!['week','month','quarter','year','date'].includes(s.unit)) s.unit = 'date';
+  if (!Object.hasOwn(M, s.adMetric)) s.adMetric = 'imps';
+  if (!Object.hasOwn(M, s.share)) s.share = base.share;
+  if (!Object.hasOwn(M, s.trend)) s.trend = base.trend;
+  if (!adKeys.includes(s.mval)) s.mval = base.mval;
+  if (!Object.hasOwn(D,s.mrow)) s.mrow = base.mrow;
+  if (!Object.hasOwn(D,s.mcol)) s.mcol = base.mcol;
+  if (!['GA4','Google Ads'].includes(s.apiSource)) s.apiSource = '';
+  s.skus = Array.isArray(saved.skus) ? saved.skus.filter(k => typeof k === 'string') : [];
+  s.filters = Object.fromEntries(Object.entries(saved.filters || {}).filter(([k,v]) =>
+    Object.hasOwn(D,k) && typeof v === 'string'));
+  pageSize = pageLength(saved.pageSize, 10);
+  s.shopRange = saved.shopRange;
+  s.period = saved.period;
+  const range = s.period ? dateRange(dates, s.period) : base;
+  s.from = range.from;
+  s.to = range.to;
+  if (inherited) Object.assign(s, inherited);
+  else {
+    const shared = breakdownOptions(s)?.saved;
+    if (typeof shared?.camp === 'string' && typeof shared.adGroup === 'string') {
+      s.camp = shared.camp;
+      s.adGroup = shared.adGroup;
+    }
+  }
+}
 function go(page, configure = false, switchView = false, audience) {
   if (state.customOrigin && !configure) {
     state.shopSource = state.previousShopSource;
     delete state.previousShopSource;
   }
   const s = state;
-  const keepPeriodFilters = switchView && adLevels.includes(s.page) && adLevels.includes(page);
+  const keepPeriodFilters = switchView && ((adLevels.includes(s.page) && adLevels.includes(page)) ||
+    Object.values(breakdowns).some(group => group.includes(s.page) && group.includes(page)));
   history = [];
   if (s.page !== page && !(switchView && page === 'ad')) s.ad = '';
   s.page = page;
@@ -321,6 +385,7 @@ function go(page, configure = false, switchView = false, audience) {
     s.asc = page === 'hour';
   }
   if (local) {
+    if (reportPage(s)) restoreReport(s, keepPeriodFilters);
     const prefs = chartPrefs();
     if (page === 'age') {
       if (!audience && !configure && prefs?.aud === 'gender') s.aud = 'gender';
@@ -328,6 +393,7 @@ function go(page, configure = false, switchView = false, audience) {
     }
     // Explicitly choosing the series level overrides a saved group split for this visit only.
     s.restoreDims = switchView && page === 'camp' && prefs?.dims?.includes('adGroup') ? ['camp'] : prefs?.dims;
+    if (page === 'camp' && !switchView && reportOptions(s).saved.groupList) s.restoreDims = ['adGroup'];
     if (page === 'age' && s.restoreDims?.some((k) => k === 'age' || k === 'gender'))
       s.restoreDims = s.restoreDims.map((k) => k === 'age' || k === 'gender' ? s.aud : k);
   }
@@ -389,7 +455,12 @@ function query() {
   // Apply saved grouping once on entry, before choosing the campaign or group table.
   if (Array.isArray(s.restoreDims)) {
     const valid = uniq(s.restoreDims.filter((k) => dimensions.includes(k)));
-    if (valid.length) setGrouping(s, valid);
+    if (valid.length) {
+      const { unit, pieDim } = s;
+      setGrouping(s, valid);
+      if (unit) s.unit = unit;
+      if (dimensions.includes(pieDim)) s.pieDim = pieDim;
+    }
     delete s.restoreDims;
   }
   const base = merged ? db.reports.camp : home ? overviewRows : site ? db.site : series ? db.reports[key] : db.ads;
@@ -412,19 +483,27 @@ function query() {
   // A campaign may have no ad_group rows. Never sum both levels together.
   const grouped = merged && !!(p === 'adGroup' || activeGroup || s.dimensions.includes('adGroup') || s.filters.adGroup);
   const data = grouped ? groupRows : breakdown ? breakdownRows(db.reports, key, activeGroup) : base;
-  const valid = data.filter(
-    (r) =>
-      (!hasProduct || !s.skus.length || s.skus.includes(r.sku)) &&
-      (!hasDevice || !s.device || s.device === r.device) &&
-      (site || !activeCamp || r.camp === activeCamp) &&
-      (!activeGroup || r.adGroup === activeGroup) &&
-      (p !== 'ad' || !s.ad || s.ad === r.ad) &&
-      (!s.search || !searchable(p) || String(r[key] ?? '').toLowerCase().includes(s.search.toLowerCase())) &&
-      Object.entries(s.filters).every(([k, v]) => r[k] === v),
-  );
+  const matchesScope = (r) =>
+    (!hasProduct || !s.skus.length || s.skus.includes(r.sku)) &&
+    (!hasDevice || !s.device || s.device === r.device) &&
+    (site || !activeCamp || r.camp === activeCamp) &&
+    (!s.search || !searchable(p) || String(r[key] ?? '').toLowerCase().includes(s.search.toLowerCase()));
+  const matches = (r) =>
+    matchesScope(r) &&
+    (!activeGroup || r.adGroup === activeGroup) &&
+    (p !== 'ad' || !s.ad || s.ad === r.ad) &&
+    Object.entries(s.filters).every(([k, v]) => r[k] === v);
+  const valid = data.filter(matches);
+  const inPeriod = r => r.date >= dates[s.from] && r.date <= dates[s.to];
+  // Group rows only determine availability here. Campaign totals still use the campaign report.
+  const groupCampaigns = new Set();
+  if (merged && !grouped && s.dimensions.length === 1 && s.dimensions[0] === 'camp') {
+    for (const r of groupRows)
+      if (r.adGroup && r.adGroup !== '未提供广告组' && inPeriod(r) && matches(r)) groupCampaigns.add(r.camp);
+  }
   const len = s.to - s.from + 1,
     prevStart = s.from - len,
-    active = valid.filter((r) => r.date >= dates[s.from] && r.date <= dates[s.to]),
+    active = valid.filter(inPeriod),
     prev =
       (local || s.compare) && prevStart >= 0
         ? valid.filter((r) => r.date >= dates[prevStart] && r.date < dates[s.from])
@@ -450,12 +529,23 @@ function query() {
     merged,
     performance,
     grouped,
+    groupCampaigns,
     active,
     prev,
     len,
     prevStart,
     a: total(active),
     z: total(prev),
+    filterRows(group, dims, listingGroups = false) {
+      // Exclude the comparison period. Use the draft level without changing the live report.
+      const needGroups = listingGroups || !!group;
+      const source = merged
+        ? (p === 'adGroup' || needGroups || dims.includes('adGroup') ? groupRows : base)
+        : breakdown ? breakdownRows(db.reports, key, needGroups) : base;
+      return source.filter(r => inPeriod(r) && matchesScope(r) && (!group || group === r.adGroup) &&
+        (!s.filters.camp || r.camp === s.filters.camp) &&
+        (listingGroups || p !== 'ad' || group !== activeGroup || !s.ad || s.ad === r.ad));
+    },
     data,
   };
 }
@@ -615,7 +705,7 @@ function filterBar() {
    Object.keys(s.filters).length
      ? `<div class="chips">已筛选 ${Object.entries(s.filters)
          .map(([k, v]) => b('unfilter', `${D[k]} · ${esc(v)} ${I('X', 13)}`, '', 'sm', k))
-         .join('')}${history.length ? b('back', '返回上层', 'ArrowLeft', 'ghost') : ''}</div>`
+         .join('')}${history.length && !history.at(-1).adBack ? b('back', '返回上层', 'ArrowLeft', 'ghost') : ''}</div>`
      : ''
  }`;
 }
@@ -994,10 +1084,27 @@ function reportValues(a) {
       )
       .join('');
 }
+function adBackButton() {
+  const title = history.at(-1)?.adBack;
+  return title ? b('back', title, 'ArrowLeft', 'ghost sm ad-back') : '';
+}
+function reportCell(row, index, key, value) {
+  const html = cell(key, value, row.items);
+  if (!ctx.merged || state.dimensions.length !== 1) return html;
+  let link;
+  if (key === 'camp' && !ctx.grouped) {
+    link = ctx.groupCampaigns.has(value)
+      ? b('openGroups', '查看广告组', 'Layers', 'ad-link', index)
+      : '<small class="no-groups">暂无广告组明细</small>';
+  } else if (key === 'adGroup' && !ctx.activeGroup && value && value !== '未提供广告组') {
+    link = b('openGroup', '查看该组', 'ChartSpline', 'ad-link', index);
+  } else return html;
+  return `<div class="ad-entry">${html}${link}</div>`;
+}
 function reportRows(start, end) {
   const s = state;
   return rows.slice(start, end).map((r, i) =>
-    `<tr tabindex="0" data-act="detail" data-v="${start + i}">${r.labels.map((v, j) => `<td>${cell(s.dimensions[j], v, r.items)}</td>`).join('')}${reportValues(r.a)}<td>${I('ChevronRight', 16)}</td></tr>`
+    `<tr tabindex="0" data-act="detail" data-v="${start + i}">${r.labels.map((v, j) => `<td>${reportCell(r, start + i, s.dimensions[j], v)}</td>`).join('')}${reportValues(r.a)}<td>${I('ChevronRight', 16)}</td></tr>`
   ).join('');
 }
 function bindReportPager() {
@@ -1006,6 +1113,7 @@ function bindReportPager() {
   pagination(rows.length, pageNo, pageSize).mount(footer, (page, size) => {
     pageNo = page;
     pageSize = size;
+    rememberReport();
     refreshTable(false);
   }, reportRows, page => { pageNo = page; });
 }
@@ -1047,8 +1155,10 @@ function table(reuse = false, sort = true) {
   const header = [...s.dimensions, ...s.cols],
     isOverview = s.page === 'home';
   const quickLevels = !isAccount(s.page) && ['home', 'sales', 'product', 'site'].includes(s.page);
-  const heading = x.breakdown ? '' : `<div class="boxhead"><h2>${isOverview ? (live ? '经营明细' : '商品表现') : pagesTitle()}</h2>${quickLevels ? productLevels(local && s.page === 'product') : ''}<div class="grow"></div>${local ? '' : b('filter', '筛选', 'ListFilter', 'sm') + b('dims', '维度', 'Grid2X2', 'sm') + b('cols', '指标', 'SlidersHorizontal', 'sm')}</div>`;
-  return `<section class="list">${heading}
+  const context = x.merged && x.grouped && x.activeCamp
+    ? `<span class="ad-context" title="${esc(x.activeCamp)}">${esc(x.activeCamp)}</span>` : '';
+  const heading = x.breakdown ? '' : `<div class="boxhead"><h2>${isOverview ? (live ? '经营明细' : '商品表现') : pagesTitle()}</h2>${context}${quickLevels ? productLevels(local && s.page === 'product') : ''}<div class="grow"></div>${local ? adBackButton() : b('filter', '筛选', 'ListFilter', 'sm') + b('dims', '维度', 'Grid2X2', 'sm') + b('cols', '指标', 'SlidersHorizontal', 'sm')}</div>`;
+  return `<section class="list${isOverview ? ' home-detail' : ''}">${heading}
  ${s.page === 'pivot' || s.dimensions.length > 1 ? `<div class="dimrow">分组顺序 ${s.dimensions.map((k) => `<span>${D[k]}</span>`).join(I('ChevronRight', 13))}</div>` : ''}
  <div class="scroller"><table><thead><tr>${header.map((k) => `<th aria-sort="${k !== s.sort ? 'none' : s.asc ? 'ascending' : 'descending'}"><button data-act="sort" data-v="${k}">${D[k] || M[k]} ${k === s.sort ? (s.asc ? '↑' : '↓') : I('ArrowUpDown', 12)}</button></th>`).join('')}<th>详情</th></tr></thead><tbody>${reportRows(range.start, range.end)}<tr class="total"><td colspan="${s.dimensions.length}">合计</td>${reportValues(x.a)}<td></td></tr></tbody></table></div><div class="pager" id="reportPager"></div></section>`;
 }
@@ -1342,6 +1452,8 @@ function draw(retain = false) {
   const retainShop = retain && usingShop() && local.shop.meta && $('#content > .shopPanel');
   if (!retainShop) disposeCharts();
   if (!retain) pageNo = 0;
+  if (local && (usingShop() || state.apiFields || state.page === 'catalog' || local.reports[state.page]))
+    rememberReport();
   const navScroll = $('#side').scrollTop;
   shell();
   $('#side').scrollTop = navScroll;
@@ -1400,6 +1512,7 @@ function draw(retain = false) {
     ctx = query();
   }
   loadMetrics(ctx);
+  rememberReport();
   const expanded = ctx.home || state.chartsOpen;
   const area = expanded ? chartArea() : null;
   const product = local && ['product', 'pivot'].includes(state.page);
@@ -1409,7 +1522,7 @@ function draw(retain = false) {
 
   $('#content').innerHTML =
     (local
-      ? `<div id="localOptions">${b('cols', '筛选与显示', 'SlidersHorizontal', 'sm')}${b('apiFields', 'API 字段', 'Database', 'sm')}</div>`
+      ? `<div id="localOptions">${b('cols', '筛选与显示', 'SlidersHorizontal', 'sm')}${state.page === 'home' ? '' : b('apiFields', 'API 字段', 'Database', 'sm')}</div>`
       : '') +
     filterBar() +
     (ctx.breakdown ? adReport(area) : ctx.active.length
@@ -1417,6 +1530,8 @@ function draw(retain = false) {
       : local && ctx.only ? placementSummary()
       : `<section class="empty">${I('Search', 32)}<h2>没有匹配的记录</h2><p>${live ? state.page === 'ad' ? '可切换广告组或查看广告系列。' : ctx.only ? '所选范围没有 PMax 展示位置记录，此报表仅提供展示量。' : '请调整筛选条件或扩大日期范围。' : '当前样本不包含所选组合，试试其他商品、系列或日期。'}</p>${live && (state.from || state.to < dates.length - 1) ? b('allDates', '查看全部日期', 'CalendarDays', 'date-action') : ''}</section>`);
   bindReportPager();
+  if (!ctx.active.length && ctx.merged && history.at(-1)?.adBack)
+    $('#content .empty').insertAdjacentHTML('beforeend', adBackButton());
   if (ctx.active.length) area?.paint();
   else rows = [];
 }
@@ -1460,11 +1575,30 @@ function filterList(filters) {
   }
   if (searchable(state.page)) excluded.add(state.page);
   const keys = ctx.dimensions.filter((k) => !excluded.has(k));
-  const group = ctx.groupFilter && !ctx.only
-    ? `<label>广告组 ${groupSelect(ctx.availGroups, metricDraft.adGroup, 'fl-adGroup')}</label>` : '';
+  const groupKey = local ? metricDraft.adGroup : '';
+  const source = local ? ctx.filterRows(groupKey, metricDraft.dims) : ctx.data;
+  let group = '';
+  if (ctx.groupFilter && !ctx.only) {
+    const candidates = ctx.filterRows('', metricDraft.dims, true);
+    const { availGroups } = adOptions([candidates], ctx.activeCamp, groupKey);
+    group = `<label class="filter-item"><span class="filter-label">广告组</span>${groupSelect(availGroups, groupKey, 'fl-adGroup')}</label>`;
+  }
+  const styles = new Map();
+  if (local && keys.includes('spu')) {
+    for (const p of cat) {
+      const spu = codes(p.sku).spu;
+      if (!styles.has(p.spu)) styles.set(p.spu, { code: spu, name: p.name });
+      else if (styles.get(p.spu).code !== spu) styles.get(p.spu).code = '';
+    }
+  }
   return `<div class="picklist">${group}${keys.map((k) => {
-    const choices = uniq(ctx.data.map((r) => r[k]).filter((v) => v != null && v !== ''));
-    return `<label>${D[k]} ${sel('fl-' + k, [['', '不限'], ...choices.map((v) => [v, label(k, v)])], filters[k], D[k])}</label>`;
+    const choices = uniq(source.map(r => r[k]).filter(v => v != null && v !== ''));
+    const options = choices.map(v => {
+      const style = k === 'spu' && styles.get(v);
+      return [v, style ? [style.code || v, style.name].filter(Boolean).join(' · ') : label(k, v)];
+    });
+    if (filters[k] && !choices.includes(filters[k])) options.unshift([filters[k], filters[k] + '（当前无数据）']);
+    return `<label class="filter-item"><span class="filter-label">${D[k]}</span>${sel('fl-' + k, [['', '不限'], ...options], filters[k], D[k])}</label>`;
   }).join('')}</div>`;
 }
 function metricChoices(tab, selected) {
@@ -1473,7 +1607,8 @@ function metricChoices(tab, selected) {
   return `<div class="choices metric-choices">${keys.map((k) => {
     const name = dims ? D[k] : metricNames[k] || M[k];
     const label = name.replace(/ (ROAS|CPC|CPA|CPM)$/, ' <small>$1</small>');
-    return `<label><input type="checkbox" data-target="${tab}" data-field="${k}" ${selected.includes(k) ? 'checked' : ''}><span>${label}</span></label>`;
+    const order = selected.indexOf(k);
+    return `<label data-order="${order < 0 ? '' : order + 1}"><input type="checkbox" data-target="${tab}" data-field="${k}" ${order >= 0 ? 'checked' : ''}><span>${label}</span></label>`;
   }).join('')}</div>`;
 }
 function metricDialog(tab, values = { cards: [...ctx.cards], trends: [...ctx.trends], cols: [...ctx.cols], dims: [...state.dimensions], filters: { ...state.filters }, adGroup: ctx.activeGroup }) {
@@ -1483,7 +1618,10 @@ function metricDialog(tab, values = { cards: [...ctx.cards], trends: [...ctx.tre
     `<button data-act="metricTab" data-v="${key}" aria-pressed="${key === tab}">${I(icon, 15)}${title}</button>`).join('')}</div>`;
   const body = tab === 'filters' ? filterList(values.filters) : metricChoices(tab, values[tab]);
   modal('筛选与显示', controls + body, 'metricApply');
-  if (tab !== 'filters') showChoiceOrder(values[tab]);
+  if (tab === 'filters') {
+    for (const select of mainDialog.querySelectorAll('.picklist select'))
+      select.title = select.selectedOptions[0]?.textContent || '';
+  }
 }
 function showChoiceOrder(selected) {
   for (const input of mainDialog.querySelectorAll('[data-target]')) {
@@ -1706,6 +1844,10 @@ function act(a, v) {
     case 'nav':
       document.body.classList.remove('expanded');
       window.scrollTo(0, 0);
+      if (local && v === 'camp' && !adLevels.includes(s.page)) {
+        const level = uiSettings('ad-level').saved.page;
+        if (adLevels.includes(level)) return go(level);
+      }
       return go(v);
     case 'toggle':
       document.body.classList.toggle(window.innerWidth <= 1120 ? 'expanded' : 'slim');
@@ -1769,6 +1911,28 @@ function act(a, v) {
     case 'cols':
       if (local) return metricDialog(ctx.only || a === 'dims' ? 'dims' : 'cards');
       return options(a);
+    case 'openGroups':
+    case 'openGroup': {
+      const campaign = a === 'openGroups';
+      const row = rows[+v];
+      if (!ctx.merged || !row) return;
+      const [value] = row.labels;
+      history.push({
+        adBack: campaign ? '返回系列' : '返回广告组', row: +v,
+        state: JSON.stringify(s),
+      });
+      if (campaign) s.camp = value;
+      s.adGroup = campaign ? '' : value;
+      s.ad = '';
+      s.autoGroup = false;
+      s.dimensions = ['adGroup'];
+      s.pieDim = 'adGroup';
+      if (!campaign) s.chartsOpen = true;
+      draw();
+      if (campaign) $('#content .list')?.scrollIntoView({ block: 'start' });
+      else window.scrollTo(0, 0);
+      return;
+    }
     case 'detail':
       return detail(+v);
     case 'help':
@@ -1807,7 +1971,7 @@ function act(a, v) {
         t = dates.indexOf($('#to').value);
       if (f < 0 || t < f) return toast('请选择数据范围内有效的起止日期');
       if (usingShop()) {
-        s.shopRange = { from: dates[f], to: dates[t] };
+        s.shopRange = savedRange(dates, f, t);
         if ($('#defaultPeriod').checked) {
           const period =
             t === dates.length - 1 ? (f === 0 ? { all: true } : { last: t - f + 1 }) : s.shopRange;
@@ -1825,16 +1989,19 @@ function act(a, v) {
       }
       s.from = f;
       s.to = t;
+      if (local) s.period = savedRange(dates, f, t);
       break;
     }
     case 'reset': {
       if (local) {
         try { localStorage.removeItem(chartKey()); } catch {}
+        reportOptions(s).clear();
+        breakdownOptions(s)?.clear();
       }
       const p = s.page;
       state = defaults();
       if (local) Object.assign(state, { shopSource: s.shopSource, shopRange: s.shopRange, from: s.from, to: s.to });
-      if (ctx?.breakdown) return go(p, false, true, s.aud);
+      if (ctx?.breakdown) return go(p, false, false, s.aud);
       return go(p);
     }
     case 'save':
@@ -1941,21 +2108,35 @@ function act(a, v) {
       history = [];
       break;
     case 'cell':
-      history.push(JSON.stringify(s));
+      history.push({ state: JSON.stringify(s) });
       [s.filters.weekday, s.filters.hour] = v.split('|');
       s.dimensions = ['camp'];
       break;
     case 'drill':
-      history.push(JSON.stringify(s));
+      history.push({ state: JSON.stringify(s) });
       s.dimensions.forEach((k, i) => (s.filters[k] = draft.labels[i]));
       s.autoGroup = false;
       s.dimensions = [v];
       s.sort = s.cols[0];
       s.asc = false;
       break;
-    case 'back':
-      state = JSON.parse(history.pop());
+    case 'back': {
+      const previous = history.pop();
+      if (!previous) return;
+      state = JSON.parse(previous.state);
+      if (previous.adBack) {
+        state.from = s.from;
+        state.to = s.to;
+        pageNo = Math.floor(previous.row / pageSize);
+        draw(true);
+        $('#content .list')?.scrollIntoView({ block: 'start' });
+        const link = $('#content .ad-link[data-v="' + previous.row + '"]');
+        link?.focus({ preventScroll: true });
+        link?.scrollIntoView({ block: 'nearest' });
+        return;
+      }
       break;
+    }
     case 'dimApply':
     case 'colApply':
       if (!draft.length) return toast('至少选择一项');
@@ -1980,6 +2161,7 @@ function act(a, v) {
       s.asc = s.sort === v ? !s.asc : v in D;
       s.sort = v;
       pageNo = 0;
+      rememberReport();
       return refreshTable(true);
     default:
       return;
@@ -2012,6 +2194,10 @@ document.addEventListener('keydown', (e) => {
 document.addEventListener('compositionend', (e) => {
   if (local && e.target.id === 'rowSearch') {
     clearTimeout(searchTimer);
+    if (!e.isComposing && !history.length) {
+      const options = reportOptions(state);
+      options.save({ ...options.saved, search: e.target.value.trim() });
+    }
     searchTimer = setTimeout(() => searchRows(e.target), 180);
   }
 });
@@ -2029,8 +2215,11 @@ document.addEventListener('change', (e) => {
     const key = id.slice(3);
     if (key === 'adGroup') {
       metricDraft.adGroup = value;
+      metricDialog('filters', metricDraft);
+      $('#fl-adGroup').focus({ preventScroll: true });
       return;
     }
+    el.title = el.selectedOptions[0]?.textContent || '';
     if (value) metricDraft.filters[key] = value;
     else delete metricDraft.filters[key];
     return;
@@ -2104,5 +2293,5 @@ function resize() {
   });
 }
 window.addEventListener('resize', resize);
-state.restoreDims = chartPrefs()?.dims;
+if (!local) state.restoreDims = chartPrefs()?.dims;
 draw();

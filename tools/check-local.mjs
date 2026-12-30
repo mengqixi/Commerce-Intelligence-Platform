@@ -482,64 +482,26 @@ for (const engine of [chromium, webkit]) {
       buffer: Buffer.from('{"token_uri":"https://example.invalid/"}'),
     });
     await p.locator('.problem').waitFor();
-    // Exercise the scheduling source separately, including a suspended timer after sleep.
-    const timer = await browser.newPage();
-    await timer.goto('about:blank');
-    const schedule = readFileSync('src/auto-sync.mjs', 'utf8').replace('export function watchSync', 'function watchSync');
-    await timer.addScriptTag({ content: schedule });
-    const events = await timer.evaluate(async () => {
-      const seen = [];
-      let now = 0, pulse, connected = true, busy = false, online = true, phase;
-      Date.now = () => now;
-      Object.defineProperty(navigator, 'onLine', { get: () => online });
-      window.setInterval = (fn, delay) => {
-        if (delay !== 60000) throw Error('Unexpected sync check interval');
-        pulse = fn;
-      };
-      const started = watchSync({
-        day: () => 'same-day',
-        connected: () => connected,
-        busy: () => busy,
-        run: () => {
-          started();
-          seen.push(phase);
-          if (phase === 'wake') throw Error('offline');
-        },
-        failure: () => seen.push('failed'),
+    // The startup claim must be atomic even if two windows share the same cache.
+    const schedule = readFileSync('src/auto-sync.mjs', 'utf8').replaceAll('export ', '');
+    await p.addScriptTag({ content: '(() => {' + schedule + '; window.claimTest = claimStartup;})();' });
+    const attempts = await p.evaluate(async () => {
+      const db = await new Promise((resolve, reject) => {
+        const r = indexedDB.open('daily-check', 1);
+        r.onupgradeneeded = () => r.result.createObjectStore('cache');
+        r.onsuccess = () => resolve(r.result);
+        r.onerror = () => reject(r.error);
       });
-      started();
-      now += 4 * 3600000;
-      phase = 'blocked';
-      busy = true;
-      await pulse();
-      busy = false;
-      connected = false;
-      await pulse();
-      connected = true;
-      online = false;
-      await pulse();
-      online = true;
-      const dialog = document.body.appendChild(document.createElement('dialog'));
-      dialog.showModal();
-      await pulse();
-      dialog.remove();
-      phase = 'wake';
-      await pulse();
-      phase = 'duplicate';
-      await pulse();
-      phase = 'retry';
-      window.dispatchEvent(new Event('online'));
-      await pulse();
-      now += 3600000;
-      phase = 'locked';
-      window.addEventListener('mqx-before-sync', e => e.preventDefault(), { once: true });
-      await pulse();
-      return seen;
+      const claim = day => window.claimTest(db, day);
+      const first = await Promise.all([claim('2026-12-31'), claim('2026-12-31')]);
+      const next = await claim('2027-01-01');
+      const repeat = await claim('2027-01-01');
+      db.close();
+      return [...first, next, repeat];
     });
-    assert.deepEqual(events, ['wake', 'failed', 'retry']);
-    await timer.close();
+    assert.deepEqual(attempts, [true, false, true, false]);
     assert.deepEqual(errors, []);
-    console.log(engine.name(), 'PASS local startup, invalid file rejection, no network, sleep, sync guards, retry');
+    console.log(engine.name(), 'PASS local startup, invalid file rejection, no network, atomic daily claim and rollover');
   } finally {
     await browser.close();
   }

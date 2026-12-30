@@ -1,4 +1,5 @@
 import { pagination } from './pagination.mjs';
+import { uiSettings, pageLength } from './preferences.mjs';
 import { thumbnail } from './product-images.mjs';
 import { analytics, deviceLabel, merchantAccount, digest, shift, cutoff } from './google.mjs';
 import { icon as I } from './art.mjs';
@@ -237,6 +238,7 @@ export async function readInsight(page, from, to, credential, account, login, st
   if (saved) options.onCached?.(saved);
   const pending = options.pending;
   if (pending?.has(key)) return pending.get(key);
+  if (options.cacheOnly) return saved || { rows: [], uncached: true };
   if (!refresh && saved && (!spec.snapshot || saved.day === day)) return saved;
   async function request() {
     let result;
@@ -319,11 +321,16 @@ export function insightView(root, page, from, to, local, esc) {
   panel.dataset.range = from + '|' + to;
   local.fresh();
   const deviceColumn = keys.indexOf('deviceCategory');
+  const view = uiSettings('insight-' + page);
+  if (typeof view.saved.search === 'string') search.value = view.saved.search;
   let rows = [],
     index = 0,
-    pageSize = 25,
-    sort = -1,
-    direction = 1;
+    pageSize = pageLength(view.saved.pageSize, 25),
+    sort = keys.indexOf(view.saved.sort),
+    direction = view.saved.direction === -1 ? -1 : 1;
+  function remember() {
+    view.save({ search: search.value, sort: keys[sort], direction, pageSize });
+  }
   function format(v, i) {
     if (v == null) return '—';
     if (i === deviceColumn) return deviceLabel(v, v);
@@ -356,6 +363,7 @@ export function insightView(root, page, from, to, local, esc) {
     range.mount(pager, (page, size) => {
       index = page;
       pageSize = size;
+      remember();
       paint();
     }, renderRows, page => { index = page; });
   }
@@ -365,16 +373,25 @@ export function insightView(root, page, from, to, local, esc) {
     const i = +b.dataset.column;
     direction = sort === i ? -direction : 1;
     sort = i;
+    remember();
     index = 0;
     paint();
   };
   search.oninput = () => {
+    remember();
     index = 0;
     paint();
   };
   const pending = new Map(), results = new Map();
   function show(id, result) {
     if (!panel.isConnected) return;
+    if (result.uncached) {
+      if (!results.size) {
+        search.hidden = true;
+        note.textContent = '当前范围暂无缓存，请点「立即更新」。';
+      }
+      return;
+    }
     results.set(id, result);
     if (prices) {
       rows = priceRows(...pricing.map((key) => results.get(key)));
@@ -405,7 +422,11 @@ export function insightView(root, page, from, to, local, esc) {
     local.fresh();
   }
   function load(id, refresh, shared = {}) {
-    if (pending.has(id)) return pending.get(id);
+    if (pending.has(id)) {
+      const existing = pending.get(id);
+      if (existing.cacheOnly && !shared.cacheOnly) return existing.then(() => load(id, refresh, shared));
+      return existing;
+    }
     panel.dataset.loading = 'true';
     const timer = setTimeout(() => {
       if (!panel.dataset.cutoff && panel.isConnected) note.textContent = '首次同步中…';
@@ -434,9 +455,10 @@ export function insightView(root, page, from, to, local, esc) {
       pending.delete(id);
       if (!pending.size) delete panel.dataset.loading;
     });
+    loading.cacheOnly = shared.cacheOnly;
     pending.set(id, loading);
     return loading;
   }
   local.activeInsight = { page, pages, load };
-  for (const id of pages) load(id, false);
+  for (const id of pages) load(id, false, { cacheOnly: true });
 }

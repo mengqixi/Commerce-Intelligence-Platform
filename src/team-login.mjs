@@ -12,6 +12,29 @@ const derive = async (password, salt) => {
     { name: 'PBKDF2', hash: 'SHA-256', salt, iterations: 600000 }, source, 256));
 };
 const passwordRecord = salt => `${passwordName}-${encode(salt)}`;
+function rotationPassword(teamPasswords, now = new Date()) {
+  if (!teamPasswords?.passwords?.length) return '';
+  const start = String(teamPasswords.startMonth || '').match(/^(\d{4})-(\d{2})$/);
+  if (!start) return '';
+  const year = now.getFullYear();
+  const monthNumber = now.getMonth() + 1;
+  const month = (year - Number(start[1])) * 12 + monthNumber - Number(start[2]);
+  const monthKey = `${year}-${String(monthNumber).padStart(2, '0')}`;
+  const explicit = teamPasswords.passwords.find(item =>
+    item && typeof item === 'object' && item.month === monthKey && typeof item.password === 'string');
+  if (explicit?.password) return explicit.password;
+  const legacy = teamPasswords.passwords[Math.max(0, month)];
+  return (typeof legacy === 'string' ? legacy : legacy?.password) || teamPasswords.fallback || '';
+}
+function parseTeamPasswords(value) {
+  if (!value) return null;
+  try {
+    const parsed = typeof value === 'string' ? JSON.parse(value) : value;
+    return parsed && Array.isArray(parsed.passwords) ? parsed : null;
+  } catch {
+    return null;
+  }
+}
 const readPasswordRecord = salt => {
   try {
     const record = JSON.parse(localStorage.getItem(passwordRecord(salt)));
@@ -47,7 +70,7 @@ async function savePassword(raw, password, packageSalt) {
   }
 }
 
-async function promptLogin(openBox, salt) {
+async function promptLogin(openBox, salt, teamPasswords) {
   const section = document.querySelector('#welcome section');
   const original = [...section.children];
   return new Promise(resolve => {
@@ -86,8 +109,20 @@ async function promptLogin(openBox, salt) {
             }
             buffer = await openBox(raw);
           } else {
-            raw = await derive(password, salt);
-            buffer = await openBox(raw);
+            const candidates = [rotationPassword(teamPasswords), teamPasswords?.fallback, password]
+              .filter(Boolean)
+              .filter((value, index, all) => all.indexOf(value) === index);
+            for (const candidate of candidates) {
+              raw = await derive(candidate, salt);
+              try {
+                buffer = await openBox(raw);
+                break;
+              } catch {
+                raw.fill(0);
+                raw = null;
+              }
+            }
+            if (!buffer) throw Error('invalid password');
           }
           section.replaceChildren(...original);
           resolve({ raw, buffer });
@@ -137,9 +172,21 @@ async function promptLogin(openBox, salt) {
         master.value = next.value = confirm.value = '';
         let raw, verified = false;
         try {
-          raw = await derive(password, salt);
-          await openBox(raw);
-          verified = true;
+          const candidates = [teamPasswords?.admin, rotationPassword(teamPasswords), teamPasswords?.fallback, password]
+            .filter(Boolean)
+            .filter((value, index, all) => all.indexOf(value) === index);
+          for (const candidate of candidates) {
+            raw = await derive(candidate, salt);
+            try {
+              await openBox(raw);
+              verified = true;
+              break;
+            } catch {
+              raw.fill(0);
+              raw = null;
+            }
+          }
+          if (!verified) throw Error('invalid password');
           await savePassword(raw, newPassword, salt);
           raw.fill(0);
           showLogin('密码已修改，请使用新密码登录。');
@@ -156,7 +203,7 @@ async function promptLogin(openBox, salt) {
 }
 
 // Only the encrypted session travels with the profile. The device key stays outside the delivery folder.
-export async function unlockTeam({ salt, iv, box, deviceKey }) {
+export async function unlockTeam({ salt, iv, box, deviceKey, teamPasswords }) {
   if (bytes(salt).length !== 16 || bytes(iv).length !== 12 || bytes(box).length <= 16)
     throw Error('团队授权格式无效');
   const openBox = async raw => crypto.subtle.decrypt(
@@ -178,7 +225,7 @@ export async function unlockTeam({ salt, iv, box, deviceKey }) {
   }
   if (!buffer) {
     try { localStorage.removeItem(sessionName); } catch {}
-    ({ raw, buffer } = await promptLogin(openBox, bytes(salt)));
+    ({ raw, buffer } = await promptLogin(openBox, bytes(salt), parseTeamPasswords(teamPasswords)));
   }
 
   let last = Date.now(), savedAt = 0, locked = false, timer;

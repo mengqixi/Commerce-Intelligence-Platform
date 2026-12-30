@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { days, shift, cutoff } from '../src/google.mjs';
-import { fillTracking } from '../src/tracking.mjs';
+import { fillTracking, trackingSearchIndex, trackingRowFilter } from '../src/tracking.mjs';
 import { attribution, funnel, googleRows, periods, summarize } from '../src/tracking-data.mjs';
 
 const end = shift(cutoff(), 3),
@@ -33,6 +33,21 @@ const book = {
   ],
   manual: Object.fromEntries([5, 6, 7, 8, 9, 12].map((i) => [i, new Map()])),
 };
+const variants = new Map();
+const searchText = trackingSearchIndex(new Map([[start, [
+  { A: 'first', E: 'Test-001', D: 'Black' }, { A: '未匹配', E: 'unlinked' },
+]]]), [{ handle: 'second', sku: 'Test-002', variant: 'White' }], variants);
+assert.deepEqual([...variants.get('first')], [['Test-001', 'Black']]);
+assert.deepEqual([...variants.get('second')], [['Test-002', 'White']]);
+assert(!variants.has('未匹配'));
+assert.match(searchText(book.base[0]), /11111 green first .*black test-001/);
+assert.doesNotMatch(searchText(book.base[0]), /test-002|unlinked/);
+assert.match(searchText(book.base[1]), /white test-002/);
+assert.doesNotMatch(searchText(book.base[1]), /test-001|unlinked/);
+assert(trackingRowFilter(' 11111  BLACK ')(searchText(book.base[0])));
+assert(!trackingRowFilter('11111 BLACK')(searchText(book.base[1])));
+assert(trackingRowFilter('周三 1,234.50')('2026-12-09 周三 $1234.50'));
+assert(trackingRowFilter('')(''));
 book.manual[5].set(start, [{ B: 'direct', C: 70, D: 3, E: 40 }]);
 book.manual[12].set(gap, [
   { A: 'second', D: 'Paid', E: 'session_start', F: 8 },
