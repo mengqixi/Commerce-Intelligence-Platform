@@ -157,7 +157,7 @@ export async function shopView(root, s, { dates, from, to }, { esc, chart, perio
     ? '搜索订单号、时间或状态'
     : page === 'home'
       ? '搜索日期'
-      : '搜索商品名称、SKU、SPU、规格或商品 ID';
+      : '搜索商品、SKU、SPU 或规格';
   // Keep the targets still while the user checks additional columns.
   const fieldOrder = [...new Set([...keys, ...dims, ...metrics])];
   panel.innerHTML = `<div class="shopTools">${stat ? '' : '<h2>' + names[page] + '</h2><div class="grow"></div>'}<input type="search" id="shopFind" placeholder="${searchHint}" aria-label="${searchHint}" value="${esc(options.search || '')}"><button id="shopPick" aria-controls="shopFields" aria-expanded="${!!options.open}">${icon('SlidersHorizontal', 15)}选择字段</button></div><div id="shopFields" data-page="${page}" hidden>${fieldOrder.map((k) => { const order = keys.indexOf(k); return `<label data-order="${order < 0 ? '' : order + 1}"><input type="checkbox" value="${k}" ${order >= 0 ? 'checked' : ''}>${labels[k]}</label>`; }).join('')}</div>${missing.length ? `<p class="shopGap">${missing.length} 天未同步（首个缺口 ${missing[0]}），仅展示已读取的日期。${page === 'orders' && !shop.meta.all ? '店铺尚未授予全部历史订单权限。' : ''}</p>` : ''}${page === 'catalog' ? '<input id="shopImageFile" type="file" accept="image/jpeg,image/png,image/webp" hidden>' : ''}<div id="shopRows"></div>`;

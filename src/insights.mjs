@@ -311,7 +311,11 @@ export function insightView(root, page, from, to, local, esc) {
   const spec = reports[page], prices = pricing.includes(page), pages = prices ? pricing : [page];
   const fields = prices ? { ...reports.benchmark.fields, ...reports.suggested.fields } : spec.fields;
   const keys = Object.keys(fields), headers = Object.values(fields);
-   root.innerHTML = `<section class="special list insights"><div class="rawTools"><strong>${prices ? '商品价格对比' : spec.scope}</strong><div class="grow"></div><input id="insightSearch" type="search" placeholder="搜索商品名称、SKU、SPU 或表格内容" aria-label="搜索商品名称、SKU、SPU 或表格内容"><button data-act="insightFields">${I('Database', 15)}API 字段</button></div><small role="status"></small><div class="scroller"></div><div class="pager"></div></section>`;
+  const hint = {
+    channels: '搜索渠道、来源或媒介', arrivals: '搜索着陆页或设备',
+    best: '搜索商品或品牌', brands: '搜索品牌', rivals: '搜索商家域名',
+  }[page] || '搜索商品名称或 ID';
+  root.innerHTML = `<section class="special list insights"><div class="rawTools"><strong>${prices ? '商品价格对比' : spec.scope}</strong><div class="grow"></div><input id="insightSearch" type="search" placeholder="${hint}" aria-label="${hint}"><button data-act="insightFields">${I('Database', 15)}API 字段</button></div><small role="status"></small><div class="scroller"></div><div class="pager"></div></section>`;
   const panel = root.firstElementChild,
     search = panel.querySelector('input'),
     note = panel.querySelector('small'),
@@ -347,7 +351,7 @@ export function insightView(root, page, from, to, local, esc) {
     }
     const q = search.value.trim().toLowerCase();
     const active = rows.filter((r) => !q || r.join(' ').toLowerCase().includes(q) ||
-      (deviceColumn >= 0 && deviceLabel(r[deviceColumn], '').includes(q)));
+      r.some((v, i) => String(format(v, i)).toLowerCase().includes(q)));
     const range = pagination(active.length, index, pageSize, preserve && grid);
     index = range.page;
     if (sort >= 0)

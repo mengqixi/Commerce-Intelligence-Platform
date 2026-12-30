@@ -77,7 +77,7 @@ function archive(bytes) {
     ids[i + 1] = index;
   }
   if (['1', 'true'].includes(attr(tag(wb, 'workbookPr'), 'date1904'))) fail();
-  return { files, wb, paths, ids };
+  return { files, wb, paths, ids, rels };
 }
 const excelDate = (n) => new Date((n - 25569) * 86400000).toISOString().slice(0, 10);
 // WPS DISPIMG cells can reference pictures already inside the workbook. Never fetch linked images.
@@ -368,7 +368,9 @@ function correctedFormula(c, page, k, line) {
 function daily(sheet, i, book, data, end) {
   const body = tag(sheet, 'sheetData'),
     rows = new Map(Array.from(body.children, (r) => [+attr(r, 'r'), r])),
-    slug = book.chosen[i];
+    slug = Array.isArray(book.chosen[i])
+      ? book.base.find(p => p.slug === tag(cell(rows.get(3), 'A'), 'v')?.textContent)?.slug || book.base[0].slug
+      : book.chosen[i];
   if (slug) {
     const p = book.base.find((x) => x.slug === slug),
       ref = `'Base(映射)'!`,
@@ -486,8 +488,74 @@ function traffic(sheet, book, data, end, dateStyle) {
     }
   }
 }
+// The original sheets use single-link lookup formulas. Keep those editable and
+// append a values-only summary for each multi-selection, without copying manual notes.
+function appendSelection({ files, wb, rels }, save, source, i, book, data, end) {
+  const selected = book.chosen[i];
+  const sheets = tag(wb, 'sheets');
+  const relation = 'http://schemas.openxmlformats.org/officeDocument/2006/relationships';
+  const title = i === 2 ? '单品多选汇总' : '漏斗多选汇总';
+  let name = title, n = 1;
+  while (Array.from(sheets.children).some(s => attr(s, 'name') === name)) name = title + ' ' + (++n);
+  let id = Math.max(...Array.from(sheets.children, s => Number(attr(s, 'sheetId')))) + 1;
+  if (!Number.isSafeInteger(id) || id < 1 || id > 4294967295) fail('工作表编号无效');
+  while (files[`xl/worksheets/sheet${id}.xml`] || Array.from(rels.documentElement.children).some(r => attr(r, 'Id') === 'rId' + id)) id++;
+  const path = `worksheets/sheet${id}.xml`;
+  const entry = create(sheets, 'sheet');
+  entry.setAttribute('name', name);
+  entry.setAttribute('sheetId', id);
+  entry.setAttributeNS(relation, 'r:id', 'rId' + id);
+  sheets.append(entry);
+  const link = create(rels.documentElement, 'Relationship');
+  link.setAttribute('Id', 'rId' + id);
+  link.setAttribute('Type', relation + '/worksheet');
+  link.setAttribute('Target', path);
+  rels.documentElement.append(link);
+  save('xl/_rels/workbook.xml.rels', rels);
+  const types = xml(files['[Content_Types].xml']);
+  const override = create(types.documentElement, 'Override');
+  override.setAttribute('PartName', '/xl/' + path);
+  override.setAttribute('ContentType', 'application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml');
+  types.documentElement.append(override);
+  save('[Content_Types].xml', types);
+  const sheet = xml(strToU8(`<worksheet xmlns="${source.documentElement.namespaceURI}"><cols><col min="1" max="17" width="16" customWidth="1"/></cols><sheetData/></worksheet>`));
+  const body = tag(sheet, 'sheetData');
+  const rowAt = line => {
+    const row = create(body, 'row');
+    row.setAttribute('r', line);
+    body.append(row);
+    return row;
+  };
+  value(cell(rowAt(1), 'A'), `已选 ${selected.length} 个商品`);
+  const links = rowAt(2);
+  value(cell(links, 'A'), selected.join('、'));
+  const header = rowAt(3), width = i === 2 ? 17 : 15;
+  const sample = source.querySelector('row[r="5"]');
+  for (const col of letters.slice(0, width)) {
+    const c = source.querySelector(`c[r="${col}4"]`)?.cloneNode(true);
+    if (!c) continue;
+    c.setAttribute('r', col + '3');
+    if (i === 2 && ['L', 'M', 'N'].includes(col))
+      value(c, { L: '广告订单数', M: '广告销售额', N: '广告转化率' }[col]);
+    header.append(c);
+  }
+  const start = Object.values(book.starts).sort()[0];
+  for (const [j, date] of days(start, end).entries()) {
+    const row = rowAt(j + 4);
+    const metrics = i === 2 ? summarize(data, [date], selected) : funnel(data, date, selected);
+    const values = [serial(date), '星期' + '日一二三四五六'[new Date(date).getUTCDay()], ...metrics];
+    for (const [k, v] of values.entries()) {
+      const c = cell(row, letters[k]);
+      const style = attr(cell(sample, letters[k]), 's');
+      if (style) c.setAttribute('s', style);
+      value(c, v);
+    }
+  }
+  save('xl/' + path, sheet);
+}
 export function exportBook(bytes, book, data, end) {
-  const { files, wb, paths, ids } = archive(bytes);
+  const workbook = archive(bytes);
+  const { files, wb, paths, ids } = workbook;
   const save = (path, doc) => {
     files[path] = strToU8(new XMLSerializer().serializeToString(doc));
   };
@@ -521,6 +589,8 @@ export function exportBook(bytes, book, data, end) {
     if (i === 3) {
       traffic(sheet, book, data, end, dateStyle);
     } else extend(sheet, wb, ids[i], daily(sheet, i, book, data, end));
+    if (Array.isArray(book.chosen[i]) && book.chosen[i].length)
+      appendSelection(workbook, save, sheet, i, book, data, end);
     save(paths[i], sheet);
   }
   const calc = tag(wb, 'calcPr');

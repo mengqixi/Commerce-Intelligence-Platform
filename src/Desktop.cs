@@ -9,8 +9,8 @@ using System.Web.Script.Serialization;
 using System.Collections.Generic;
 using Microsoft.Web.WebView2.WinForms;
 using Microsoft.Web.WebView2.Core;
-[assembly: AssemblyVersion("0.6.11.0")]
-[assembly: AssemblyFileVersion("0.6.11.0")]
+[assembly: AssemblyVersion("0.6.12.0")]
+[assembly: AssemblyFileVersion("0.6.12.0")]
 
 static class Launcher {
   [DllImport("user32.dll")] static extern bool SetProcessDpiAwarenessContext(IntPtr value);
@@ -182,7 +182,7 @@ class Dashboard:Form{
             await core.ExecuteScriptAsync("document.querySelector('#dismiss').click()");
             for(int j=0;j<60;j++){
               if(await core.ExecuteScriptAsync("!!document.querySelector('#rawGrid tbody tr') && !!document.querySelector('#rawCSV:enabled') && document.querySelector('#rawTable').value==='hour'")=="true"){
-                string tables=await core.ExecuteScriptAsync("document.querySelector('[data-v=tracking]').click();Array.from(document.querySelectorAll('[data-track]'),(_,i)=>{document.querySelectorAll('[data-track]')[i].click();return document.querySelectorAll('.trackList tbody tr:first-child td').length===[20,33,34,15][i]}).filter(Boolean).length");
+                string tables=await core.ExecuteScriptAsync("document.querySelector('[data-v=tracking]').click();Array.from(document.querySelectorAll('[data-track]'),(_,i)=>{document.querySelectorAll('[data-track]')[i].click();return document.querySelectorAll('.trackList tbody tr:first-child td').length===[20,33,20,15][i]}).filter(Boolean).length");
                 string gaps=await core.ExecuteScriptAsync("!!__local.tracking.hasGaps");
                 if(File.Exists(binding) && tables!="4")throw new Exception("Missing tracking sheets");
                 if(Environment.GetEnvironmentVariable("MQX_TEST_INSIGHTS")=="1"){

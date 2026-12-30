@@ -180,13 +180,14 @@ export async function googleRows(api, type, a, b) {
 }
 const ratio = (n, d) => (n == null || !d ? null : n / d);
 export function summarize(data, dates, slug) {
+  const selected = Array.isArray(slug) ? new Set(slug.filter(Boolean)) : slug ? new Set([slug]) : null;
   const sum = (type, col, filter = () => true) => {
     let total = 0;
     for (const d of dates) {
       const rows = data[type].get(d);
       if (!rows) return null;
       for (const r of rows)
-        if ((!slug || (type === 9 ? r.B : r.A) === slug) && filter(r)) total += Number(r[col] || 0);
+        if ((!selected || selected.has(type === 9 ? r.B : r.A)) && filter(r)) total += Number(r[col] || 0);
     }
     return Math.round(total * 1e8) / 1e8;
   };
@@ -222,8 +223,10 @@ export function summarize(data, dates, slug) {
 export function funnel(data, d, slug) {
   const rows = data[12].get(d);
   if (!rows) return Array(13).fill(null);
+  const selected = Array.isArray(slug) ? new Set(slug.filter(Boolean)) : slug ? new Set([slug]) : new Set();
   const v = eventNames.map((ev) => {
-    const matches = rows.filter((r) => r.A === slug && r.E === ev);
+    const matches = rows.filter((r) => selected.has(r.A) && r.E === ev);
+    if (Array.isArray(slug)) return matches.reduce((sum, row) => sum + Number(numeric(row.F) || 0), 0);
     return matches.length > 1 ? null : matches.length ? numeric(matches[0].F) : 0;
   });
   const [a, b, c, e, f] = v;

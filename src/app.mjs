@@ -73,7 +73,7 @@ const reportIcons = {
   term: 'Search', age: 'UsersRound', gender: 'UsersRound', pivot: 'TableProperties', site: 'Filter', channels: 'ChartPie',
   origins: 'Globe2', arrivals: 'MousePointerClick', devices: 'Smartphone', best: 'TrendingUp',
   brands: 'Bookmark', rivals: 'UsersRound', benchmark: 'Coins', suggested: 'Wallet', exposure: 'Eye',
-  diagnosis: 'ListFilter', organic: 'ChartSpline', query: 'Search', page: 'BookOpen', risk: 'ShieldAlert',
+  diagnosis: 'ListFilter', organic: 'ChartSpline', query: 'Search', page: 'BookOpen',
 };
 // Keep the original report IDs for saved views, API fields and local preferences.
 const adLevels = ['camp', 'adGroup', 'ad'];
@@ -95,7 +95,6 @@ const modules = [
     'LayoutDashboard',
     [['home', '经营总览'], ...(local?.shop ? [['orders', '订单明细']] : [])],
   ],
-  ...(local ? [['经营风险', 'ShieldAlert', [['risk', '商品表现']]]] : []),
   [
     '商品分析',
     'ShoppingBag',
@@ -277,7 +276,7 @@ const breakdownOptions = s => {
 };
 const viewFields = ['device', 'camp', 'adGroup', 'ad', 'search', 'sort', 'asc', 'unit', 'pieDim', 'share',
   'trend', 'adMetric', 'matrix', 'mrow', 'mcol', 'mval', 'chartsOpen', 'shopSource', 'apiSource'];
-const reportPage = s => !['source', 'custom', 'tracking', 'saved', 'risk'].includes(s.page);
+const reportPage = s => !['source', 'custom', 'tracking', 'saved'].includes(s.page);
 function rememberReport() {
   const s = state;
   if (!local || !reportPage(s) || (history.length && !history.at(-1).adBack)) return;
@@ -607,9 +606,9 @@ function shell() {
       .join(
         '',
       )}</nav><div class="bottom">${I('Globe2', 16)}<span>美国站 · USD${live ? ' · 美西' : ''}</span></div>`;
-  const dateButton = extra
-    ? ''
-    : b('dates', `${dateCaption(s, true)} ${I('ChevronDown', 14)}`, 'CalendarDays');
+  const dateButton = s.page === 'tracking'
+    ? '<button type="button" id="trackRange" aria-haspopup="dialog" hidden></button>'
+    : extra ? '' : b('dates', `${dateCaption(s, true)} ${I('ChevronDown', 14)}`, 'CalendarDays');
   const actions = local
     ? dateButton + (s.page === 'source' ? b('keys', '管理密钥') : '') + b('sync', '立即更新', 'RefreshCcw', 'primary')
     : b('help', '指标说明', 'BookOpen', 'ghost') + dateButton +
@@ -1189,123 +1188,6 @@ function pagesTitle() {
 function viewRows() {
   return store.map(({ name, s }, i) => `<div class="saved"><strong>${esc(name)}</strong><small>${usingShop(s) ? 'Shopify · ' : ''}${pages[s.page].title} · ${dateCaption(s)}</small><div class="grow"></div>${b('openView', '打开', 'FolderOpen', '', i)}${b('delete', '删除', 'Trash2', 'ghost', i)}</div>`).join('');
 }
-function riskRows(mode, from, to) {
-  const start = dates[from], end = dates[to], bySku = new Map(cat.map((p) => [p.sku, p]));
-  const metrics = ['views', 'carts', 'buys', 'sales', 'cost', 'value', 'orders'];
-  const map = new Map(), trend = new Map();
-  const get = (key) => {
-    if (!map.has(key)) map.set(key, Object.fromEntries(metrics.map((k) => [k, 0])));
-    return map.get(key);
-  };
-  const groupKey = (sku) => {
-    const product = bySku.get(sku);
-    return mode === 'spu' ? (product?.spu || '未匹配') : (sku || '未标注');
-  };
-  const add = (row, keys) => {
-    if (row.date < start || row.date > end) return;
-    const key = groupKey(row.sku), out = get(key);
-    for (const k of keys) out[k] += Number(row[k] || 0);
-    if (!trend.has(key)) trend.set(key, new Map());
-    const daily = trend.get(key);
-    daily.set(row.date, (daily.get(row.date) || 0) + Number(row.sales || 0));
-  };
-  for (const row of db.site) add(row, ['views', 'carts', 'buys', 'sales']);
-  for (const row of db.ads) add(row, ['cost', 'value', 'orders']);
-  const products = new Map();
-  for (const product of cat) {
-    const key = mode === 'spu' ? product.spu || '未匹配' : product.sku || '未标注';
-    if (!products.has(key)) products.set(key, product);
-  }
-  for (const [key, value] of map) {
-    if (!products.has(key)) products.set(key, { name: '未匹配商品', spu: key, sku: key });
-    const product = products.get(key), cvr = value.views ? value.buys / value.views : null;
-    const roas = value.cost ? value.value / value.cost : null;
-    const risk = value.cost > 0 && value.orders === 0
-      ? '花费无转化'
-      : value.views >= 100 && value.buys === 0
-        ? '有访问无购买'
-        : cvr != null && cvr < 0.01
-          ? '转化偏低'
-          : '正常';
-    value.cvr = cvr;
-    value.roas = roas;
-    value.risk = risk;
-    value.key = key;
-    value.product = product;
-    value.trend = dates.slice(Math.max(from, to - 13), to + 1).map((date) => trend.get(key)?.get(date) || 0);
-  }
-  return [...map.values()].sort((a, b) =>
-    Number(b.risk !== '正常') - Number(a.risk !== '正常') || b.sales - a.sales || b.views - a.views);
-}
-function riskTrend(values) {
-  const max = Math.max(1, ...values);
-  return `<span class="risk-spark" aria-label="最近 ${values.length} 天销售趋势">${values.map((value) =>
-    `<i style="height:${Math.max(5, Math.round((value / max) * 100))}%"></i>`).join('')}</span>`;
-}
-function riskView(root) {
-  const saved = uiSettings('risk-product').saved || {};
-  let mode = saved.mode === 'spu' ? 'spu' : 'sku';
-  let filter = ['all', 'risk', 'noOrders', 'lowCvr'].includes(saved.filter) ? saved.filter : 'all';
-  let search = typeof saved.search === 'string' ? saved.search : '';
-  const save = () => uiSettings('risk-product').save({ mode, filter, search });
-  const render = () => {
-    const rangeRows = riskRows(mode, state.from, state.to);
-    const q = search.trim().toLowerCase();
-    const visible = rangeRows.filter((row) => {
-      if (filter === 'risk' && row.risk === '正常') return false;
-      if (filter === 'noOrders' && row.risk !== '花费无转化') return false;
-      if (filter === 'lowCvr' && row.risk !== '转化偏低') return false;
-      if (!q) return true;
-      const p = row.product;
-      return [p.name, p.spu, p.sku, p.color, row.key].join(' ').toLowerCase().includes(q);
-    });
-    const tabs = [
-      ['all', '全部商品'],
-      ['risk', '有风险'],
-      ['noOrders', '花费无转化'],
-      ['lowCvr', '转化偏低'],
-    ].map(([key, title]) => `<button data-risk-filter="${key}" aria-pressed="${filter === key}">${title}</button>`).join('');
-    const label = mode === 'spu' ? 'SPU（款号）' : 'SKU';
-    root.innerHTML = `<section class="risk-page">
-      <div class="risk-head"><div><h2>${I('ShieldAlert', 19)}商品表现</h2><p>按商品查看访问、转化、广告花费和销售趋势，帮助快速发现异常。</p></div>
-        <div class="risk-head-actions"><input id="riskSearch" type="search" placeholder="搜索商品、SKU 或 SPU" aria-label="搜索商品、SKU 或 SPU" value="${esc(search)}">
-        <select id="riskMode" aria-label="商品分组"><option value="sku" ${mode === 'sku' ? 'selected' : ''}>按 SKU</option><option value="spu" ${mode === 'spu' ? 'selected' : ''}>按 SPU</option></select></div></div>
-      <div class="risk-tabs" role="group" aria-label="风险筛选">${tabs}</div>
-      <div class="risk-meta">${dates[state.from]} 至 ${dates[state.to]} · 美西时间 PT · ${visible.length} 个商品</div>
-      <div class="risk-table-wrap"><table class="risk-table"><thead><tr><th>商品</th><th>${label}</th><th>趋势</th><th>浏览</th><th>购买</th><th>CVR</th><th>广告花费</th><th>ROAS</th><th>状态</th></tr></thead><tbody>${visible.length ? visible.map((row) => {
-      const p = row.product, title = mode === 'spu' ? p.name : [p.name, p.color].filter(Boolean).join(' · ');
-      const statusClass = row.risk === '正常' ? 'ok' : 'warn';
-      return `<tr><td><div class="risk-product">${thumbnail(p.sku, esc)}<span><b>${esc(title || row.key)}</b><small>${esc(p.spu || '未匹配')}</small></span></div></td>
-        <td><code>${esc(row.key)}</code></td><td>${riskTrend(row.trend)}</td><td>${fmt('views', row.views)}</td><td>${fmt('buys', row.buys)}</td>
-        <td>${fmt('cvr', row.cvr)}</td><td>${fmt('cost', row.cost)}</td><td>${fmt('roas', row.roas)}</td>
-        <td><span class="risk-status ${statusClass}">${I(statusClass === 'ok' ? 'CheckCircle2' : 'TriangleAlert', 14)}${row.risk}</span></td></tr>`;
-    }).join('') : `<tr><td colspan="9" class="risk-empty">没有匹配的商品</td></tr>`}</tbody></table></div>
-      <p class="risk-note">数据来自已连接的 Shopify、GA4 和 Google Ads。没有对应接口数据时显示为空，不用示例数字代替。</p>
-    </section>`;
-    root.querySelector('#riskSearch').oninput = (event) => {
-      const cursor = event.target.selectionStart;
-      search = event.target.value;
-      save();
-      render();
-      const next = root.querySelector('#riskSearch');
-      next.focus();
-      next.setSelectionRange(cursor, cursor);
-    };
-    root.querySelector('#riskMode').onchange = (event) => {
-      mode = event.target.value;
-      save();
-      render();
-    };
-    root.querySelectorAll('[data-risk-filter]').forEach((button) => {
-      button.onclick = () => {
-        filter = button.dataset.riskFilter;
-        save();
-        render();
-      };
-    });
-  };
-  render();
-}
 function extra() {
   if (live && state.page === 'source') return sourcePanel(db, esc);
   if (state.page === 'saved')
@@ -1577,7 +1459,7 @@ function draw(retain = false) {
   const navScroll = $('#side').scrollTop;
   shell();
   $('#side').scrollTop = navScroll;
-  if (state.page === 'tracking' && local?.tracking) return local.tracking.view($('#content'), esc);
+  if (state.page === 'tracking' && local?.tracking) return local.tracking.view($('#content'), esc, $('#trackRange'));
   if (local && state.page === 'custom') return customQuery($('#content'));
   if (local?.reports[state.page] && !state.apiFields && !local.shopOnly)
     return local.insightView(
@@ -1588,12 +1470,8 @@ function draw(retain = false) {
       local,
       esc,
     );
-  const extraPage = ['saved', 'source', 'risk'].includes(state.page);
+  const extraPage = ['saved', 'source'].includes(state.page);
   if (extraPage) {
-    if (state.page === 'risk') {
-      riskView($('#content'));
-      return;
-    }
     $('#content').innerHTML = local && state.page === 'source' ? '' : extra();
     if (live && state.page === 'source') rawView($('#content'), db, local, esc, sendCSV);
     return;

@@ -1,10 +1,17 @@
-const idleLimit = 24 * 60 * 60 * 1000;
 const sessionName = 'mqx-team-session-v1';
 const passwordName = 'mqx-team-password-v1';
 const encoder = new TextEncoder();
 const bytes = s => Uint8Array.from(atob(s), c => c.charCodeAt(0));
 const encode = data => btoa(String.fromCharCode(...new Uint8Array(data)));
-const valid = (now, last) => Number.isSafeInteger(last) && now >= last && now - last < idleLimit;
+const weekKey = (date = new Date()) => {
+  const day = new Date(date.getFullYear(), date.getMonth(), date.getDate());
+  const mondayOffset = (day.getDay() + 6) % 7;
+  day.setDate(day.getDate() - mondayOffset + 3);
+  const firstThursday = new Date(day.getFullYear(), 0, 4);
+  const week = 1 + Math.round((day - firstThursday) / (7 * 24 * 60 * 60 * 1000));
+  return `${day.getFullYear()}-${String(week).padStart(2, '0')}`;
+};
+const valid = (now, week) => typeof week === 'string' && week === weekKey(new Date(now));
 const aesKey = (raw, uses) => crypto.subtle.importKey('raw', raw, 'AES-GCM', false, uses);
 const derive = async (password, salt) => {
   const source = await crypto.subtle.importKey('raw', encoder.encode(password), 'PBKDF2', false, ['deriveBits']);
@@ -125,7 +132,8 @@ async function promptLogin(openBox, salt, teamPasswords) {
               buffer = await openBox(raw);
             } else {
               const known = passwordCandidates(teamPasswords);
-              if (!known.includes(password)) throw Error('invalid password');
+              if (password !== rotationPassword(teamPasswords) && password !== teamPasswords.admin)
+                throw Error('invalid password');
               let lastError;
               for (const candidate of known) {
                 const candidateRaw = await derive(candidate, salt);
@@ -191,7 +199,8 @@ async function promptLogin(openBox, salt, teamPasswords) {
         let raw, verified = false;
         try {
           const known = teamPasswords ? passwordCandidates(teamPasswords) : [];
-          if (teamPasswords && !known.includes(password)) throw Error('invalid password');
+          if (teamPasswords && password !== teamPasswords.fallback && password !== teamPasswords.admin)
+            throw Error('invalid password');
           const candidates = teamPasswords ? known : [password];
           let verifiedPassword = '';
           for (const candidate of candidates) {
@@ -229,16 +238,16 @@ export async function unlockTeam({ salt, iv, box, deviceKey, teamPasswords }) {
     throw Error('团队授权格式无效');
   const openBox = async raw => crypto.subtle.decrypt(
     { name: 'AES-GCM', iv: bytes(iv) }, await aesKey(raw, ['decrypt']), bytes(box));
-  const sessionParams = (nonce, time) => ({
-    name: 'AES-GCM', iv: nonce, additionalData: encoder.encode(`${salt}:${time}`),
+  const sessionParams = (nonce, week) => ({
+    name: 'AES-GCM', iv: nonce, additionalData: encoder.encode(`${salt}:${week}`),
   });
   const device = deviceKey && await aesKey(bytes(deviceKey), ['encrypt', 'decrypt']);
   let raw, buffer;
   try {
     const saved = JSON.parse(localStorage.getItem(sessionName));
-    if (device && saved && valid(Date.now(), saved.time)) {
+    if (device && saved && valid(Date.now(), saved.week)) {
       raw = new Uint8Array(await crypto.subtle.decrypt(
-        sessionParams(bytes(saved.nonce), saved.time), device, bytes(saved.data)));
+        sessionParams(bytes(saved.nonce), saved.week), device, bytes(saved.data)));
       buffer = await openBox(raw);
     }
   } catch {
@@ -249,38 +258,35 @@ export async function unlockTeam({ salt, iv, box, deviceKey, teamPasswords }) {
     ({ raw, buffer } = await promptLogin(openBox, bytes(salt), parseTeamPasswords(teamPasswords)));
   }
 
-  let last = Date.now(), savedAt = 0, locked = false, timer;
-  async function remember(time) {
-    if (!device) return;
-    savedAt = time;
+  const sessionWeek = weekKey();
+  let locked = false;
+  if (device) {
     try {
       const nonce = crypto.getRandomValues(new Uint8Array(12));
-      const data = await crypto.subtle.encrypt(sessionParams(nonce, time), device, raw);
-      if (!locked && savedAt === time)
-        localStorage.setItem(sessionName, JSON.stringify({ time, nonce: encode(nonce), data: encode(data) }));
+      const data = await crypto.subtle.encrypt(sessionParams(nonce, sessionWeek), device, raw);
+      localStorage.setItem(sessionName, JSON.stringify({ week: sessionWeek, nonce: encode(nonce), data: encode(data) }));
     } catch {} // If storage is unavailable, require a password on the next launch.
   }
+  raw.fill(0);
   function check(event) {
     const now = Date.now();
-    if (locked || !valid(now, last)) {
+    if (locked || sessionWeek !== weekKey(new Date(now))) {
       event?.stopImmediatePropagation();
       event?.preventDefault();
       if (locked) return;
       locked = true;
-      raw.fill(0);
       document.documentElement.style.visibility = 'hidden';
       try { localStorage.removeItem(sessionName); } catch {}
       location.reload();
       return;
     }
-    if (event?.isTrusted && ['keydown', 'pointerdown', 'wheel', 'input'].includes(event.type)) {
-      last = now;
-      if (now - savedAt >= 1000) void remember(now);
-    }
-    clearTimeout(timer);
-    timer = setTimeout(check, idleLimit - (now - last));
+    if (event) return;
+    const next = new Date(now);
+    const mondayOffset = (next.getDay() + 6) % 7;
+    next.setHours(0, 0, 0, 0);
+    next.setDate(next.getDate() + 7 - mondayOffset);
+    setTimeout(check, Math.max(1000, next.getTime() - now + 50));
   }
-  await remember(last);
   for (const type of ['keydown', 'pointerdown', 'wheel', 'input', 'focus', 'pageshow', 'visibilitychange',
     'mqx-before-sync', 'mqx-sync-tick'])
     window.addEventListener(type, check, true);

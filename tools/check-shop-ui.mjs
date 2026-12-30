@@ -257,7 +257,7 @@ for (const engine of [chromium, webkit]) {
       assert(choices.x + choices.width <= p.viewportSize().width);
     };
     await checkSourcePosition();
-    assert.equal(await p.locator('#side .nav').count(), 10);
+    assert.equal(await p.locator('#side .nav').count(), 9);
     assert.deepEqual(await p.locator('#side .tools .nav span').allTextContents(), ['原表格', '数据来源']);
     assert.equal(await p.locator('#shopCSV,#moreActions').count(), 0);
     assert.deepEqual(await p.locator('#top button').evaluateAll((buttons) => buttons.map(b => b.dataset.act)), [

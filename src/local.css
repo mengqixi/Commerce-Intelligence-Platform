@@ -94,7 +94,7 @@
 .teamLoginActions button:not(.primary) {
   border: 1px solid var(--border);
   background: #fff;
-  color: var(--ink);
+  color: var(--dark);
 }
 #welcome #teamLogin p { color: #af3c34; font-size: 13px; margin-top: -8px; }
 #teamLogin p:empty, #teamPasswordChange p:empty { display: none; }
@@ -182,180 +182,13 @@
   display: flex;
   gap: 8px;
   flex-wrap: wrap;
-  margin: 8px 0;
-}
-#localOptions button {
-  min-height: 30px;
+  margin: 0;
 }
 .home-detail {
   border-top: 2px solid #d8ebe5;
 }
 .home-detail .boxhead h2 {
   color: #176b5d;
-}
-.risk-page {
-  display: grid;
-  gap: 14px;
-}
-.risk-head {
-  display: flex;
-  align-items: flex-start;
-  justify-content: space-between;
-  gap: 18px;
-  padding: 18px 20px;
-  background: var(--panel);
-  border: 1px solid var(--line);
-  border-radius: 14px;
-}
-.risk-head h2 {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  margin: 0;
-}
-.risk-head p,
-.risk-note {
-  margin: 6px 0 0;
-  color: var(--sub);
-  font-size: 12px;
-}
-.risk-head-actions {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  min-width: min(420px, 42%);
-}
-.risk-head-actions input {
-  min-width: 0;
-  flex: 1;
-}
-.risk-tabs {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 7px;
-}
-.risk-tabs button {
-  min-height: 34px;
-  padding: 0 13px;
-  border: 1px solid var(--line);
-  border-radius: 9px;
-  background: var(--panel);
-  color: var(--sub);
-}
-.risk-tabs button[aria-pressed='true'] {
-  border-color: var(--g);
-  background: var(--wash);
-  color: var(--g);
-  font-weight: 650;
-}
-.risk-meta {
-  color: var(--sub);
-  font-size: 12px;
-}
-.risk-table-wrap {
-  overflow: auto;
-  border: 1px solid var(--line);
-  border-radius: 14px;
-  background: var(--panel);
-}
-.risk-table {
-  width: 100%;
-  min-width: 980px;
-  border-collapse: collapse;
-}
-.risk-table th,
-.risk-table td {
-  padding: 11px 13px;
-  border-bottom: 1px solid var(--line);
-  text-align: right;
-  white-space: nowrap;
-}
-.risk-table th {
-  background: var(--wash);
-  color: var(--sub);
-  font-size: 12px;
-  font-weight: 650;
-}
-.risk-table th:first-child,
-.risk-table td:first-child,
-.risk-table th:nth-child(2),
-.risk-table td:nth-child(2) {
-  text-align: left;
-}
-.risk-table tbody tr:last-child td {
-  border-bottom: 0;
-}
-.risk-product {
-  display: flex;
-  align-items: center;
-  gap: 9px;
-  min-width: 210px;
-}
-.risk-product .product-thumb {
-  width: 38px;
-  height: 38px;
-  flex: 0 0 38px;
-  object-fit: contain;
-}
-.risk-product b,
-.risk-product small {
-  display: block;
-  overflow: hidden;
-  max-width: 220px;
-  text-overflow: ellipsis;
-}
-.risk-product small {
-  margin-top: 3px;
-  color: var(--sub);
-  font-size: 11px;
-}
-.risk-table code {
-  color: var(--dark);
-  font-size: 12px;
-}
-.risk-spark {
-  display: inline-flex;
-  align-items: end;
-  gap: 2px;
-  width: 92px;
-  height: 32px;
-  padding: 2px 0;
-  vertical-align: middle;
-}
-.risk-spark i {
-  display: block;
-  width: 5px;
-  min-height: 2px;
-  border-radius: 3px 3px 0 0;
-  background: var(--g);
-  opacity: .82;
-}
-.risk-status {
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  font-size: 12px;
-  font-weight: 650;
-}
-.risk-status.ok {
-  color: var(--g);
-}
-.risk-status.warn {
-  color: #b14d25;
-}
-.risk-empty {
-  padding: 36px !important;
-  color: var(--sub);
-  text-align: center !important;
-}
-@media (max-width: 900px) {
-  .risk-head {
-    flex-direction: column;
-  }
-  .risk-head-actions {
-    width: 100%;
-    min-width: 0;
-  }
 }
 .product-thumb {
   object-fit: contain;
@@ -488,7 +321,7 @@
 }
 .internal #content:has(#localOptions) {
   display: grid;
-  grid-template-columns: 1fr auto;
+  grid-template-columns: minmax(0, 1fr) auto;
   column-gap: 8px;
 }
 .internal #content:has(#localOptions) > * {
@@ -529,14 +362,15 @@
     gap: 6px;
   }
 }
-@media (max-width: 1240px) {
+@media (max-width: 1130px) {
   .internal #content:has(#localOptions) {
-    display: flex;
-    flex-direction: column;
+    grid-template-columns: minmax(0, 1fr);
+    row-gap: 8px;
   }
   .internal #content #localOptions {
-    align-self: flex-start;
-    margin: 0;
+    grid-column: 1;
+    grid-row: 2;
+    justify-self: end;
   }
 }
 #shopSettings {
@@ -621,8 +455,9 @@
   color: #526e65;
   font-size: 12px;
 }
-.shopTools input {
-  width: 200px;
+.shopTools input,
+#insightSearch {
+  width: clamp(235px, 21vw, 310px);
   padding-block: 6px;
 }
 .shopTools,
@@ -938,9 +773,25 @@
 .track-picker .track-search input { min-height: 40px; }
 .track-picker:has(form) { max-width: min(430px, 95vw); }
 .track-picker .date-fields { margin: 0; }
+.track-pick-actions {
+  justify-content: flex-start;
+}
+.track-pick-actions button.primary {
+  margin-left: auto;
+  color: #fff;
+  background: var(--g);
+  border-color: var(--g);
+}
+.track-pick-actions button:disabled { opacity: .5; cursor: default; }
+.track-results button:focus-visible { outline: 2px solid var(--g); outline-offset: -2px; }
+.track-pick-actions span {
+  color: var(--sub);
+  font-size: 12px;
+  white-space: nowrap;
+}
 .track-result-title { color: var(--sub); font-size: 12px; padding: 8px 10px; }
 .track-results {
-  height: min(52vh, 420px, var(--result-height));
+  height: min(52vh, 420px, calc(90vh - 210px), var(--result-height));
   overscroll-behavior: contain;
   overflow-y: auto;
   padding: 0 14px 14px;
@@ -962,6 +813,29 @@
 .track-results button span { flex: 1; overflow-wrap: anywhere; }
 .track-results button small { display: block; font-size: 12px; margin-top: 3px; }
 .track-results .product-thumb { object-fit: contain; }
+.track-results button > .product-thumb {
+  width: 46px;
+  height: 46px;
+  flex: 0 0 46px;
+}
+.track-check {
+  display: inline-grid;
+  place-items: center;
+  width: 18px;
+  height: 18px;
+  flex: 0 0 18px;
+  border: 1px solid #b6c8c1;
+  border-radius: 4px;
+  color: #fff;
+  background: #fff;
+}
+.track-check.checked {
+  border-color: var(--g);
+  background: var(--g);
+}
+.track-check svg {
+  color: #fff !important;
+}
 .track-results p { padding: 24px; text-align: center; }
 .trackList tbody tr[hidden] {
   display: none;
@@ -1145,10 +1019,10 @@ body[data-page='source'] #freshness {
   content: '';
 }
 .sourceDetails {
-  display: grid;
-  grid-template-columns: 1fr auto;
-  align-items: start;
-  gap: 10px 16px;
+  display: block;
+  width: 100%;
+  min-width: 0;
+  box-sizing: border-box;
   margin-top: 10px;
   padding: 12px 14px;
   border: 1px solid #deebe5;
@@ -1158,23 +1032,26 @@ body[data-page='source'] #freshness {
   font-size: 13px;
 }
 .sourceDetails summary {
-  grid-column: 1;
+  display: inline-flex;
+  align-items: center;
   cursor: pointer;
   color: var(--dark);
   font-weight: 650;
   list-style-position: inside;
 }
 .sourceDetails > button {
-  grid-column: 2;
-  grid-row: 1 / span 2;
-  align-self: center;
+  float: right;
+  margin-top: -4px;
 }
 .sourceDetails > div {
-  grid-column: 1 / -1;
+  width: 100%;
+  min-width: 0;
+  clear: both;
+  padding-top: 10px;
 }
 .sync-cards {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+  grid-template-columns: repeat(3, minmax(0, 1fr));
   gap: 8px;
 }
 .sync-card {
@@ -1209,10 +1086,10 @@ body[data-page='source'] #freshness {
   padding: 0;
   min-width: 0;
   gap: 10px;
-  flex: 1 1 480px;
+  flex: 1 1 330px;
 }
 .trackFilter:empty { display: none; }
-.trackFilter:not(:has(#trackRange)) { flex-basis: 330px; }
+#trackRange[hidden] { display: none; }
 .track-actions { display: flex; gap: 10px; margin-left: auto; }
 #trackImport:not(.primary) { border-color: transparent; color: var(--sub); padding-inline: 7px; }
 #trackImport:not(.primary):hover { color: var(--g); }
@@ -1345,7 +1222,28 @@ body[data-page='source'] #freshness {
 }
 .internal .compact .kpi { min-width: 0; flex-wrap: wrap; }
 .internal .overview .kpi strong { font-size: clamp(18px, 1.65vw, 30px); }
-.internal .filters { flex-wrap: wrap; }
+.internal { --control-height: 36px; --control-gap: 8px; }
+.internal .filters { flex-wrap: wrap; gap: var(--control-gap); }
+.internal :is(#top, .shopTools, .trackHead, .track-actions, .insights .rawTools, .mfoot, .track-pick-actions) {
+  gap: var(--control-gap);
+}
+.internal :is(#top, #localOptions, .shopTools, .track-actions, .filters, .insights .rawTools, .mfoot, .track-pick-actions) > button,
+.internal .filters .select select,
+.internal :is(#shopFind, #insightSearch, #trackProduct, #trackSearch, #rowSearch, .date-fields input) {
+  min-height: var(--control-height);
+  border-radius: 7px;
+  font-size: 13px;
+}
+.internal :is(.shopTools, .insights .rawTools) > .grow { display: none; }
+.internal :is(.shopTools, .insights .rawTools) > button { margin-left: auto; }
+.internal :is(.shopTools, .insights .rawTools) > :is(h2,strong) { margin-right: 6px; }
+.internal .track-pick-actions { padding-inline: 22px; }
+.internal .track-picker .track-search { margin-inline: 22px; }
+.internal :is(.mfoot, .track-pick-actions) > button.primary { min-width: 80px; }
+.internal .track-picker .mfoot { gap: 6px; }
+.internal .track-picker .mfoot button.ghost { padding-inline: 8px; }
+.internal .filters .reset { margin-left: auto; }
+.internal #localOptions button { padding-inline: 11px; }
 .internal:is([data-page="camp"], [data-page="adGroup"], [data-page="ad"], [data-page="product"]) .filters :is(#camp, #adGroup, #ad) {
   width: clamp(134px, calc(25vw - 182px), 238px);
 }
@@ -1377,7 +1275,17 @@ body[data-page='source'] #freshness {
 .ad-context { min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .list .boxhead .ad-back { flex: none; color: var(--g); }
 .internal .tabs { flex-wrap: wrap; row-gap: 4px; }
-.internal .charts { align-items: start; }
+.internal .charts { align-items: stretch; }
+.internal .charts .pie { display: flex; flex-direction: column; }
+.internal .charts .pie .donut { margin-block: auto; }
+dialog .mtitle > button.ghost { width: 34px; min-height: 34px; padding: 0; }
+.internal .mfoot > button:not(.ghost) { min-width: 80px; }
+.internal .fields .boxhead > button,
+.internal .fields .picker > button,
+.internal .fields .field-search input[type=search] { min-height: var(--control-height); }
+.internal .trackList.track-empty .scroller { display: none; }
+.internal .trackList.track-empty .trackHead { min-height: 165px; justify-content: center; flex-direction: column; }
+.internal .trackList.track-empty .track-actions { margin-left: 0; }
 #line .trend-panel { height: 100%; }
 #line.many { height: auto; }
 #line.many .trend-panel { height: clamp(184px, 21vh, 265px); }

@@ -303,13 +303,13 @@ export async function checkMatchingEditions(p) {
       await p.press('#teamPassword', 'Enter');
       await p.waitForSelector('#teamLogin [role=alert]:not(:empty)');
       assert.equal(await p.evaluate(() => window.googleCalls.length + window.calls.length), 0);
-      await p.fill('#teamPassword', 'invalid12345');
+      await p.fill('#teamPassword', password); // fallback cannot replace the current monthly password
       await p.press('#teamPassword', 'Enter');
       await p.waitForSelector('#teamLogin [role=alert]:not(:empty)');
       assert.equal(await p.evaluate(() => window.googleCalls.length + window.calls.length), 0);
       assert.equal(await p.locator('#shopLine,#keyInput,#shopOpen').count(), 0);
       await p.click('#changeTeamPassword');
-      await p.fill('#teamMasterPassword', 'invalid');
+      await p.fill('#teamMasterPassword', 'fixture-month'); // monthly login cannot change the password
       await p.fill('#teamNewPassword', 'team-change-1');
       await p.fill('#teamConfirmPassword', 'team-change-1');
       await p.click('#teamPasswordChange button.primary');
@@ -354,7 +354,7 @@ export async function checkMatchingEditions(p) {
       await p.click('[data-v=tracking]');
       assert.equal(await p.locator('[data-track]').count(), 4);
       await p.click('[data-track="3"]');
-      assert.equal(await p.locator('.trackList thead tr:last-child th').count(), 34);
+      assert.equal(await p.locator('.trackList thead tr:last-child th').count(), 20);
       await p.evaluate(() => {
         sessionStorage.removeItem('holdGoogle');
         window.resumeGoogle.forEach((resolve) => resolve());
@@ -486,7 +486,7 @@ export async function checkMatchingEditions(p) {
     else baseline = view;
     const beforeTabs = await p.evaluate(() => window.googleCalls.length);
     const nav = await p.locator('#side .nav').allTextContents();
-    assert.equal(nav.length, 10);
+    assert.equal(nav.length, 9);
     assert.equal(new Set(nav).size, nav.length);
     assert.deepEqual(nav.slice(-2), ['原表格', '数据来源']);
     for (const page of [
@@ -1309,7 +1309,7 @@ export async function checkMatchingEditions(p) {
       assert.equal(await savedId('skipImport'), undefined);
       assert(!(await p.evaluate(() => localStorage.getItem('mqx-team-session-v1'))).includes(password));
       const before = await p.evaluate(() => Date.now());
-      await p.clock.setFixedTime(new Date(before + 86400000));
+      await p.clock.setFixedTime(new Date(before + 8 * 86400000));
       await p.evaluate(() => window.dispatchEvent(new Event('mqx-sync-tick')));
       await p.waitForSelector('#teamPassword');
       await p.fill('#teamPassword', teamLoginPassword);

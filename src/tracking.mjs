@@ -1,5 +1,5 @@
 import { cutoff, days, shift, ranges, digest } from './google.mjs';
-import { sources, attribution, googleRows, summarize, funnel, periods } from './tracking-data.mjs';
+import { sources, attribution, googleRows, summarize, funnel } from './tracking-data.mjs';
 import { parseBook, exportBook, tabs } from './tracking-xlsx.mjs';
 import { thumbnail } from './product-images.mjs';
 import { icon } from './art.mjs';
@@ -119,26 +119,38 @@ function pickRange(root, start, end, first, last, apply) {
       <span>至</span>
       <label>截止日期<input type="date" id="trackTo" min="${start}" max="${end}" value="${last}" required></label>
     </div></div>
-    <div class="mfoot"><button type="button" class="ghost" id="trackAll">全部日期</button><div class="grow"></div>
+    <div class="mfoot"><button type="button" class="ghost" id="trackRecent">近 7 天</button>
+      <button type="button" class="ghost" id="trackAll">全部日期</button><div class="grow"></div>
       <button type="submit" class="primary">${icon('Check', 16)}应用</button></div></form>`);
   const from = dialog.querySelector('#trackFrom'), until = dialog.querySelector('#trackTo');
   const validate = () => until.setCustomValidity(from.value > until.value ? '截止日期不能早于起始日期' : '');
   from.oninput = until.oninput = validate;
+  dialog.querySelector('#trackRecent').onclick = () => {
+    dialog.close();
+    apply({ last: 7 });
+  };
   dialog.querySelector('#trackAll').onclick = () => {
     dialog.close();
-    apply(null, null);
+    apply({ all: true });
   };
   dialog.querySelector('form').onsubmit = event => {
     event.preventDefault();
     dialog.close();
-    apply(from.value, until.value);
+    apply({ from: from.value, until: until.value });
   };
 }
-function findInSheet(root, { esc, query, search, products, history, inventory, slug, onFilter, onProduct }) {
+function findInSheet(root, { esc, query, search, products, history, inventory, selected, onFilter, onProduct }) {
   const dialog = trackingDialog(root, '搜索商品或表格', `
     ${searchBox('搜索款号、SKU、商品、规格、日期或数值')}
-    <div class="track-results"></div>`);
+    <div class="track-results"></div>
+    <div class="mfoot track-pick-actions">
+      <button type="button" data-pick-all>全选商品</button>
+      <button type="button" data-pick-none>全不选</button>
+      <span data-pick-count></span>
+      <button type="button" class="primary" data-pick-apply>${icon('Check', 16)}应用</button>
+    </div>`);
   const input = dialog.querySelector('input'), list = dialog.querySelector('.track-results');
+  const chosen = new Set((Array.isArray(selected) ? selected : selected ? [selected] : []).filter(Boolean));
   const variants = new Map();
   const index = trackingSearchIndex(history, inventory, variants);
   const entries = products.map(p => ({ p, text: normalizeSearch(index(p)) }));
@@ -151,19 +163,25 @@ function findInSheet(root, { esc, query, search, products, history, inventory, s
     const more = !matching.length && lines.length > 3 ? `<small>共 ${lines.length} 个 SKU</small>` : '';
     return visible.map(line => `<small>${esc(line)}</small>`).join('') + more;
   }
-  function find() {
+  let visible = entries;
+  function find(keepPosition = false) {
+    const top = keepPosition === true ? list.scrollTop : 0;
     const term = input.value.trim();
     const matches = trackingRowFilter(term);
     const items = entries.filter(entry => matches(entry.text));
+    visible = items;
+    dialog.querySelector('[data-pick-all]').textContent = term ? '全选结果' : '全选商品';
+    dialog.querySelector('[data-pick-all]').disabled = items.length === 0;
     const count = term ? search(term, true) : 0;
     const rowChoice = count
       ? `<button data-rows>${icon('TableProperties', 17)}<span>筛选本表</span>${count} 条${icon('ChevronRight', 15)}</button>`
       : !term && query ? `<button data-rows>${icon('RefreshCcw', 16)}显示全部记录</button>` : '';
-    const heading = items.length ? `<div class="track-result-title">${slug ? '选择商品' : '查看每日链接单品数据'}（${items.length}）</div>` : '';
+    const heading = items.length ? `<div class="track-result-title">选择商品（${items.length}）</div>` : '';
     list.innerHTML = rowChoice + heading + items.map(({ p }) =>
-      `<button data-slug="${esc(p.slug)}" title="${esc(p.slug)}" aria-pressed="${p.slug === slug}">${thumbnail(p.slug, esc)}<span>${esc(p.title || p.slug)}<small>SPU ${esc(p.spu)}　${esc(p.slug)}</small>${variantLines(p, term)}</span>${icon(p.slug === slug ? 'Check' : 'ChevronRight', 16)}</button>`
+      `<button data-slug="${esc(p.slug)}" title="${esc(p.slug)}" aria-pressed="${chosen.has(p.slug)}">${thumbnail(p.slug, esc)}<span>${esc(p.title || p.slug)}<small>SPU ${esc(p.spu)}　${esc(p.slug)}</small>${variantLines(p, term)}</span><i class="track-check${chosen.has(p.slug) ? ' checked' : ''}" aria-hidden="true">${chosen.has(p.slug) ? icon('Check', 14) : ''}</i></button>`
     ).join('') || '<p role="status">没有匹配的商品或记录</p>';
-    list.scrollTop = 0;
+    list.scrollTop = top;
+    dialog.querySelector('[data-pick-count]').textContent = chosen.size ? `已选 ${chosen.size} 个商品` : '未选择商品';
   }
   input.value = query;
   input.oninput = find;
@@ -183,15 +201,46 @@ function findInSheet(root, { esc, query, search, products, history, inventory, s
   list.onclick = e => {
     const button = e.target.closest('button');
     if (!button) return;
+    if (button.hasAttribute('data-rows')) {
+      dialog.close();
+      onFilter(input.value.trim());
+      return;
+    }
+    const value = button.dataset.slug;
+    if (!value) return;
+    if (chosen.has(value)) chosen.delete(value);
+    else chosen.add(value);
+    find(true);
+    list.querySelector(`[data-slug="${CSS.escape(value)}"]`)?.focus({ preventScroll: true });
+  };
+  dialog.querySelector('[data-pick-all]').onclick = () => {
+    visible.forEach(({ p }) => chosen.add(p.slug));
+    find(true);
+  };
+  dialog.querySelector('[data-pick-none]').onclick = () => {
+    chosen.clear();
+    find(true);
+  };
+  dialog.querySelector('[data-pick-apply]').onclick = () => {
     dialog.close();
-    if (button.hasAttribute('data-rows')) onFilter(input.value.trim());
-    else onProduct(button.dataset.slug);
+    onProduct([...chosen]);
   };
   find();
   input.focus();
   input.select();
 }
 const key = (type, d) => `tracking:${type === 12 ? 2 : 1}:${type}:${d}`;
+// The daily sheets can start on different days. Keep the full history selectable in every tab.
+const trackingStart = book => Object.values(book.starts).sort()[0];
+export function trackingRange(book, end, period) {
+  const start = trackingStart(book);
+  const valid = d => typeof d === 'string' && /^\d{4}-\d\d-\d\d$/.test(d) &&
+    d >= start && d <= end && Number.isFinite(Date.parse(d)) && shift(d, 0) === d;
+  if (valid(period?.from) && valid(period?.until) && period.from <= period.until)
+    return { start, first: period.from, last: period.until };
+  const recent = shift(end, -6);
+  return { start, first: period?.all === true || recent < start ? start : recent, last: end };
+}
 export async function fillTracking(book, end, { storage, google, shop, progress, cacheOnly, recheckRecent }, force = false) {
   const data = {},
     issues = [],
@@ -200,17 +249,11 @@ export async function fillTracking(book, end, { storage, google, shop, progress,
     settledThrough = cutoff();
   let failed = false;
   let ga, shopApi;
-  const earliest = [book.starts[1], book.starts[2]].sort()[0];
-  const productStart = [book.starts[2], shift(end, -6), end.slice(0, 8) + '01'].sort()[0];
+  const earliest = trackingStart(book);
+  // The original Excel template also requires a full week and month of product data.
+  const productStart = [earliest, shift(end, -6), end.slice(0, 8) + '01'].sort()[0];
   for (const type of types) {
-    const start =
-      type === 12
-        ? book.starts[4]
-        : [5, 7].includes(type)
-          ? book.starts[1]
-          : type === 6
-            ? [earliest, productStart].sort()[0]
-            : productStart;
+    const start = [6, 8, 9].includes(type) ? productStart : earliest;
     // Legacy channel rows cannot establish distinct user counts. Keep them in the
     // workbook, but only use verified daily totals in the funnel.
     const manual = type === 12 ? new Map() : book.manual[type];
@@ -341,7 +384,7 @@ export function tracking(deps) {
   const searches = new Map();
   const view = uiSettings('tracking');
   function remember() {
-    view.save({ tab, from, until, searches: Object.fromEntries(searches),
+    view.save({ tab, period, searches: Object.fromEntries(searches),
       product: book.chosen[2], funnel: book.chosen[4] });
   }
   let template,
@@ -356,8 +399,8 @@ export function tracking(deps) {
     loading = false,
     root,
     esc,
-    from,
-    until;
+    rangeButton,
+    period;
   const $ = (s) => root?.querySelector(s);
   const active = () => root?.isConnected && document.body.dataset.page === 'tracking';
   function progress(msg) {
@@ -386,13 +429,16 @@ export function tracking(deps) {
     const prefs = file ? {} : view.saved;
     if (file) view.clear();
     if (Number.isInteger(prefs.tab) && tabs[prefs.tab - 1]) tab = prefs.tab;
-    for (const [page, slug] of [[2, prefs.product], [4, prefs.funnel]])
-      if (book.base.some(p => p.slug === slug)) book.chosen[page] = slug;
+    for (const [page, value] of [[2, prefs.product], [4, prefs.funnel]]) {
+      const values = Array.isArray(value) ? value : value ? [value] : [];
+      const valid = values.filter((slug) => book.base.some(p => p.slug === slug));
+      if (valid.length || (Array.isArray(value) && !value.length))
+        book.chosen[page] = valid.length === 1 ? valid[0] : valid;
+    }
     for (const page of [1,2,3,4])
       if (typeof prefs.searches?.[page] === 'string') searches.set(page, prefs.searches[page]);
     await deps.importProductImages?.(book.products);
-    from = /^\d{4}-\d\d-\d\d$/.test(prefs.from) ? prefs.from : null;
-    until = /^\d{4}-\d\d-\d\d$/.test(prefs.until) ? prefs.until : null;
+    period = prefs.period ?? { from: prefs.from, until: prefs.until };
     report = await fillTracking(book, end, { ...deps, cacheOnly: true });
     window.__local?.refreshCodes?.();
     render();
@@ -470,16 +516,26 @@ export function tracking(deps) {
               '分析与优化',
             ]
           : [];
+    const { start, first, last } = book ? trackingRange(book, end, period) : {};
+    const dateText = !first ? '' : first.replaceAll('-', '/') + (first === last ? '' : ' – ' +
+      (first.slice(0, 4) === last.slice(0, 4) ? last.slice(5) : last).replaceAll('-', '/'));
+    if (rangeButton) {
+      rangeButton.hidden = !report;
+      rangeButton.setAttribute('aria-label', '选择日期，' + dateText);
+      rangeButton.innerHTML = icon('CalendarDays', 16) + dateText + icon('ChevronDown', 14);
+      rangeButton.onclick = () => pickRange(root, start, end, first, last, selection => {
+        period = selection;
+        render();
+      });
+    }
     const headings = traffic
-      ? ['年份', 'Handle', '商品名称', 'SPU', '图片', '排序', ...metrics, ...metrics]
+      ? ['年份', 'Handle', '商品名称', 'SPU', '图片', '排序', ...metrics]
       : ['日期', '星期', ...metrics, ...extra];
     const groups = traffic
       ? [
           ['商品资料', 6],
-          ['近 7 天 · 销售', 5],
-          ['近 7 天 · 广告', 9],
-          ['本月至今 · 销售', 5],
-          ['本月至今 · 广告', 9],
+          [dateText ? `${dateText} · 销售` : '销售', 5],
+          [dateText ? `${dateText} · 广告` : '广告', 9],
         ]
       : steps
         ? [
@@ -522,8 +578,8 @@ export function tracking(deps) {
       }
     };
     if (!template) {
-      $('.trackList tbody').innerHTML =
-        `<tr><td colspan="${headings.length}">${loading ? '正在读取…' : '首次使用，请先选择追踪表（.xlsx）'}</td></tr>`;
+      $('.trackList').classList.add('track-empty');
+      if (!loading && !busy && !error) $('#trackStatus').textContent = '导入追踪表（.xlsx）后查看四张报表';
       return;
     }
     $('#trackExport').onclick = async () => {
@@ -554,30 +610,21 @@ export function tracking(deps) {
       if (confirm('重新读取接口补录数据及全部漏斗日期？原表明细保持不变。')) refresh(null, true);
     };
     const filter = $('.trackFilter'),
-      slug = book.chosen[tab];
-    const start = book.starts[tab],
-      last = until && until >= start && until <= end ? until : end,
-      first = from && from >= start && from <= last ? from : start;
-    const dates = traffic ? periods(end) : days(first, last);
-    const current = book.base.find(p => p.slug === slug);
-    const caption = current ? [current.spu, current.title || current.slug].join('　') : '';
-    const hint = '搜索商品、SKU 或表格内容';
-    const dateText = first && last ? first.replaceAll('-', '/') + ' – ' +
-      (first.slice(0, 4) === last.slice(0, 4) ? last.slice(5) : last).replaceAll('-', '/') : '';
+      slug = book.chosen[tab],
+      selected = Array.isArray(slug) ? slug : slug ? [slug] : [];
+    const emptySelection = (tab === 2 || steps) && !selected.length;
+    const dates = emptySelection ? [] : days(first, last);
+    const current = selected.length === 1 ? book.base.find(p => p.slug === selected[0]) : null;
+    const caption = current
+      ? [current.spu, current.title || current.slug].join('　')
+      : selected.length > 1 ? `已选 ${selected.length} 个商品` : '';
+    const hint = emptySelection ? '选择商品' : '搜索商品、SKU 或表格内容';
     filter.innerHTML = traffic ? searchBox('搜索商品、SKU、款号或数值') : `
       <div class="track-find">
         <button id="trackProduct" aria-haspopup="dialog" aria-label="搜索商品或表格">${icon('Search', 16)}<span></span></button>
         <button id="trackClear" aria-label="清除表内搜索" hidden>${icon('X', 14)}</button>
-      </div>
-      <button id="trackRange" aria-haspopup="dialog" aria-label="选择日期，${dateText}">${icon('CalendarDays', 15)}${dateText}${icon('ChevronDown', 14)}</button>`;
+      </div>`;
     filter.insertAdjacentHTML('beforeend', '<small id="trackCount" role="status"></small>');
-    if (!traffic) {
-      $('#trackRange').onclick = () => pickRange(root, start, end, first, last, (a, b) => {
-        from = a;
-        until = b;
-        render();
-      });
-    }
 
     const cell = (v) => `<td title="${esc(v ?? '')}">${esc(v ?? '—')}</td>`;
     const numbers = (values) => metrics.map((k, i) => `<td>${fmt(values[i], k)}</td>`).join('');
@@ -586,19 +633,20 @@ export function tracking(deps) {
       ? book.products
           .map(
             (p) =>
-              `<tr>${[p.year, p.slug, p.title, p.spu].map(cell).join('')}<td>${thumbnail(p.slug, esc) || (p.picture ? `<img alt="商品图" loading="lazy" width="42" height="42" src="${esc(p.picture)}">` : '')}</td>${cell(p.sort)}${dates.map((range) => numbers(summarize(data, range, p.slug))).join('')}</tr>`,
+              `<tr>${[p.year, p.slug, p.title, p.spu].map(cell).join('')}<td>${thumbnail(p.slug, esc) || (p.picture ? `<img alt="商品图" loading="lazy" width="42" height="42" src="${esc(p.picture)}">` : '')}</td>${cell(p.sort)}${numbers(summarize(data, dates, p.slug))}</tr>`,
           )
           .join('')
       : dates
           .reverse()
           .map((d) => {
             const values = steps ? funnel(data, d, slug) : summarize(data, [d], slug);
-            const cached = tab === 2 && slug !== book.originalSlug ? null : book.extras[tab]?.get(d);
+            const cached = tab === 2 && (Array.isArray(slug) || slug !== book.originalSlug) ? null : book.extras[tab]?.get(d);
             return `<tr>${cell(d)}${cell('周' + '日一二三四五六'[new Date(d).getUTCDay()])}${numbers(values)}${extra.map((_, i) => cell(cached?.[i])).join('')}</tr>`;
           })
           .join('');
     const aliases = traffic && trackingSearchIndex(data[6], deps.shop?.inv?.rows);
     const search = rowSearch(tbody, traffic && (i => aliases(book.products[i])));
+    if (emptySelection) tbody.querySelector('td span').textContent = '请先选择商品';
     const applySearch = query => {
       searches.set(tab, query);
       remember();
@@ -621,13 +669,15 @@ export function tracking(deps) {
     } else {
       $('#trackClear').onclick = () => applySearch('');
       $('#trackProduct').onclick = () => findInSheet(root, {
-        esc, query: searches.get(tab) || '', search, products: book.base, slug,
+        esc, query: searches.get(tab) || '', search, products: book.base, selected,
         history: data[6], inventory: deps.shop?.inv?.rows,
         onFilter: applySearch,
         onProduct: value => {
           // Store totals cannot be attributed to one SKU. Open the single-link sheet.
+          if (tab === 1 && !value.length) return;
           if (tab === 1) tab = 2;
-          book.chosen[tab] = value;
+          book.chosen[tab] = Array.isArray(value) ? (value.length === 1 ? value[0] : value) : value;
+          remember();
           searches.delete(tab);
           render();
         },
@@ -649,17 +699,17 @@ export function tracking(deps) {
     get cutoffInfo() {
       if (!report) return null;
       const scope = tab === 1 ? [5, 6, 7] : tab === 4 ? [12] : [6, 8, 9];
-      const date = tab !== 3 && until && until >= book.starts[tab] && until <= end ? until : end;
+      const { first, last: date } = trackingRange(book, end, period);
       const available = (type) =>
         [...report.data[type].keys()]
-          .filter((d) => d <= date)
+          .filter((d) => d >= first && d <= date)
           .sort()
           .at(-1);
       const dates = scope.map(available);
       return {
         date: dates.every(Boolean) ? dates.sort()[0] : null,
         link: scope.includes(8),
-        gaps: scope.some((type) => report.coverage[types.indexOf(type)].missing.some((d) => d <= date)),
+        gaps: scope.some((type) => report.coverage[types.indexOf(type)].missing.some((d) => d >= first && d <= date)),
       };
     },
     get rawTables() {
@@ -697,9 +747,10 @@ export function tracking(deps) {
     preview,
     refresh,
     render,
-    view(el, escape) {
+    view(el, escape, button) {
       root = el;
       esc = escape;
+      rangeButton = button;
       render();
     },
   };

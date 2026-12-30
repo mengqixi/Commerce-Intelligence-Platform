@@ -274,7 +274,7 @@ function settings(mode = 'sync') {
     onlyShop = mode === 'shop',
     onlyGoogle = mode === 'google';
   const title = onlyShop ? '连接 Shopify' : onlyGoogle ? '连接 Google' : keys ? '管理密钥' : '本机同步';
-  dlg.innerHTML = `<div class="mtitle"><h2>${title}</h2><button id="dismiss">关闭</button></div><div class="mbody">${memory.shop && !onlyGoogle ? '<div id="shopSettings"></div>' : ''}</div>`;
+  dlg.innerHTML = `<div class="mtitle"><h2>${title}</h2><button class="ghost" id="dismiss" aria-label="关闭">${icon('X', 18)}</button></div><div class="mbody">${memory.shop && !onlyGoogle ? '<div id="shopSettings"></div>' : ''}</div>`;
   $('#dismiss').onclick = () => dlg.close();
   dlg.onclose = () => {
     if (!dlg.open) dlg.innerHTML = '';

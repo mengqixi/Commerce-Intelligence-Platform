@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { days, shift, cutoff } from '../src/google.mjs';
-import { fillTracking, trackingSearchIndex, trackingRowFilter } from '../src/tracking.mjs';
+import { fillTracking, trackingRange, trackingSearchIndex, trackingRowFilter } from '../src/tracking.mjs';
 import { attribution, funnel, googleRows, periods, summarize } from '../src/tracking-data.mjs';
 
 const end = shift(cutoff(), 3),
@@ -34,6 +34,21 @@ const book = {
   manual: Object.fromEntries([5, 6, 7, 8, 9, 12].map((i) => [i, new Map()])),
 };
 const variants = new Map();
+{
+  const start = '2026-12-01', end = '2027-01-02';
+  const mixed = { starts: { 1: start, 2: '2026-12-05', 4: '2026-12-15' } };
+  const recent = { start, first: '2026-12-27', last: end };
+  assert.deepEqual(trackingRange(mixed, end), recent);
+  assert.deepEqual(trackingRange(mixed, end, { all: true }), { start, first: start, last: end });
+  assert.deepEqual(trackingRange(mixed, end, { from: start, until: start }), { start, first: start, last: start });
+  assert.deepEqual(trackingRange(mixed, end, { from: end, until: start }), recent);
+  assert.deepEqual(trackingRange(mixed, end, { from: '2026-12-32', until: end }), recent);
+  assert.deepEqual(trackingRange(mixed, '2026-12-02', { last: 7 }), { start, first: start, last: '2026-12-02' });
+  const leap = { starts: { 1: '2028-02-01', 2: '2028-02-01', 4: '2028-02-01' } };
+  const selected = { from: '2028-02-29', until: '2028-03-01' };
+  assert.deepEqual(trackingRange(leap, '2028-03-10', selected),
+    { start: '2028-02-01', first: selected.from, last: selected.until });
+}
 const searchText = trackingSearchIndex(new Map([[start, [
   { A: 'first', E: 'Test-001', D: 'Black' }, { A: '未匹配', E: 'unlinked' },
 ]]]), [{ handle: 'second', sku: 'Test-002', variant: 'White' }], variants);
@@ -123,6 +138,9 @@ const deps = {
   progress: () => {},
 };
 const preview = await fillTracking(book, end, { ...deps, cacheOnly: true });
+const mixedPreview = await fillTracking({ ...book, starts: { 1: start, 2: gap, 4: gap } }, end, { ...deps, cacheOnly: true });
+assert(mixedPreview.coverage.every(c => c.total === 45));
+assert(mixedPreview.coverage.at(-1).missing.includes(start));
 assert.equal(calls.length, 0);
 assert(preview.data[5].has(start));
 assert(preview.coverage[0].missing.includes(gap));
@@ -136,8 +154,13 @@ assert.deepEqual(
   summarize(out.data, [gap], 'second').slice(0, 11),
   [20, 3, 2, 0.1, 125, 100, 4, 0.04, 5, 2, 114],
 );
+assert.deepEqual(
+  summarize(out.data, [gap], ['first', 'second']).slice(0, 11),
+  [20, 3, 2, 0.1, 125, 100, 4, 0.04, 5, 2, 114],
+);
 assert.equal(summarize(out.data, [gap], 'first')[1], 0);
 assert.deepEqual(funnel(out.data, gap, 'second').slice(0, 7), [10, 5, 3, 2, 1, 0.5, 0.6]);
+assert.deepEqual(funnel(out.data, gap, ['first', 'second']).slice(0, 7), [10, 5, 3, 2, 1, 0.5, 0.6]);
 assert.equal(funnel(out.data, end, 'second')[5], null);
 assert.deepEqual(
   periods('2027-01-01').map((x) => x.length),
