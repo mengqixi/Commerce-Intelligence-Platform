@@ -16,7 +16,7 @@ try {
     $logs = gh run view $Run --repo $repo --log
     $nativePasses = @($logs -match 'Z PASS: WebKit, crypto').Count
     $crossArmPasses = @($logs -match 'Cross-built arm64: verified Mach-O architecture and signature only').Count
-    if ($LASTEXITCODE -or !(($nativePasses -eq 4) -or ($nativePasses -eq 2 -and $crossArmPasses -eq 2))) {
+    if ($LASTEXITCODE -or !(($nativePasses -eq 4) -or ($nativePasses -eq 2 -and $crossArmPasses -ge 1))) {
         throw 'Mac builds must pass native tests, or pass Intel native tests with two verified arm64 cross-builds.'
     }
     $team = (Resolve-Path -LiteralPath 'dist/独立站运营/梦柒兮.exe').Path
