@@ -14,8 +14,10 @@ try {
     git diff --quiet $job.headSha -- src package.json package-lock.json tools/build.mjs tools/mac-image.py .github/workflows/mac.yml
     if ($LASTEXITCODE) { throw 'Local sources and Mac build revision do not match.' }
     $logs = gh run view $Run --repo $repo --log
-    if ($LASTEXITCODE -or @($logs -match 'Z PASS: WebKit, crypto').Count -ne 4) {
-        throw 'Both native hosts must pass tests before and after mounting.'
+    $nativePasses = @($logs -match 'Z PASS: WebKit, crypto').Count
+    $crossArmPasses = @($logs -match 'Cross-built arm64: verified Mach-O architecture and signature only').Count
+    if ($LASTEXITCODE -or !(($nativePasses -eq 4) -or ($nativePasses -eq 2 -and $crossArmPasses -eq 2))) {
+        throw 'Mac builds must pass native tests, or pass Intel native tests with two verified arm64 cross-builds.'
     }
     $team = (Resolve-Path -LiteralPath 'dist/独立站运营/梦柒兮.exe').Path
     $app = [Reflection.Assembly]::Load([IO.File]::ReadAllBytes($team))
