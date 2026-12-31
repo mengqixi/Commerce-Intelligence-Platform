@@ -3,6 +3,33 @@ import { generateKeyPairSync, randomBytes, createCipheriv, pbkdf2Sync } from 'no
 import { trendColor } from '../src/chart-colors.mjs';
 const fixedCostColor = trendColor('cost');
 
+export async function checkSearchPopup(p, input, field, count, verify) {
+  const dialog = p.locator('.search-dialog[open]');
+  const open = async () => {
+    await p.click(input);
+    await dialog.waitFor();
+    if (field) await dialog.locator('select').selectOption(field);
+  };
+  await open();
+  const boxes = dialog.locator('.search-values input');
+  for (let i = 0; i < count; i++) await boxes.nth(i).check();
+  await dialog.locator('[data-review]').click();
+  assert.equal(await boxes.count(), count);
+  if (process.env.MQX_PREVIEW && p.context().browser().browserType().name() === 'chromium')
+    await p.screenshot({path: 'build/playwright/multi-' + input.slice(1) + '.png'});
+  await dialog.locator('[data-apply-results]').click();
+  assert.equal(await p.getAttribute(input, 'placeholder'), '已选 ' + count + ' 项');
+  await verify();
+  await open();
+  await dialog.locator('[data-clear-results]').click();
+  await p.keyboard.press('Escape');
+  await verify();
+  await open();
+  await dialog.locator('[data-clear-results]').click();
+  await dialog.locator('[data-apply-results]').click();
+  assert(!(await p.getAttribute(input, 'placeholder')).startsWith('已选'));
+}
+
 export async function checkNumberedChoices(labels) {
   const badges = await labels.evaluateAll(items => items.map(label => {
     const input = label.querySelector('input');
@@ -24,6 +51,29 @@ async function checkCatalogColumns(p) {
   const before = await selected();
   assert.equal(before.length, 7);
   assert(await dialog.isHidden());
+  await checkSearchPopup(p, '#searchRows', 'sku', 2, async () => {
+    assert.equal(await p.locator('#lines tbody tr').count(), 2);
+  });
+  // Across searches, retain both IDs. A second field must narrow them, not add rows.
+  await p.click('#searchRows');
+  const picker = p.locator('.search-dialog[open]');
+  for (const id of ['BAG-101', 'BAG-102']) {
+    await picker.locator('input[type=search]').fill(id);
+    await picker.locator('[data-all-results]').click();
+  }
+  await picker.locator('select').selectOption('gcolor');
+  await picker.locator('.search-values label').filter({hasText:'黑色'}).click();
+  await picker.locator('[data-apply-results]').click();
+  assert.equal(await p.locator('#lines tbody tr').count(), 1);
+  assert.match(await p.innerText('#lines tbody'), /BAG-101/);
+  await p.click('[data-act=sourceChoice][data-v=google]');
+  await p.waitForSelector('#lines tbody tr');
+  assert.equal(await p.locator('#lines tbody tr').count(), 1);
+  await p.click('#searchRows');
+  await picker.locator('[data-review]').click();
+  assert.equal(await picker.locator('input:checked').count(), 3);
+  await picker.locator('[data-clear-results]').click();
+  await picker.locator('[data-apply-results]').click();
   await open();
   assert(await dialog.isVisible());
   assert(await p.locator('#fieldResults table').isVisible());
@@ -352,15 +402,18 @@ export async function checkMatchingEditions(p) {
       await p.waitForFunction(() => window.resumeGoogle?.length > 0);
       assert(await p.locator('[data-act=sync]').isDisabled());
       await p.click('[data-v=tracking]');
-      assert.equal(await p.locator('[data-track]').count(), 4);
-      await p.click('[data-track="3"]');
+      assert.deepEqual(await p.locator('[data-track]').allTextContents(), ['每日店铺数据', '每日链接单品数据', '漏斗分析']);
+      await p.click('[data-v=productTraffic]');
+      assert.equal(await p.locator('#top h1').innerText(), '产品流量数据');
+      assert.equal(await p.locator('[data-track]').count(), 0);
       assert.equal(await p.locator('.trackList thead tr:last-child th').count(), 20);
       await p.evaluate(() => {
         sessionStorage.removeItem('holdGoogle');
         window.resumeGoogle.forEach((resolve) => resolve());
       });
       await p.waitForFunction(() => !window.__local.auto);
-      assert(await p.locator('[data-track="3"][aria-pressed=true]').isVisible());
+      assert(await p.locator('[data-v=productTraffic][aria-current=page]').isVisible());
+      assert(await p.locator('#trackImport').isVisible());
       await p.click('[data-v=home]');
     }
     const view = await dashboard();
@@ -486,7 +539,8 @@ export async function checkMatchingEditions(p) {
     else baseline = view;
     const beforeTabs = await p.evaluate(() => window.googleCalls.length);
     const nav = await p.locator('#side .nav').allTextContents();
-    assert.equal(nav.length, 9);
+    assert.equal(nav.length, 10);
+    assert.deepEqual(nav.slice(-5, -2), ['SEO 自然搜索分析', '产品流量数据', '自定义数据查询']);
     assert.equal(new Set(nav).size, nav.length);
     assert.deepEqual(nav.slice(-2), ['原表格', '数据来源']);
     for (const page of [
@@ -516,6 +570,7 @@ export async function checkMatchingEditions(p) {
       'organic',
       'query',
       'page',
+      'productTraffic',
       'tracking',
       'source',
     ]) {
@@ -602,6 +657,8 @@ export async function checkMatchingEditions(p) {
           assert.deepEqual(headers.slice(0, 2), visits ? ['着陆页', '设备'] : ['流量渠道', '来源与媒介']);
           const rows = p.locator('.insights tbody tr');
           assert.equal(await rows.count(), 2);
+          await checkSearchPopup(p, '#insightSearch', visits ? 'deviceCategory' : 'sessionSourceMedium', 1,
+            async () => assert.equal(await rows.count(), 1));
           assert.deepEqual((await rows.first().locator('td').allTextContents()).slice(0, 3),
             visits ? ['/bags', '电脑', '2'] : ['Organic Search', 'google / organic', '2']);
           await p.fill('#insightSearch', visits ? '手机' : 'bing');
@@ -635,7 +692,7 @@ export async function checkMatchingEditions(p) {
       const daily = ['product', 'ad', 'pivot', 'region', 'placement', 'term', 'age'].includes(page);
       assert.match(
         text,
-        page === 'tracking' ? /尚未导入原表格/ : snapshot
+        ['tracking', 'productTraffic'].includes(page) ? /尚未导入原表格/ : snapshot
           ? /快照|周榜日期/
           : page === 'catalog'
             ? /快照 2027-01-13/
@@ -776,6 +833,26 @@ export async function checkMatchingEditions(p) {
       assert.match(await p.innerText('#freshness'), /23:59:59/);
       assert.equal(await p.locator('.ad-report table').count(), 1);
       assert.equal(await p.locator('.ad-bars.hours .ad-bar').count(), 24);
+      const hourBars = p.locator('.ad-bars.hours .ad-bar');
+      const amounts = () => p.locator('.hour-values b').allTextContents();
+      await hourBars.nth(0).hover();
+      assert.deepEqual(await amounts(), ['—','—']);
+      await hourBars.nth(10).hover();
+      assert.deepEqual(await amounts(), ['3','0']);
+      await p.click('#hourMetrics');
+      await p.click('dialog[open] [data-bulk]');
+      assert.equal(await p.locator('.hour-options :checked').count(), 7);
+      await p.click('dialog[open] [data-bulk]');
+      assert(await p.isDisabled('[data-act=applyHours]'));
+      await p.keyboard.press('Escape');
+      assert.equal(await hourBars.first().locator('i').count(),2);
+      await p.click('#hourMetrics');
+      await p.check('.hour-options input[value=cost]');
+      await p.click('[data-act=applyHours]');
+      await hourBars.nth(21).focus();
+      assert.deepEqual(await amounts(), ['3','0','$12.00']);
+      await p.keyboard.press('ArrowLeft');
+      assert.deepEqual(await amounts(), ['3','0','$11.00']);
       assert.match(await body.innerText(), /10:00/);
       await p.click('.ad-report [data-step=next]');
       assert.match(await body.innerText(), /21:00/);
@@ -790,7 +867,12 @@ export async function checkMatchingEditions(p) {
       assert.equal(await body.locator('tr[data-act=detail]').count(), 1);
       assert.deepEqual(await p.locator('#adGroup option').allTextContents(), ['全部广告组', 'Group 11', 'Other']);
       await p.selectOption('#adGroup', 'Other');
-      await p.selectOption('#adMetric','cost');
+      assert.equal(await hourBars.first().locator('i').count(),3);
+      await p.click('#hourMetrics');
+      await p.uncheck('.hour-options input[value=imps]');
+      await p.uncheck('.hour-options input[value=clicks]');
+      await p.click('[data-act=applyHours]');
+      assert.equal(await hourBars.first().locator('i').count(),1);
       assert.match(await p.innerText('.ad-bars'), /\$5\.00/);
       assert.match(await body.innerText(), /\$5\.00/);
       await dimension('region');
@@ -848,6 +930,11 @@ export async function checkMatchingEditions(p) {
       assert.equal(await p.locator('#compare').count(), 0);
       await p.click('[data-act=apiFields]');
       await p.waitForSelector('[data-pick="segments.product_brand"]');
+      await p.click('#findField');
+      await p.check('.api-choices [data-pick="segments.product_brand"]');
+      await p.click('.api-choices [data-cancel]');
+      assert(!await p.isChecked('[data-pick="segments.product_brand"]'));
+      await p.click('#findField');
       assert.doesNotMatch(await p.innerText('#fieldList'), /自定义字段/);
       await p.fill('#findField','商品品牌');
       assert.deepEqual(await p.locator('#fieldList .field-pair small').allTextContents(), ['segments.product_brand']);
@@ -856,6 +943,7 @@ export async function checkMatchingEditions(p) {
       assert.equal(await p.innerText('#fieldList .field-pair b'), '商品五级类型');
       await p.fill('#findField','商品类目');
       await p.check('[data-pick="segments.product_category_level3"]');
+      await p.click('.api-choices [data-confirm]');
       await p.fill('#findField','');
       await p.check('[data-pick="segments.product_condition"]');
       await p.check('[data-pick="segments.product_custom_attribute0"]');
@@ -1017,7 +1105,13 @@ export async function checkMatchingEditions(p) {
       await p.click('[data-act=matrixView][data-v="1"]');
       assert.equal(await p.locator('.matrix').count(), 1);
       assert.equal(await p.locator('#content > .list').count(), 1);
+      await p.fill('#detailSearch', 'missing');
+      assert.equal(await p.locator('.matrix tbody tr').count(), 0);
+      await p.fill('#detailSearch', '手提包');
+      assert(await p.locator('.matrix tbody tr').count());
       await p.click('[data-act=level][data-v=spu]');
+      assert.equal(await p.inputValue('#detailSearch'), '手提包');
+      await p.fill('#detailSearch', '');
       assert.equal(await p.locator('[data-act=level]').count(), 2);
       assert.equal(await p.locator('[data-act=filter]').count(), 0);
       assert.equal(await p.locator('[data-act=level][data-v=spu]').getAttribute('aria-pressed'), 'true');
@@ -1037,6 +1131,8 @@ export async function checkMatchingEditions(p) {
       await p.click('[data-act=clearPlacement]');
       await p.click('[data-act=lastPlacement]');
       assert.match(await p.innerText('.list tbody'), /example.invalid/);
+      await checkSearchPopup(p, '#rowSearch', null, 1,
+        async () => assert.match(await p.innerText('.list tbody'), /example.invalid/));
       assert.equal(await p.locator('[data-act=rowSearch]').count(), 0);
       await p.fill('#rowSearch', 'missing');
       await p.waitForSelector('[data-act=clearPlacement]');
@@ -1201,6 +1297,23 @@ export async function checkMatchingEditions(p) {
     );
     const allSales = ['sales', 'buys', 'cartRate', 'buyRate'];
     await openSales();
+    const searchDetails = async () => {
+      const before = await p.innerText('.kpis');
+      await checkSearchPopup(p, '#detailSearch', 'sku', 1, async () => {
+        assert.equal(await p.locator('.list tbody [data-act=detail]').count(), 1);
+        assert.equal(await p.innerText('.kpis'), before);
+      });
+      await p.fill('#detailSearch', 'not-found');
+      assert.equal(await p.locator('.list tbody tr').count(), 0);
+      assert.match(await p.innerText('#reportPager'), /没有匹配/);
+      for (const q of ['测试商品', 'a12b3412345bk', '12345', 'shopify_ZZ_100_101']) {
+        await p.fill('#detailSearch', q);
+        assert.equal(await p.locator('.list tbody [data-act=detail]').count(), 1);
+        assert.equal(await p.innerText('.kpis'), before);
+      }
+      await p.fill('#detailSearch', '');
+    };
+    await searchDetails();
     assert.deepEqual(await checkedCards(), allSales);
     assert.equal(await p.locator('.trend-labels button').count(), 4);
     const selectedPeriod = () => p.getAttribute('.trend-period [aria-pressed=true]', 'data-period');
@@ -1225,6 +1338,7 @@ export async function checkMatchingEditions(p) {
     await navigate('product');
     await p.click('[data-act=level][data-v=sku]');
     assert.equal(await p.innerText('.product-code'), 'SKU A12B3412345BK · SPU 12345');
+    await searchDetails();
     assert.deepEqual(await p.locator('.trend-labels button:has(.trend-overlap)').evaluateAll(
       buttons => buttons.map(b => b.dataset.v)), ['cost', 'orders']);
     assert.equal(await p.innerText('.kpi[data-v=cost] .prior-value'), '上期 $140.00');

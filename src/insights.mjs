@@ -1,6 +1,7 @@
+import { bindSearch, selections, selectionFilter } from './search-filter.mjs';
 import { pagination } from './pagination.mjs';
 import { uiSettings, pageLength } from './preferences.mjs';
-import { thumbnail } from './product-images.mjs';
+import { thumbnail, thumbnailSource } from './product-images.mjs';
 import { analytics, deviceLabel, merchantAccount, digest, shift, cutoff } from './google.mjs';
 import { icon as I } from './art.mjs';
 
@@ -327,13 +328,20 @@ export function insightView(root, page, from, to, local, esc) {
   const deviceColumn = keys.indexOf('deviceCategory');
   const view = uiSettings('insight-' + page);
   if (typeof view.saved.search === 'string') search.value = view.saved.search;
+  const searchColumns = keys.map((key, i) => ({
+    key, label: headers[i], get: r => r[i], display: value => i === deviceColumn ? deviceLabel(value, value) : value,
+    note: key === 'offerId' ? r => r[keys.indexOf('title')] : undefined,
+    image: key === 'offerId' ? r => thumbnailSource(r[i]) : undefined,
+  }));
+  if (keys.includes('rank')) searchColumns.push(searchColumns.shift());
+  let picks = selections(view.saved.picks);
   let rows = [],
     index = 0,
     pageSize = pageLength(view.saved.pageSize, 25),
     sort = keys.indexOf(view.saved.sort),
     direction = view.saved.direction === -1 ? -1 : 1;
   function remember() {
-    view.save({ search: search.value, sort: keys[sort], direction, pageSize });
+    view.save({ search: search.value, picks, sort: keys[sort], direction, pageSize });
   }
   function format(v, i) {
     if (v == null) return '—';
@@ -350,7 +358,7 @@ export function insightView(root, page, from, to, local, esc) {
       return;
     }
     const q = search.value.trim().toLowerCase();
-    const active = rows.filter((r) => !q || r.join(' ').toLowerCase().includes(q) ||
+    const active = picks.length ? rows.filter(selectionFilter(picks, searchColumns)) : rows.filter((r) => !q || r.join(' ').toLowerCase().includes(q) ||
       r.some((v, i) => String(format(v, i)).toLowerCase().includes(q)));
     const range = pagination(active.length, index, pageSize, preserve && grid);
     index = range.page;
@@ -381,11 +389,15 @@ export function insightView(root, page, from, to, local, esc) {
     index = 0;
     paint();
   };
-  search.oninput = () => {
+  function applySearch(keyword, next) {
+    picks = next;
     remember();
     index = 0;
     paint();
-  };
+  }
+  const updateSearch = bindSearch(search, { title: '筛选' + spec.title, rows: () => rows,
+    columns: () => searchColumns, picks: () => picks, apply: applySearch });
+  search.oninput = () => { applySearch(search.value, []); updateSearch(); };
   const pending = new Map(), results = new Map();
   function show(id, result) {
     if (!panel.isConnected) return;

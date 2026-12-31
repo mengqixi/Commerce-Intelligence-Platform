@@ -1,3 +1,4 @@
+import { bindSearch, selections, selectionFilter, objectColumns } from './search-filter.mjs';
 import { pagination } from './pagination.mjs';
 import { uiSettings, pageLength, savedRange, dateRange } from './preferences.mjs';
 import { thumbnail } from './product-images.mjs';
@@ -121,12 +122,12 @@ export function freshness(el, db, local, state, usingShop, selectedEnd) {
     return;
   }
   const through = (date) => (!combined && selectedEnd && selectedEnd < date ? selectedEnd : date);
-  if (page === 'tracking') {
+  if (local.tracking?.handles(page)) {
     const info = local.tracking?.cutoffInfo;
     if (!info) return label(local.tracking?.failed ? '原表格读取失败' : '尚未导入原表格', local.tracking?.failed);
     if (local.tracking.failed) label('原表格部分未更新', true);
     if (info?.date) {
-      label('原表格截至 ' + end(info.date) + (info.gaps ? ' · 有缺口' : ''), info.gaps);
+      label((page === 'productTraffic' ? '产品流量截至 ' : '原表格截至 ') + end(info.date) + (info.gaps ? ' · 有缺口' : ''), info.gaps);
       if (info.link) label('链接广告截至 ' + end(info.date, true));
       return;
     }
@@ -142,15 +143,14 @@ export function freshness(el, db, local, state, usingShop, selectedEnd) {
       date !== today || cached || failed,
     );
   }
-  if (state.apiFields && !usingShop && !combined && page !== 'tracking') {
+  if (state.apiFields && !usingShop && !combined) {
     const mode = document.querySelector('.fields')?.dataset.cutoff;
     return label(mode === 'ads' ? adsRange(db.dates[state.from], selectedEnd)
       : mode ? '查询截至美西 ' + end(selectedEnd) : '自选字段 · 暂无查询结果');
   }
-  const all = combined || page === 'tracking';
-  if (!local.shopOnly && (all || !usingShop)) {
+  if (!local.shopOnly && (combined || !usingShop)) {
     const last = local.dates.at(-1);
-    const date = (all && usingShop) || page === 'tracking' ? last : through(last);
+    const date = through(last);
     const period = dailyAds(page) ? adsRange(db.dates[state.from], date) : 'Google 日报至美西 ' + end(date);
     // While a batch is running, the previous scan is stale. The shared progress
     // indicator already shows that the displayed data is being updated.
@@ -165,7 +165,7 @@ export function freshness(el, db, local, state, usingShop, selectedEnd) {
     )
       label(local.gmc ? `GMC 属性快照 ${local.gmc.date}` : 'GMC 目录未同步', local.gmc?.date !== today);
   } else if (!usingShop && !combined) label('Google 日报未同步', true);
-  if (shop?.coverage?.length && (all || usingShop)) {
+  if (shop?.coverage?.length && (combined || usingShop)) {
     const index = ['home', 'sales', 'orders'].indexOf(page);
     const sets = !combined && usingShop && index >= 0 ? shop.coverage.slice(index, index + 1) : shop.coverage;
     const missing = sets.reduce((s, c) => s + c.total - c.saved, 0);
@@ -177,7 +177,7 @@ export function freshness(el, db, local, state, usingShop, selectedEnd) {
         (!shop.connected ? ' · 仅缓存' : shop.failed ? ' · 同步失败' : ''),
       !shop.connected || !!missing || thru !== yesterday || shop.failed,
     );
-  } else if (usingShop || (all && shop?.connected))
+  } else if (usingShop || (combined && shop?.connected))
     label(shop?.busy ? 'Shopify 同步中' : 'Shopify 未同步', true);
   if (combined && (!local.shopOnly || local.gmc))
     label('GMC ' + (local.gmc?.date || '未读取'), local.gmc?.date !== today || !!local.merchantError);
@@ -342,9 +342,9 @@ export function rawView(root, db, local, esc, sendCSV, provider) {
     const { dates } = table;
     const period = savedRange(dates, dates.indexOf($('From').value), dates.indexOf($('To').value));
     if (dates.length && !period) return;
-    tableView().save({ search: $('Search').value, period, size });
+    tableView().save({ search: $('Search').value, picks, period, size });
   }
-  let size = 25;
+  let size = 25, picks = [];
   let rows = [],
     filtered = [],
     fields = [],
@@ -371,9 +371,10 @@ export function rawView(root, db, local, esc, sendCSV, provider) {
     }, renderRows, current => { page = current; });
     if (loading) $('Pager').replaceChildren();
   }
+  const searchColumns = () => objectColumns(fields, heading);
   function filter(keepPage = false) {
     const q = $('Search').value.trim().toLowerCase();
-    filtered = q
+    filtered = picks.length ? rows.filter(selectionFilter(picks, searchColumns())) : q
       ? rows.filter((r) =>
           fields.some((k) =>
             String(r[k] ?? '')
@@ -467,7 +468,9 @@ export function rawView(root, db, local, esc, sendCSV, provider) {
     if (local) providerView.save({ type: table.type });
     const prefs = local ? tableView().saved : {};
     size = pageLength(prefs.size, 25);
+    picks = selections(prefs.picks);
     $('Search').value = typeof prefs.search === 'string' ? prefs.search : '';
+    if (updateSearch) updateSearch();
     $('Dates').hidden = !dates.length;
     if (dates.length) {
       for (const input of [$('From'), $('To')]) {
@@ -488,7 +491,11 @@ export function rawView(root, db, local, esc, sendCSV, provider) {
     remember();
     load();
   };
-  $('Search').oninput = () => { remember(); filter(); };
+  const updateSearch = local && bindSearch($('Search'), {
+    title: '筛选原始数据', rows: () => rows, columns: searchColumns, picks: () => picks,
+    apply(keyword, next) { picks = next; remember(); filter(); },
+  });
+  $('Search').oninput = () => { picks = []; if (updateSearch) updateSearch(); remember(); filter(); };
   $('CSV').onclick = () => {
     const csv = [
       fields.map((k) => csvCell(heading(k))).join(','),

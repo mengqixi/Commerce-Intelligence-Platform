@@ -25,18 +25,27 @@ export function adOptions(lists, camp, selected) {
   return { campaigns: [...campaigns].sort(), availGroups: [...groups].sort() };
 }
 
-// Aggregate before pagination. An unreported hour is distinct from a measured zero.
+export const distributionMetrics = ['imps', 'clicks', 'ctr', 'cost', 'orders', 'value', 'roas'];
+
+export function hourMetrics(saved) {
+  const keys = distributionMetrics.filter(k => Array.isArray(saved.hourMetrics) && saved.hourMetrics.includes(k));
+  if (keys.length) return keys;
+  if (saved.adMetric !== 'imps' && distributionMetrics.includes(saved.adMetric)) return [saved.adMetric];
+  return ['imps', 'clicks'];
+}
+
+// Aggregate once across all dates before pagination, including the denominators of CTR and ROAS.
+export function hourlyData(active) {
+  const totals = new Map(groupBy(active, ['hour']).map(({ labels, a }) => [labels[0], a]));
+  return Array.from({ length: 24 }, (_, h) => {
+    const label = String(h).padStart(2, '0') + ':00';
+    return { label, values: totals.get(label) || {} };
+  });
+}
+
 export function adChartData(active, key, metric) {
   const points = groupBy(active, [key]).map(({ labels, a }) => ({ label: labels[0], value: a[metric] }))
     .filter(({ value }) => Number.isFinite(value));
-  if (key === 'hour') {
-    const values = new Map(points.map(({ label, value }) => [label, value]));
-    const hours = Array.from({ length: 24 }, (_, h) => {
-      const label = String(h).padStart(2, '0') + ':00';
-      return { label, value: values.get(label) };
-    });
-    return { points: hours, ranked: false };
-  }
   points.sort((a, b) => b.value - a.value || String(a.label).localeCompare(String(b.label), 'zh-CN'));
   return { points: points.slice(0, 5), ranked: points.length > 5 };
 }

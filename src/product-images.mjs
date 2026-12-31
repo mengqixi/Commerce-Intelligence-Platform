@@ -104,7 +104,7 @@ export async function prepareProductImage(file) {
 }
 
 let inventory, bySku, inventoryByProduct;
-export function thumbnail(offer, esc, variantId) {
+export function thumbnailSource(offer, variantId) {
   const { gmc, shop } = window.__local || {};
   const inv = shop?.inv;
   if (inventory !== inv) {
@@ -123,9 +123,11 @@ export function thumbnail(offer, esc, variantId) {
     key.match(/^shopify_[a-z]{2}_\d+_(\d+)$/i)?.[1] ||
     bySku?.get(key) ||
     inventoryByProduct?.get(key);
-  const url =
-    productImageData(key, id) ||
+  return productImageData(key, id) ||
     thumbnailURL(id && inv?.images?.[id]) ||
     thumbnailURL(gmc?.images?.[key]);
+}
+export function thumbnail(offer, esc, variantId) {
+  const url = thumbnailSource(offer, variantId);
   return url ? `<img class="product-thumb" width="38" height="38" loading="lazy" decoding="async" referrerpolicy="no-referrer" alt="" src="${esc(url)}">` : '';
 }

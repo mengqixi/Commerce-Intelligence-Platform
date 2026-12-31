@@ -383,14 +383,19 @@ export function tracking(deps) {
   const { storage } = deps;
   const searches = new Map();
   const view = uiSettings('tracking');
+  // Workbook indexes stay fixed for import/export. Sheet 3 has its own sidebar entry.
+  const originalTabs = [1, 2, 4];
+  const handles = page => page === 'tracking' || page === 'productTraffic';
+  const currentTab = () => document.body.dataset.page === 'productTraffic' ? 3 : originalTab;
   function remember() {
-    view.save({ tab, period, searches: Object.fromEntries(searches),
+    view.save({ tab: originalTab, period, trafficSelection, searches: Object.fromEntries(searches),
       product: book.chosen[2], funnel: book.chosen[4] });
   }
   let template,
     book,
     report,
-    tab = 1,
+    originalTab = 1,
+    trafficSelection = null,
     end,
     message = '',
     error = '',
@@ -402,7 +407,7 @@ export function tracking(deps) {
     rangeButton,
     period;
   const $ = (s) => root?.querySelector(s);
-  const active = () => root?.isConnected && document.body.dataset.page === 'tracking';
+  const active = () => root?.isConnected && handles(document.body.dataset.page);
   function progress(msg) {
     message = msg;
     if (active() && $('#trackStatus')) $('#trackStatus').textContent = msg;
@@ -428,7 +433,11 @@ export function tracking(deps) {
     searches.clear();
     const prefs = file ? {} : view.saved;
     if (file) view.clear();
-    if (Number.isInteger(prefs.tab) && tabs[prefs.tab - 1]) tab = prefs.tab;
+    if (originalTabs.includes(prefs.tab)) originalTab = prefs.tab;
+    // Null follows the full catalog, while an explicit empty selection stays empty.
+    const productSlugs = new Set(book.products.map(p => p.slug));
+    trafficSelection = Array.isArray(prefs.trafficSelection)
+      ? prefs.trafficSelection.filter(slug => productSlugs.has(slug)) : null;
     for (const [page, value] of [[2, prefs.product], [4, prefs.funnel]]) {
       const values = Array.isArray(value) ? value : value ? [value] : [];
       const valid = values.filter((slug) => book.base.some(p => p.slug === slug));
@@ -490,7 +499,8 @@ export function tracking(deps) {
     if (!active()) return;
     window.__local?.fresh?.();
     const disabled = busy || loading || deps.blocked() ? 'disabled' : '';
-    const traffic = tab === 3,
+    const tab = currentTab(),
+      traffic = tab === 3,
       steps = tab === 4;
     const metrics = steps ? stages : traffic ? labels.slice(0, 14) : labels;
     const extra =
@@ -556,13 +566,13 @@ export function tracking(deps) {
                 ]),
           ];
     const bands = groups.map(([name, n]) => `<th colspan="${n}" scope="colgroup">${name}</th>`).join('');
-    const tabsBar = `<div class="tabs trackTabs">${tabs.map((t, i) => `<button class="tab" data-track="${i + 1}" aria-pressed="${i + 1 === tab}">${t}</button>`).join('')}</div>`;
+    const tabsBar = traffic ? '' : `<div class="tabs trackTabs">${originalTabs.map(id => `<button class="tab" data-track="${id}" aria-pressed="${id === tab}">${tabs[id - 1]}</button>`).join('')}</div>`;
     root.innerHTML = `${tabsBar}<section class="list trackList"><div class="trackHead"><div class="trackFilter"></div><small role="status" id="trackStatus">${esc(loading ? '正在读取原表…' : busy || !template || report?.coverage.some((c) => c.missing.length) ? message : '')}</small>
       <div class="track-actions"><input type="file" id="trackFile" accept=".xlsx" hidden><button id="trackImport" ${disabled} class="${template ? '' : 'primary'}">${template ? '更换原表' : '选择原表'}</button>${template ? `<button class="primary" id="trackExport" ${disabled || (!report ? 'disabled' : '')}>导出 Excel</button>` : ''}</div>
     </div>${error ? `<div class="trackError">${esc(error)}</div>` : ''}<div class="scroller"><table><thead><tr class="trackBands">${bands}</tr><tr>${headings.map((k) => `<th>${k}</th>`).join('')}</tr></thead><tbody></tbody></table></div></section>`;
     for (const btn of root.querySelectorAll('[data-track]'))
       btn.onclick = () => {
-        tab = Number(btn.dataset.track);
+        originalTab = Number(btn.dataset.track);
         render();
       };
     $('#trackImport').onclick = () => $('#trackFile').click();
@@ -579,7 +589,7 @@ export function tracking(deps) {
     };
     if (!template) {
       $('.trackList').classList.add('track-empty');
-      if (!loading && !busy && !error) $('#trackStatus').textContent = '导入追踪表（.xlsx）后查看四张报表';
+      if (!loading && !busy && !error) $('#trackStatus').textContent = '导入追踪表（.xlsx）后查看数据';
       return;
     }
     $('#trackExport').onclick = async () => {
@@ -610,16 +620,19 @@ export function tracking(deps) {
       if (confirm('重新读取接口补录数据及全部漏斗日期？原表明细保持不变。')) refresh(null, true);
     };
     const filter = $('.trackFilter'),
-      slug = book.chosen[tab],
+      products = traffic ? book.products : book.base,
+      slug = traffic ? trafficSelection ?? products.map(p => p.slug) : book.chosen[tab],
       selected = Array.isArray(slug) ? slug : slug ? [slug] : [];
-    const emptySelection = (tab === 2 || steps) && !selected.length;
+    const emptySelection = tab !== 1 && !selected.length;
+    const visibleSlugs = traffic && trafficSelection ? new Set(selected) : null;
+    const links = visibleSlugs ? products.filter(p => visibleSlugs.has(p.slug)) : products;
     const dates = emptySelection ? [] : days(first, last);
-    const current = selected.length === 1 ? book.base.find(p => p.slug === selected[0]) : null;
-    const caption = current
+    const current = selected.length === 1 ? products.find(p => p.slug === selected[0]) : null;
+    const caption = traffic && !visibleSlugs ? '' : current
       ? [current.spu, current.title || current.slug].join('　')
       : selected.length > 1 ? `已选 ${selected.length} 个商品` : '';
     const hint = emptySelection ? '选择商品' : '搜索商品、SKU 或表格内容';
-    filter.innerHTML = traffic ? searchBox('搜索商品、SKU、款号或数值') : `
+    filter.innerHTML = `
       <div class="track-find">
         <button id="trackProduct" aria-haspopup="dialog" aria-label="搜索商品或表格">${icon('Search', 16)}<span></span></button>
         <button id="trackClear" aria-label="清除表内搜索" hidden>${icon('X', 14)}</button>
@@ -630,7 +643,7 @@ export function tracking(deps) {
     const numbers = (values) => metrics.map((k, i) => `<td>${fmt(values[i], k)}</td>`).join('');
     const tbody = $('.trackList tbody');
     tbody.innerHTML = traffic
-      ? book.products
+      ? links
           .map(
             (p) =>
               `<tr>${[p.year, p.slug, p.title, p.spu].map(cell).join('')}<td>${thumbnail(p.slug, esc) || (p.picture ? `<img alt="商品图" loading="lazy" width="42" height="42" src="${esc(p.picture)}">` : '')}</td>${cell(p.sort)}${numbers(summarize(data, dates, p.slug))}</tr>`,
@@ -645,44 +658,46 @@ export function tracking(deps) {
           })
           .join('');
     const aliases = traffic && trackingSearchIndex(data[6], deps.shop?.inv?.rows);
-    const search = rowSearch(tbody, traffic && (i => aliases(book.products[i])));
+    const search = rowSearch(tbody, traffic && (i => aliases(links[i])));
     if (emptySelection) tbody.querySelector('td span').textContent = '请先选择商品';
     const applySearch = query => {
       searches.set(tab, query);
       remember();
       const count = search(query);
       $('#trackCount').textContent = query.trim() ? `${count} 条` : traffic ? `${count} 条链接` : '';
-      if (!traffic) {
-        const button = $('#trackProduct');
-        const text = [query, caption].filter(Boolean).join(' · ') || hint;
-        button.title = text;
-        button.querySelector('span').textContent = text;
-        button.classList.toggle('has-value', !!(query || caption));
-        $('#trackClear').hidden = !query;
-      }
+      const button = $('#trackProduct');
+      const text = [query, caption].filter(Boolean).join(' · ') || hint;
+      button.title = text;
+      button.querySelector('span').textContent = text;
+      button.classList.toggle('has-value', !!(query || caption));
+      const clear = $('#trackClear');
+      clear.hidden = !query && !visibleSlugs;
+      clear.setAttribute('aria-label', query ? '清除表内搜索' : '显示全部商品');
     };
     const query = searches.get(tab) || '';
-    if (traffic) {
-      const input = $('#trackSearch');
-      input.value = query;
-      input.oninput = () => applySearch(input.value);
-    } else {
-      $('#trackClear').onclick = () => applySearch('');
-      $('#trackProduct').onclick = () => findInSheet(root, {
-        esc, query: searches.get(tab) || '', search, products: book.base, selected,
-        history: data[6], inventory: deps.shop?.inv?.rows,
-        onFilter: applySearch,
-        onProduct: value => {
+    $('#trackClear').onclick = () => {
+      if (searches.get(tab)) return applySearch('');
+      trafficSelection = null;
+      render();
+    };
+    $('#trackProduct').onclick = () => findInSheet(root, {
+      esc, query: searches.get(tab) || '', search, products, selected,
+      history: data[6], inventory: deps.shop?.inv?.rows,
+      onFilter: applySearch,
+      onProduct: value => {
+        if (traffic) {
+          trafficSelection = value.length === products.length ? null : value;
+          searches.delete(tab);
+        } else {
           // Store totals cannot be attributed to one SKU. Open the single-link sheet.
           if (tab === 1 && !value.length) return;
-          if (tab === 1) tab = 2;
-          book.chosen[tab] = Array.isArray(value) ? (value.length === 1 ? value[0] : value) : value;
-          remember();
-          searches.delete(tab);
-          render();
-        },
-      });
-    }
+          originalTab = tab === 1 ? 2 : tab;
+          book.chosen[originalTab] = value.length === 1 ? value[0] : value;
+          searches.delete(originalTab);
+        }
+        render();
+      },
+    });
     applySearch(query);
     $('.trackInfo').insertAdjacentHTML(
       'beforeend',
@@ -690,6 +705,8 @@ export function tracking(deps) {
     );
   }
   return {
+    handles,
+    trafficTitle: tabs[2],
     get productBase() {
       return book?.base;
     },
@@ -698,6 +715,7 @@ export function tracking(deps) {
     },
     get cutoffInfo() {
       if (!report) return null;
+      const tab = currentTab();
       const scope = tab === 1 ? [5, 6, 7] : tab === 4 ? [12] : [6, 8, 9];
       const { first, last: date } = trackingRange(book, end, period);
       const available = (type) =>

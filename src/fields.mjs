@@ -1,7 +1,8 @@
+import { bindSearch, selections, selectionFilter } from './search-filter.mjs';
 import { pagination } from './pagination.mjs';
 import { fieldLabels } from './field-labels.mjs';
 import { productConflict, productNames, productValue } from './product-fields.mjs';
-import { thumbnail, productImageButton, prepareProductImage } from './product-images.mjs';
+import { thumbnail, thumbnailSource, productImageButton, prepareProductImage } from './product-images.mjs';
 import { analytics, consoleRows, digest, pacific, shift } from './google.mjs';
 import { icon as I } from './art.mjs';
 import { preference, pageLength, uiSettings } from './preferences.mjs';
@@ -310,7 +311,7 @@ export async function fields(root, s, dates, login, storage) {
   let sortKey = view.saved.sortKey;
   const rememberView = () => {
     sortKey = [...d, ...m][sort];
-    view.save({ sortKey, asc, pageSize, search: $('searchRows').value });
+    view.save({ sortKey, asc, pageSize, picks, search: $('searchRows').value });
   };
   let meta = {},
     api, columnDraft,
@@ -319,6 +320,7 @@ export async function fields(root, s, dates, login, storage) {
     idx = 0,
     pageSize = pageLength(view.saved.pageSize, 20),
     chartKeys = new Set(),
+    picks = selections(view.saved.picks),
     query = typeof view.saved.search === 'string' ? view.saved.search.toLowerCase() : '',
     sort = -1,
     asc = view.saved.asc === true;
@@ -353,10 +355,27 @@ export async function fields(root, s, dates, login, storage) {
     const sortMark = i === sort ? (asc ? '↑' : '↓') : I('ArrowUpDown', 12);
     return `<th aria-sort="${i !== sort ? 'none' : asc ? 'ascending' : 'descending'}"><div class="field-heading">${toggle}<button data-sortcol="${i}">${fieldPair(k, meta, catalog)}<span class="sort-mark">${sortMark}</span></button></div></th>`;
   }
+  const searchColumns = () => (catalog ? Object.keys(gmc) : [...d,...m]).map((key, i) => ({
+    key, label: catalog ? gmc[key] : fieldName(key, meta),
+    get: row => catalog ? row.product[key] : row[i],
+    display: v => catalog ? v : cell(v, i),
+    image: catalog && ['sku', 'title'].includes(key) ? row => thumbnailSource(row.product.sku) : undefined,
+    note: catalog && key === 'sku' ? row => [row.product.title, row.product.group, row.product.gcolor].filter(Boolean).join(' · ') : undefined,
+  }));
+  function applySearch(keyword, next) {
+    picks = next;
+    query = keyword.toLowerCase();
+    rememberView();
+    idx = 0;
+    paint();
+  }
+  const updateSearch = bindSearch($('searchRows'), { title: catalog ? '筛选商品目录' : '筛选查询结果',
+    rows: () => raw, columns: searchColumns, picks: () => picks, apply: applySearch });
   function paint(preserve = false) {
     const headers = [...d, ...m];
     const columns = (catalog ? d : order).map(k => headers.indexOf(k));
-    const active = raw.filter((r) => !query || r.join(' ').toLowerCase().includes(query) ||
+    const active = picks.length ? raw.filter(selectionFilter(picks, searchColumns())) : raw.filter((r) => !query ||
+      (catalog ? Object.values(r.product) : r).join(' ').toLowerCase().includes(query) ||
       (product && d.some((_, i) => String(cell(r[i], i)).toLowerCase().includes(query))));
     const range = pagination(active.length, idx, pageSize, preserve && $('lines').querySelector('.scroller'));
     idx = range.page;
@@ -432,12 +451,9 @@ export async function fields(root, s, dates, login, storage) {
     info(catalog ? '' : [where, status, product ? '' : result.note].filter(Boolean).join(' · '));
     statusLine.title = [empty.map(k => fieldName(k, meta)).join('、'), product && result.note].filter(Boolean).join(' · ');
     $('fieldResults').innerHTML = '<div id="lines"></div>';
-    $('searchRows').oninput = (e) => {
-      query = e.target.value.toLowerCase();
-      rememberView();
-      idx = 0;
-      paint();
-    };
+    if (!catalog) picks = picks.filter(([k]) => d.includes(k) || m.includes(k));
+    updateSearch();
+    $('searchRows').oninput = e => { applySearch(e.target.value, []); updateSearch(); };
     $('lines').onchange = ({ target: input }) => {
       if (!input.dataset.bar) return;
       chartKeys[input.checked ? 'add' : 'delete'](input.dataset.bar);
@@ -565,6 +581,14 @@ export async function fields(root, s, dates, login, storage) {
       info('当前环境限制本地存储，无法保存方案。');
     }
   });
+  function saveFields() {
+    remember();
+    $('fieldResults').innerHTML = '';
+    delete panel.dataset.cutoff;
+    window.__local.fresh();
+    info(product ? productConflict(d, m) : '');
+    edit(true);
+  }
   $('fieldList').onchange = (e) => {
     const k = e.target.dataset.pick,
       list = catalog ? columnDraft : d.includes(k) || meta.dims.includes(k) ? d : m;
@@ -580,19 +604,56 @@ export async function fields(root, s, dates, login, storage) {
         input.parentElement.dataset.order = selected.indexOf(input.dataset.pick) + 1 || '';
       updateCount();
     }
-    if (catalog) return;
-    remember();
-    $('fieldResults').innerHTML = '';
-    delete panel.dataset.cutoff;
-    window.__local.fresh();
-    info(product ? productConflict(d, m) : '');
-    edit(true);
+    if (!catalog && !$('fieldList').closest('dialog')) saveFields();
   };
   $('selectFields').onclick = () => edit(catalog || $('fieldEditor').hidden);
   $('findField').oninput = $('onlyPicked').onchange = () => {
     $('fieldList').scrollTop = 0;
     show();
   };
+  if (!catalog) {
+    const find = $('findField');
+    find.setAttribute('aria-haspopup', 'dialog');
+    find.classList.add('multi-search');
+    // Use the existing field list and numbering, with a draft while the dialog is open.
+    function chooseFields() {
+      if (find.closest('dialog') || !meta.dims || $('fieldList').inert) return;
+      const editor = $('fieldEditor'), before = selection();
+      const previous = { query: find.value, only: $('onlyPicked').checked };
+      const dialog = document.createElement('dialog');
+      dialog.className = 'api-choices';
+      dialog.setAttribute('aria-label', '选择 API 字段');
+      dialog.innerHTML = `<div class="mtitle"><h2>选择 API 字段</h2><button class="ghost" aria-label="关闭">${I('X',18)}</button></div>
+        <div class="mfoot"><button data-cancel>取消</button><button class="primary" data-confirm>${I('Check',16)}应用</button></div>`;
+      dialog.lastElementChild.before(...editor.children);
+      editor.append(dialog);
+      const close = accept => {
+        dialog.close();
+        editor.append(dialog.querySelector('.picker'), $('fieldList'));
+        dialog.remove();
+        if (!accept) {
+          d = before.d;
+          m.splice(0, m.length, ...before.m);
+          order.splice(0, order.length, ...before.order);
+        }
+        find.value = accept ? '' : previous.query;
+        $('onlyPicked').checked = !accept && previous.only;
+        show();
+        if (accept && JSON.stringify(selection()) !== JSON.stringify(before)) saveFields();
+        find.focus({ preventScroll: true });
+      };
+      dialog.querySelector('.mtitle button').onclick = dialog.querySelector('[data-cancel]').onclick = () => close(false);
+      dialog.querySelector('[data-confirm]').onclick = () => close(true);
+      dialog.oncancel = e => { e.preventDefault(); close(false); };
+      dialog.showModal();
+      find.focus();
+      find.select();
+    }
+    find.onclick = chooseFields;
+    find.onkeydown = e => {
+      if (e.key === 'ArrowDown' && !find.closest('dialog')) { e.preventDefault(); chooseFields(); }
+    };
+  }
   async function load(explicit) {
     $('getFields').disabled = true;
     $('fieldList').inert = true;

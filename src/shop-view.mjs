@@ -1,8 +1,9 @@
+import { bindSearch, selections, selectionFilter, objectColumns } from './search-filter.mjs';
 import { pagination } from './pagination.mjs';
 import { trendOptions, trendPeriod, periodButtons, bindPeriods, periodsOverlap } from './trend.mjs';
 import { trendColor } from './chart-colors.mjs';
 import { icon } from './art.mjs';
-import { thumbnail, productImageButton, prepareProductImage } from './product-images.mjs';
+import { thumbnail, thumbnailSource, productImageData, productImageButton, prepareProductImage } from './product-images.mjs';
 import { preference, pageLength } from './preferences.mjs';
 import { productCodes } from './product-codes.mjs';
 const labels = {
@@ -115,7 +116,7 @@ export async function shopView(root, s, { dates, from, to }, { esc, chart, perio
       ? result.rows.map((r) => ({ ...decorate(r), ...period(r.date) }))
       : result.rows.map(decorate);
   const canCompare = previous?.missing.length === 0;
-  const previousRows = canCompare ? previous.rows.map(r => ({ ...r, ...period(r.date) })) : [];
+  const previousRows = canCompare ? previous.rows.map(r => ({ ...decorate(r), ...period(r.date) })) : [];
   const viewId = s.customOrigin ? 'custom-' + page : page;
   const prefKey = `${window.__local.keyName}-shop-view-${viewId}`;
   const saved = preference(prefKey);
@@ -131,6 +132,7 @@ export async function shopView(root, s, { dates, from, to }, { esc, chart, perio
     sort: [...dims,...metrics].includes(saved?.sort) ? saved.sort :
       page === 'home' ? 'date' : stat ? 'net' : page === 'orders' ? 'time' : 'stock',
     asc: saved?.asc === true,
+    picks: selections(saved?.picks),
     search: typeof saved?.search === 'string' ? saved.search : '',
     pageSize: pageLength(saved?.pageSize, 50),
     trend: saved?.trend,
@@ -138,7 +140,7 @@ export async function shopView(root, s, { dates, from, to }, { esc, chart, perio
   });
   function remember() {
     const { keys, trend, periodMode, sort, asc, search, pageSize } = options;
-    try { localStorage.setItem(prefKey, JSON.stringify({ keys, trend, periodMode, sort, asc, search, pageSize })); }
+    try { localStorage.setItem(prefKey, JSON.stringify({ keys, trend, periodMode, sort, asc, search, pageSize, picks: options.picks })); }
     catch { notice('显示设置未保存，请检查本机存储空间。'); }
   }
   if (s.openShopFields) {
@@ -261,8 +263,19 @@ export async function shopView(root, s, { dates, from, to }, { esc, chart, perio
     ? ['name', 'time', 'payment', 'fulfillment', 'cancelled']
     : page === 'home'
       ? ['date', 'week', 'month']
-      : ['title', 'sku', 'spu', 'variant', 'color', 'productId', 'variantId'];
+      : ['sku', 'spu', 'title', 'variant', 'color', 'productId', 'variantId'];
+  function searchColumns() {
+    const cols = objectColumns(searchFields.filter(k => labels[k]), k => labels[k]);
+    for (const c of cols) {
+      if (c.key === 'name') c.note = r => [r.time, r.payment, r.fulfillment].filter(Boolean).join(' · ');
+      if (c.key === 'sku') c.note = r => [r.title, r.spu, r.variant].filter(Boolean).join(' · ');
+      if (['sku','title','spu'].includes(c.key)) c.image = r =>
+        thumbnailSource(r.sku, r.variantId) || productImageData(r.handle);
+    }
+    return cols;
+  }
   function matches(list) {
+    if (options.picks?.length) return list.filter(selectionFilter(options.picks, searchColumns()));
     const filter = (options.search || '').trim().toLowerCase();
     return filter
       ? list.filter(r => searchFields.some(k => String(r[k] ?? '').toLowerCase().includes(filter)))
@@ -349,7 +362,7 @@ export async function shopView(root, s, { dates, from, to }, { esc, chart, perio
     renderTable(sort);
   }
   function render() {
-    const filter = options.search?.trim();
+    const filter = options.search?.trim() || options.picks?.length;
     filtered = matches(rows);
     output = stat ? group(filtered, selected, measures) : [...filtered];
     if (!output.length) {
@@ -386,11 +399,17 @@ export async function shopView(root, s, { dates, from, to }, { esc, chart, perio
     }
     sortTable();
   }
-  $('#shopFind').oninput = (e) => {
+  function applySearch(keyword, picks) {
     options.index = 0;
-    options.search = e.target.value;
+    options.search = keyword;
+    options.picks = picks;
     remember();
     render();
-  };
+  }
+  const updateSearch = bindSearch($('#shopFind'), {
+    title: '筛选' + names[page], rows: () => rows, columns: searchColumns,
+    picks: () => options.picks, apply: applySearch,
+  });
+  $('#shopFind').oninput = e => { applySearch(e.target.value, []); updateSearch(); };
   render();
 }

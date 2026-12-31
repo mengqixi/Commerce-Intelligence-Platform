@@ -1,4 +1,4 @@
-import { checkMatchingEditions, checkNumberedChoices } from './check-authorization.mjs';
+import { checkMatchingEditions, checkNumberedChoices, checkSearchPopup } from './check-authorization.mjs';
 import assert from 'node:assert/strict';
 import { chromium, webkit } from 'playwright';
 import { pathToFileURL } from 'node:url';
@@ -207,6 +207,8 @@ for (const engine of [chromium, webkit]) {
     assert.equal(await p.locator('.shopTools details,.shopTools code').count(), 0);
     assert(await p.locator('#shopFind').isVisible());
     assert(await p.locator('#shopPick').isVisible());
+    await checkSearchPopup(p, '#shopFind', 'date', 2,
+      async () => assert.equal(await p.locator('#shopRows tbody tr').count(), 2));
     const period = (key) => p.locator(`.trend-period [data-period=${key}]`);
     assert.equal(await period('current').getAttribute('aria-pressed'), 'true');
     const totals = await p.innerText('.shopCards');
@@ -257,7 +259,9 @@ for (const engine of [chromium, webkit]) {
       assert(choices.x + choices.width <= p.viewportSize().width);
     };
     await checkSourcePosition();
-    assert.equal(await p.locator('#side .nav').count(), 9);
+    assert.equal(await p.locator('#side .nav').count(), 10);
+    assert.deepEqual(await p.locator('#side nav:first-of-type .nav').evaluateAll(
+      links => links.slice(-3).map(link => link.dataset.v)), ['organic', 'productTraffic', 'custom']);
     assert.deepEqual(await p.locator('#side .tools .nav span').allTextContents(), ['原表格', '数据来源']);
     assert.equal(await p.locator('#shopCSV,#moreActions').count(), 0);
     assert.deepEqual(await p.locator('#top button').evaluateAll((buttons) => buttons.map(b => b.dataset.act)), [
@@ -410,6 +414,11 @@ for (const engine of [chromium, webkit]) {
     await p.waitForFunction(() => document.querySelectorAll('#rawGrid tbody tr').length === 50);
     await p.click('#rawCSV');
     assert.equal(await p.evaluate(() => window.csv.trim().split('\n').length), 224);
+    await checkSearchPopup(p, '#rawSearch', 'date', 2, async () => {
+      assert.equal(await p.locator('#rawGrid tbody tr').count(), 2);
+      await p.click('#rawCSV');
+      assert.equal(await p.evaluate(() => window.csv.trim().split('\n').length), 3);
+    });
     await p.fill('#rawSearch', '2026-06-05');
     assert.equal(await p.locator('#rawGrid tbody tr').count(), 1);
     assert.equal(await p.locator('#rawPager input').count(), 0);
