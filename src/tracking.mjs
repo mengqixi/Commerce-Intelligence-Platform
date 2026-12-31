@@ -76,6 +76,66 @@ export function trackingRowFilter(query) {
   const terms = normalizeSearch(query).trim().split(/\s+/);
   return text => terms.every(word => text.includes(word));
 }
+// Workbook extras can be strings. Keep raw ratios and money at full precision.
+export function trackingNumber(value) {
+  if (typeof value === 'number') return Number.isFinite(value) ? value : null;
+  const raw = String(value ?? '').trim().replace(/^[$￥¥]\s*/, '').replace(/,/g, '');
+  if (!raw) return null;
+  const percent = raw.endsWith('%');
+  const digits = percent ? raw.slice(0, -1).trim() : raw;
+  if (!digits) return null;
+  const n = Number(digits) / (percent ? 100 : 1);
+  return Number.isFinite(n) ? n : null;
+}
+export function compareTracking(a, b, asc) {
+  if (a == null || b == null) return Number(a == null) - Number(b == null);
+  return asc ? a - b : b - a;
+}
+function bindTrackingSort(tbody, values, saved, save, traffic, metricCount) {
+  const cells = Array.from(tbody.closest('table').tHead.rows[1].cells);
+  const rows = values.map((keys, i) => ({ keys, row: tbody.rows[i] }));
+  const sortable = cells.filter((cell, i) => {
+    if (i === 0 || (traffic ? i >= 5 : i >= 2 && i < 2 + metricCount)) return true;
+    if (['在售库存','在途库存','生产中','大类排名','小类排名','售价','评分','评论数'].includes(cell.textContent)) return true;
+    return rows.some(r => r.keys[i] != null);
+  });
+  let order = sortable.some(c => c.cellIndex === saved?.column) && typeof saved.asc === 'boolean'
+    ? saved : traffic ? null : { column: 0, asc: false };
+  function sort() {
+    for (const th of sortable) {
+      const active = order?.column === th.cellIndex;
+      th.setAttribute('aria-sort', active ? order.asc ? 'ascending' : 'descending' : 'none');
+      const button = th.firstElementChild;
+      button.querySelector('span').innerHTML = active
+        ? icon(order.asc ? 'ArrowUp' : 'ArrowDown', 18)
+        : icon('ChevronsUpDown', 14);
+      button.title = active && !order.asc ? '升序排列' : active && traffic ? '恢复原表顺序' : '降序排列';
+    }
+    // Always start from the source order so ties are stable even after switching columns.
+    const sorted = order ? [...rows].sort((a, b) =>
+      compareTracking(a.keys[order.column], b.keys[order.column], order.asc)) : rows;
+    const fragment = document.createDocumentFragment();
+    for (const {row} of sorted) fragment.append(row);
+    tbody.prepend(fragment);
+    tbody.closest('.scroller').scrollTop = 0;
+  }
+  for (const th of sortable) {
+    const column = th.cellIndex;
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.dataset.trackSort = column;
+    button.textContent = th.textContent;
+    button.insertAdjacentHTML('beforeend', '<span aria-hidden="true"></span>');
+    button.onclick = () => {
+      const same = order?.column === column;
+      order = traffic && same && order.asc ? null : { column, asc: same && !order.asc };
+      sort();
+      save(order);
+    };
+    th.replaceChildren(button);
+  }
+  sort();
+}
 function rowSearch(tbody, extraText) {
   // Search what is visible in the table without changing the data used by Excel.
   const entries = Array.from(tbody.rows, (row, i) => {
@@ -382,13 +442,14 @@ async function readBoundBook() {
 export function tracking(deps) {
   const { storage } = deps;
   const searches = new Map();
+  const sorts = new Map();
   const view = uiSettings('tracking');
   // Workbook indexes stay fixed for import/export. Sheet 3 has its own sidebar entry.
   const originalTabs = [1, 2, 4];
   const handles = page => page === 'tracking' || page === 'productTraffic';
   const currentTab = () => document.body.dataset.page === 'productTraffic' ? 3 : originalTab;
   function remember() {
-    view.save({ tab: originalTab, period, trafficSelection, searches: Object.fromEntries(searches),
+    view.save({ tab: originalTab, period, trafficSelection, searches: Object.fromEntries(searches), sorts: Object.fromEntries(sorts),
       product: book.chosen[2], funnel: book.chosen[4] });
   }
   let template,
@@ -412,27 +473,27 @@ export function tracking(deps) {
     message = msg;
     if (active() && $('#trackStatus')) $('#trackStatus').textContent = msg;
   }
-  async function loadBook(file) {
+  async function loadBook(file, until) {
     const [saved, skip] = file ? [] : await storage(['trackingBook', 'skipImport']);
     const next = file
       ? { name: file.name, bytes: new Uint8Array(await file.arrayBuffer()) }
       : saved || (deps.importEnabled && !skip ? await readBoundBook() : null);
     if (!next) return;
     const parsed = next.parsedV3 || parseBook(next.bytes);
-    if (Object.values(parsed.starts).some((d) => d > end)) throw Error('原表开始日期晚于美西昨天');
-    if (!next.parsedV3)
-      await storage(
-        [],
-        [
-          ['trackingBook', { name: next.name, bytes: next.bytes, parsedV3: parsed }],
-          ['skipImport', true],
-        ],
-      );
+    if (Object.values(parsed.starts).some((d) => d > until)) throw Error('原表开始日期晚于美西昨天');
+    // Stage the preview first. Commit workbook and images in one IndexedDB transaction.
+    const candidate = await fillTracking(parsed, until, { ...deps, cacheOnly: true });
+    const writes = next.parsedV3 ? [] : [
+      ['trackingBook', { name: next.name, bytes: next.bytes, parsedV3: parsed }],
+      ['skipImport', true],
+    ];
+    const changedImages = await deps.storeTrackingBook(parsed.products, writes, !!file);
+    end = until;
+    report = candidate;
     template = next;
     book = parsed;
     searches.clear();
-    const prefs = file ? {} : view.saved;
-    if (file) view.clear();
+    const prefs = file ? { sorts: Object.fromEntries(sorts) } : view.saved;
     if (originalTabs.includes(prefs.tab)) originalTab = prefs.tab;
     // Null follows the full catalog, while an explicit empty selection stays empty.
     const productSlugs = new Set(book.products.map(p => p.slug));
@@ -444,19 +505,21 @@ export function tracking(deps) {
       if (valid.length || (Array.isArray(value) && !value.length))
         book.chosen[page] = valid.length === 1 ? valid[0] : valid;
     }
-    for (const page of [1,2,3,4])
+    sorts.clear();
+    for (const page of [1,2,3,4]) {
       if (typeof prefs.searches?.[page] === 'string') searches.set(page, prefs.searches[page]);
-    await deps.importProductImages?.(book.products);
+      if (prefs.sorts?.[page]) sorts.set(page, prefs.sorts[page]);
+    }
     period = prefs.period ?? { from: prefs.from, until: prefs.until };
-    report = await fillTracking(book, end, { ...deps, cacheOnly: true });
+    if (file) remember();
     window.__local?.refreshCodes?.();
+    if (changedImages && !active()) window.__local?.refreshImages?.();
     render();
   }
   async function preview() {
     loading = true;
-    end = shift(cutoff(), 3);
     try {
-      await loadBook();
+      await loadBook(null, shift(cutoff(), 3));
     } catch (e) {
       failed = true;
       error = e.message || '无法读取原表';
@@ -467,28 +530,31 @@ export function tracking(deps) {
     }
   }
   async function refresh(file, force = false, recheckRecent = false) {
-    if (busy || deps.blocked() || (!file && !book)) {
+    if (busy || loading || deps.blocked() || (!file && !book)) {
       render();
       return;
     }
     busy = true;
+    const previous = template;
     error = '';
     deps.lock();
     progress(file ? '正在核对原表结构…' : '正在补齐数据…');
     render();
     try {
-      end = shift(cutoff(), 3);
-      if (file) await loadBook(file);
-      report = await fillTracking(book, end, { ...deps, progress, recheckRecent }, force);
+      const until = shift(cutoff(), 3);
+      if (file) await loadBook(file, until);
+      report = await fillTracking(book, until, { ...deps, progress, recheckRecent }, force);
+      end = until;
       window.__local?.refreshCodes?.();
       failed = report.failed;
       const gaps = report.coverage.reduce((s, c) => s + c.missing.length, 0);
       message = gaps ? `还缺 ${gaps} 份日报，已保留可用数据` : '六项来源已齐全';
       error = report.issues.join('　');
     } catch (e) {
-      failed = true;
+      const retained = file && previous && template === previous;
+      if (!retained) failed = true;
       message = '';
-      error = e.message || '原表无法读取，请选择未加密的 .xlsx 文件。';
+      error = (retained ? '更换失败，已保留原表。' : '') + (e.message || '原表无法读取，请选择未加密的 .xlsx 文件。');
     } finally {
       busy = false;
       deps.lock();
@@ -642,23 +708,31 @@ export function tracking(deps) {
     const cell = (v) => `<td title="${esc(v ?? '')}">${esc(v ?? '—')}</td>`;
     const numbers = (values) => metrics.map((k, i) => `<td>${fmt(values[i], k)}</td>`).join('');
     const tbody = $('.trackList tbody');
+    const sortValues = [];
     tbody.innerHTML = traffic
       ? links
-          .map(
-            (p) =>
-              `<tr>${[p.year, p.slug, p.title, p.spu].map(cell).join('')}<td>${thumbnail(p.slug, esc) || (p.picture ? `<img alt="商品图" loading="lazy" width="42" height="42" src="${esc(p.picture)}">` : '')}</td>${cell(p.sort)}${numbers(summarize(data, dates, p.slug))}</tr>`,
-          )
+          .map((p) => {
+            const values = summarize(data, dates, p.slug);
+            sortValues.push([p.year, null, null, p.spu, null, p.sort, ...values].map(trackingNumber));
+            return `<tr>${[p.year, p.slug, p.title, p.spu].map(cell).join('')}<td>${thumbnail(p.slug, esc) || (p.picture ? `<img alt="商品图" loading="lazy" width="42" height="42" src="${esc(p.picture)}">` : '')}</td>${cell(p.sort)}${numbers(values)}</tr>`;
+          })
           .join('')
       : dates
           .reverse()
           .map((d) => {
             const values = steps ? funnel(data, d, slug) : summarize(data, [d], slug);
             const cached = tab === 2 && (Array.isArray(slug) || slug !== book.originalSlug) ? null : book.extras[tab]?.get(d);
+            sortValues.push([Date.parse(d), null, ...values, ...extra.map((_, i) => cached?.[i])].map(trackingNumber));
             return `<tr>${cell(d)}${cell('周' + '日一二三四五六'[new Date(d).getUTCDay()])}${numbers(values)}${extra.map((_, i) => cell(cached?.[i])).join('')}</tr>`;
           })
           .join('');
     const aliases = traffic && trackingSearchIndex(data[6], deps.shop?.inv?.rows);
     const search = rowSearch(tbody, traffic && (i => aliases(links[i])));
+    bindTrackingSort(tbody, sortValues, sorts.get(tab), order => {
+      if (order) sorts.set(tab, order);
+      else sorts.delete(tab);
+      remember();
+    }, traffic, metrics.length);
     if (emptySelection) tbody.querySelector('td span').textContent = '请先选择商品';
     const applySearch = query => {
       searches.set(tab, query);

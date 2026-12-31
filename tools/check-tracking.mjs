@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { days, shift, cutoff } from '../src/google.mjs';
-import { fillTracking, trackingRange, trackingSearchIndex, trackingRowFilter } from '../src/tracking.mjs';
+import { compareTracking, fillTracking, trackingNumber, trackingRange, trackingSearchIndex, trackingRowFilter } from '../src/tracking.mjs';
 import { attribution, funnel, googleRows, periods, summarize } from '../src/tracking-data.mjs';
 
 const end = shift(cutoff(), 3),
@@ -34,6 +34,14 @@ const book = {
   manual: Object.fromEntries([5, 6, 7, 8, 9, 12].map((i) => [i, new Map()])),
 };
 const variants = new Map();
+{
+  const values = ['10', '—', '$1,200.25', 0, -4, '2', '', null, '2.10%', '10.05%'].map(trackingNumber);
+  assert.deepEqual([...values].sort((a,b) => compareTracking(a,b,true)),
+    [-4, 0, 0.021, 0.1005, 2, 10, 1200.25, null, null, null]);
+  assert.deepEqual([...values].sort((a,b) => compareTracking(a,b,false)),
+    [1200.25, 10, 2, 0.1005, 0.021, 0, -4, null, null, null]);
+  assert(compareTracking(Date.parse('2026-12-31'), Date.parse('2027-01-01'), true) < 0);
+}
 {
   const start = '2026-12-01', end = '2027-01-02';
   const mixed = { starts: { 1: start, 2: '2026-12-05', 4: '2026-12-15' } };

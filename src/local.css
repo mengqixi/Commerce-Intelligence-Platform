@@ -1177,6 +1177,32 @@ body[data-page="productTraffic"] .trackList .scroller {
 .trackList thead tr:last-child th {
   top: 32px;
 }
+.trackList th[aria-sort] { padding: 0; }
+.trackList [data-track-sort] {
+  width: 100%;
+  transition: none;
+  min-height: 39px;
+  justify-content: flex-end;
+  padding: 0 9px 0 4px;
+  gap: 2px;
+  font-weight: inherit;
+  border-radius: 0;
+}
+.trackList th:first-child [data-track-sort] { padding: 0 4px 0 12px; justify-content: flex-start; }
+.trackList [data-track-sort] span {
+  order: -1;
+  flex: 0 0 18px;
+  display: flex;
+  justify-content: center;
+  align-items: center;
+}
+.trackList th:first-child [data-track-sort] span { order: 1; }
+.trackList [data-track-sort] svg { color: #788f89; stroke-width: 2.2; }
+.trackList [data-track-sort]:hover { color: var(--g); background: #e1f2ec; }
+.trackList [data-track-sort]:is(:hover, :focus-visible) svg { color: var(--g); }
+.trackList th[aria-sort]:not([aria-sort="none"]) button { background: var(--g); color: white; }
+.trackList th[aria-sort]:not([aria-sort="none"]) svg { color: white; stroke-width: 3; }
+.trackList [data-track-sort]:focus-visible { outline-offset: -2px; }
 .trackList td:nth-child(n + 2) {
   max-width: 225px;
   overflow: hidden;

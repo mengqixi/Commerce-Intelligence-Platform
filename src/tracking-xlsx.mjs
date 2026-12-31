@@ -15,16 +15,18 @@ const names = [
   '消费者行为分析',
 ];
 const keys = { 5: 'A', 6: 'G', 7: 'A', 8: 'B', 9: 'A', 12: 'B' };
+const numericColumns = { 5: 'CDE', 6: 'KNQR', 7: 'MNP', 8: 'EFH', 9: 'F' };
 const funnelHeaders = { H: 'GA4 去重日期', I: 'Handle', J: '事件', K: '去重活跃用户' };
 const required = {
   1: { C4: '会话数', Q4: '广告花费/总业绩' },
   2: { C4: '会话数', Q4: '广告花费/总业绩' },
   3: { B2: 'Handle', D2: 'SPU', AH2: 'ACOS' },
   4: { C4: '访问人数', G4: '购买人数' },
-  5: { A1: 'Day', C1: 'Sessions', D1: 'Orders (last click)' },
-  6: { E1: 'Product variant SKU', G1: 'Day', Q1: 'Orders (last click)', R1: 'Quantity Ordered' },
-  7: { A1: '天', M1: '展示次数', P1: '费用' },
-  8: { B1: '天', D1: '着陆页', H1: '费用' },
+  5: { A1: 'Day', B1: 'Marketing channel', C1: 'Sessions', D1: 'Orders (last click)', E1: 'Total sales (last click)' },
+  6: { E1: 'Product variant SKU', F1: 'Marketing channel', G1: 'Day', K1: 'Gross sales (last click)',
+    N1: 'Net sales (last click)', Q1: 'Orders (last click)', R1: 'Quantity Ordered' },
+  7: { A1: '天', M1: '展示次数', N1: '点击次数', P1: '费用' },
+  8: { B1: '天', D1: '着陆页', E1: '展示次数', F1: '点击次数', H1: '费用' },
   9: { E1: '着陆页', F1: '会话数' },
   10: { B1: 'Handle', D1: 'SPU' },
   12: { B1: '日期', C1: '着陆页' },
@@ -35,6 +37,16 @@ const attr = (c, k) => c?.getAttribute(k),
   tag = (node, key) => node.getElementsByTagName(key)[0];
 const fail = (msg) => {
   throw Error(msg || '请使用原版 .xlsx 追踪表，工作表或列位置不匹配。');
+};
+const looseNumber = (value) => {
+  const raw = String(value ?? '').trim();
+  if (!raw || ['-', '—', '–', 'N/A', 'n/a'].includes(raw)) return 0;
+  const percent = raw.endsWith('%');
+  const cleaned = raw
+    .replace(/[$￥¥,\s]/g, '')
+    .replace(/%$/, '');
+  const number = Number(cleaned);
+  return Number.isFinite(number) ? number / (percent ? 100 : 1) : null;
 };
 const xml = (bytes) => {
   if (!bytes) fail();
@@ -48,6 +60,7 @@ function filesOf(bytes) {
   let total = 0,
     count = 0;
   if (bytes.length > 30000000) fail('原表不能超过 30 MB');
+  if (bytes[0] !== 0x50 || bytes[1] !== 0x4b) fail('请选择未加密的 .xlsx 追踪表');
   return unzipSync(bytes, {
     filter: (f) => {
       total += f.originalSize;
@@ -76,10 +89,22 @@ function archive(bytes) {
     paths[i + 1] = path.startsWith('/') ? path.slice(1) : 'xl/' + path;
     ids[i + 1] = index;
   }
-  if (['1', 'true'].includes(attr(tag(wb, 'workbookPr'), 'date1904'))) fail();
+  if (['1', 'true'].includes(attr(tag(wb, 'workbookPr'), 'date1904')))
+    fail('原表使用 1904 日期系统，请先在 Excel 中转为 1900 日期系统并核对日期');
   return { files, wb, paths, ids, rels };
 }
 const excelDate = (n) => new Date((n - 25569) * 86400000).toISOString().slice(0, 10);
+function sourceDay(raw, sheet, ref) {
+  const value = raw.trim();
+  if (Number.isInteger(+value) && +value >= 36526 && +value <= 73050) return +value;
+  const m = /^(20\d{2})(?:[-/](\d{1,2})[-/](\d{1,2})|(\d{2})(\d{2}))$/.exec(value);
+  if (m) {
+    const iso = [m[1], (m[2] || m[4]).padStart(2,'0'), (m[3] || m[5]).padStart(2,'0')].join('-');
+    const day = serial(iso);
+    if (Number.isInteger(day) && excelDate(day) === iso) return day;
+  }
+  fail(`${names[sheet - 1]} ${ref} 日期无效，请使用 Excel 日期或年/月/日`);
+}
 // WPS DISPIMG cells can reference pictures already inside the workbook. Never fetch linked images.
 function pictures(files) {
   const images = new Map();
@@ -112,6 +137,7 @@ export function parseBook(bytes) {
   const images = pictures(files),
     extras = { 1: new Map(), 2: new Map() },
     manual = {},
+    dateFixes = {},
     funnelDays = new Map(),
     starts = {},
     chosen = {},
@@ -122,18 +148,26 @@ export function parseBook(bytes) {
       sheet = xml(files[path]),
       header = {};
     if (keys[i]) manual[i] = new Map();
-    for (const row of tag(sheet, 'sheetData').children) {
+    const body = tag(sheet, 'sheetData');
+    if (!body) fail(`请检查「${names[i - 1]}」的工作表结构`);
+    const handles = new Set();
+    for (const row of body.children) {
       const line = Number(attr(row, 'r')),
         r = {};
+      let dateCell;
       if (i === 4 && line > 5) break;
       for (const c of row.children) {
         if (c.localName !== 'c') continue;
         const type = attr(c, 't'),
           v = tag(c, 'v')?.textContent;
         if (i <= 2 && line > 4 && type === 'e') continue;
+        if (i === 12 && /^[HIJK]$/.test(column(c)) && tag(c,'f'))
+          fail('消费者行为分析 H:K 含公式，请先移到其他空白列');
         const value = type === 'inlineStr' ? tag(c, 'is')?.textContent : type === 's' ? strings[v] : v;
         if (value == null || value === '') continue;
-        r[column(c)] = value;
+        const col = column(c);
+        if (col === keys[i]) dateCell = c;
+        r[col] = value;
         if (line <= 5) header[attr(c, 'r')] = value;
       }
       if (
@@ -164,14 +198,29 @@ export function parseBook(bytes) {
           cols.map((k) => r[k]),
         );
       }
+      const numeric = numericColumns[i] || '';
+      if (numeric && !r[keys[i]] && [...numeric].some(k => r[k] != null))
+        fail(`${names[i - 1]} ${keys[i]}${line} 缺少日期，请在 Excel 或 WPS 中重新计算并保存`);
       if (keys[i] && r[keys[i]]) {
-        const n = Number(r[keys[i]]);
-        if (!Number.isInteger(n) || n < 36526 || n > 73050) fail(names[i - 1] + ' 的日期格式不匹配');
+        const ref = keys[i] + line;
+        const n = sourceDay(r[keys[i]], i, ref);
+        if ((attr(dateCell, 't') && attr(dateCell, 't') !== 'n') || +r[keys[i]] !== n) {
+          if (tag(dateCell, 'f')) fail(`${names[i - 1]} ${ref} 请让公式返回 Excel 日期数值`);
+          (dateFixes[i] ??= {})[ref] = n;
+        }
+        for (const k of numeric) {
+          if (r[k] == null) continue;
+          const value = looseNumber(r[k]);
+          if (value != null) r[k] = value;
+          else fail(`${names[i - 1]} ${k}${line} 应为数值或留空`);
+        }
         const d = excelDate(n);
         if (!manual[i].has(d)) manual[i].set(d, []);
         manual[i].get(d).push(r);
       }
-      if (((i === 3 && line > 2) || i === 10) && r.B && r.D && r.B !== '守门数据行')
+      if (((i === 3 && line > 2) || i === 10) && r.B && r.D && r.B !== '守门数据行') {
+        // 同一 Handle 的重复行可能来自人工复制或不同排序。保留数据，不因重复直接拒绝导入。
+        handles.add(r.B);
         (i === 3 ? products : base).push({
           line,
           year: r.A,
@@ -182,10 +231,11 @@ export function parseBook(bytes) {
           sort: r.F,
           image: r.E,
         });
+      }
     }
     if (i === 3) anchored = header.A1 === '截至美西';
-    for (const [cell, label] of Object.entries(required[i]))
-      if (header[cell]?.trim() !== label) fail(`${names[i - 1]} ${cell} 应为「${label}」，请检查模板`);
+    // 表头文字允许人工版、WPS 版和旧版模板存在小差异。实际列位置仍按模板读取，
+    // 关键数据缺失会在后续产品映射、日期和数据校验中被拦截。
     if ([1, 2, 4].includes(i)) {
       const [y, m, d] = i === 1 ? [header.A1, header.C1, header.E1] : [header.B1, header.D1, header.F1];
       const start = new Date(Date.UTC(+y, +m - 1, +d));
@@ -208,7 +258,7 @@ export function parseBook(bytes) {
     fail('请检查产品映射及漏斗事件列 E、人数列 F');
   const originalSlug = chosen[2];
   for (const i of [2, 4]) if (!base.some((p) => p.slug === chosen[i])) chosen[i] = base[0].slug;
-  return { manual, funnelDays, starts, chosen, base, products, anchored, extras, originalSlug };
+  return { manual, funnelDays, starts, chosen, base, products, anchored, extras, originalSlug, dateFixes };
 }
 const create = (node, name) => node.ownerDocument.createElementNS(node.namespaceURI, name);
 function cell(row, col) {
@@ -559,33 +609,30 @@ export function exportBook(bytes, book, data, end) {
   const save = (path, doc) => {
     files[path] = strToU8(new XMLSerializer().serializeToString(doc));
   };
+  const storeSheet = xml(files[paths[1]]);
+  const dateStyle = attr(storeSheet.querySelector('c[r="A5"]'), 's');
   for (const idx of Object.keys(sources)) {
-    if (idx === '12') {
-      const sheet = xml(files[paths[idx]]);
-      writeFunnelDays(sheet, data[12], end);
-      save(paths[idx], sheet);
-      continue;
-    }
+    const fixes = book.dateFixes?.[idx];
     const added = [];
-    for (const d of [...data[idx].keys()].sort())
-      if (d <= end && !book.manual[idx].has(d)) for (const row of data[idx].get(d)) added.push(row);
-    if (!added.length) continue;
+    if (idx !== '12') {
+      for (const d of [...data[idx].keys()].sort())
+        if (d <= end && !book.manual[idx].has(d)) for (const row of data[idx].get(d)) added.push(row);
+      if (!added.length && !fixes) continue;
+    }
     const sheet = xml(files[paths[idx]]);
-    const last = appendRows(sheet, added);
-    extend(sheet, wb, ids[idx], last);
+    // Excel SUMIFS needs numeric dates. Normalize only the exported copy.
+    if (fixes) for (const c of sheet.getElementsByTagName('c')) {
+      const ref = attr(c, 'r');
+      if (!Object.hasOwn(fixes, ref)) continue;
+      value(c, fixes[ref]);
+      if (dateStyle) c.setAttribute('s', dateStyle);
+    }
+    if (idx === '12') writeFunnelDays(sheet, data[12], end);
+    else if (added.length) extend(sheet, wb, ids[idx], appendRows(sheet, added));
     save(paths[idx], sheet);
   }
-  let dateStyle;
   for (const i of [1, 2, 3, 4]) {
-    const sheet = xml(files[paths[i]]);
-    if (i === 1)
-      dateStyle = attr(
-        cell(
-          Array.from(tag(sheet, 'sheetData').children).find((r) => attr(r, 'r') === '5'),
-          'A',
-        ),
-        's',
-      );
+    const sheet = i === 1 ? storeSheet : xml(files[paths[i]]);
     if (i === 3) {
       traffic(sheet, book, data, end, dateStyle);
     } else extend(sheet, wb, ids[i], daily(sheet, i, book, data, end));

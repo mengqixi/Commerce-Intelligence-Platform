@@ -461,6 +461,104 @@ await assert.rejects(
   ),
   /network/,
 );
+async function checkTrackingSort(p) {
+  await p.clock.setFixedTime(new Date('2027-01-04T20:00:00Z'));
+  await p.addInitScript(() => {
+    window.__desktop = true;
+    window.chrome ??= {};
+    window.chrome.webview = { addEventListener() {}, postMessage() {} };
+  });
+  await p.evaluate(async () => {
+    const dates = Array.from({length:7}, (_,i) => new Date(Date.UTC(2026,11,28+i)).toISOString().slice(0,10));
+    const products = [7, 2, 10, 3, 1, 6, 5, 8, 4, 9].map((n,i) =>
+      ({slug:'bag-'+n, title:'示例商品 '+n, spu:String(12000+n), sort:String(n), year:'2026'}));
+    const manual = Object.fromEntries([5,6,7,8,9,12].map(k => [k, new Map()]));
+    const funnelDays = new Map();
+    for (const [i,date] of dates.entries()) {
+      const n = [0,2,10,3,100,26,12][i];
+      manual[5].set(date, [{B:'google_ads', C:100+n, D:n, E:n*20}]);
+      manual[7].set(date, [{M:200+n, N:2*n, P:n*13}]);
+      manual[6].set(date, products.map(({slug,sort},j) => ({
+        A:slug, E:'TESTSKU'+sort, F:'google_ads', K:n*j*4, N:n*j, Q:j && n ? j : 0, R:n+j
+      })));
+      manual[8].set(date, products.map(({slug},j) => ({A:slug,E:500+j*110,F:j*5,H:2+j*12})));
+      manual[9].set(date, products.map(({slug},j) => ({B:slug,F:70+10*j+n})));
+      funnelDays.set(date,['session_start','view_item','add_to_cart','begin_checkout','purchase'].map((E,j) =>
+        ({A:products[0].slug,E,F:[300,200,n*2,n,Math.floor(n/2)][j]})));
+    }
+    const parsedV3 = {starts:{1:dates[0],2:dates[0],4:dates[0]}, products, base:products, manual, funnelDays,
+      chosen:{2:products[1].slug,4:products[0].slug}, extras:{}, originalSlug:products[0].slug};
+    const db = await new Promise((ok,fail) => {
+      const r = indexedDB.open('mqx-local-v1',1);
+      r.onsuccess = () => ok(r.result);
+      r.onerror = () => fail(r.error);
+    });
+    await new Promise((ok,fail) => {
+      const tr = db.transaction('cache','readwrite'), s = tr.objectStore('cache');
+      s.put({id:'test',opened:'2026-11-01',all:true},'shop');
+      s.put({name:'示例.xlsx',parsedV3},'trackingBook');
+      tr.oncomplete = () => ok();
+      tr.onabort = () => fail(tr.error);
+    });
+    db.close();
+  });
+  const enter = async () => {
+    await p.reload();
+    await p.waitForFunction(() => window.__local?.tracking?.productHistory);
+    await p.click('#side [data-v=tracking]');
+    await p.waitForSelector('.trackList tbody tr:not([hidden])');
+  };
+  const tab = n => p.click('[data-track="'+n+'"]');
+  const sort = i => p.click('[data-track-sort="'+i+'"]');
+  const data = i => p.locator('.trackList tbody tr:not([hidden]) td:nth-child('+(i+1)+')').allTextContents();
+  await enter();
+  await tab(1);
+  await sort(0);
+  assert.equal((await data(0))[0],'2026-12-28');
+  await sort(0);
+  assert.equal((await data(0))[0],'2027-01-03');
+  await sort(6);
+  assert.equal((await data(6))[0],'$2,000.00');
+  await tab(2);
+  await sort(2);
+  assert.equal((await data(2))[0],'180');
+  await tab(4);
+  await sort(6);
+  assert.deepEqual(await data(6),['50','13','6','5','1','1','0']);
+  await sort(9);
+  assert.equal((await data(9)).at(-1),'—');
+  await sort(9);
+  assert.equal((await data(9)).at(-1),'—');
+  await p.click('#side [data-v=productTraffic]');
+  const original = await data(1);
+  for (let i=5; i<20; i++) {
+    for (const asc of [false,true]) {
+      await sort(i);
+      const numbers = (await data(i)).map(s => s === '—' ? null : Number(s.replace(/[$,%]/g,'')));
+      assert(numbers.some(Number.isFinite));
+      assert.deepEqual(numbers,[...numbers].sort((a,b) => a == null || b == null
+        ? Number(a == null) - Number(b == null) : asc ? a-b : b-a), 'traffic column '+i);
+    }
+    await sort(i);
+    assert.deepEqual(await data(1),original);
+  }
+  await sort(5);
+  assert.equal((await data(1))[0],'bag-10');
+  await p.click('#trackProduct');
+  await p.fill('#trackSearch','TESTSKU7');
+  await p.click('[data-rows]');
+  assert.deepEqual(await data(1),['bag-7']);
+  await p.click('#trackClear');
+  await enter();
+  assert.equal(await p.locator('.trackList [aria-sort=ascending] button').getAttribute('data-track-sort'),'9');
+  await tab(2);
+  assert.equal((await data(2))[0],'180');
+  await tab(1);
+  assert.equal((await data(6))[0],'$2,000.00');
+  await p.click('#side [data-v=productTraffic]');
+  assert.equal((await data(1))[0],'bag-10');
+}
+
 const file = 'build/client/梦柒兮工作台.html';
 const page = readFileSync(file, 'utf8');
 assert(
@@ -506,8 +604,9 @@ for (const engine of [chromium, webkit]) {
       return [...first, next, repeat];
     });
     assert.deepEqual(attempts, [true, false, true, false]);
+    await checkTrackingSort(p);
     assert.deepEqual(errors, []);
-    console.log(engine.name(), 'PASS local startup, invalid file rejection, no network, atomic daily claim and rollover');
+    console.log(engine.name(), 'PASS local startup, invalid file rejection, no network, daily claim, rollover and four tracking sort views');
   } finally {
     await browser.close();
   }

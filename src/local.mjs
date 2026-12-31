@@ -607,19 +607,24 @@ function setupProductImages(saved) {
     for (const key of keys || []) delete next[String(key || '').trim().toLowerCase()];
     return saveProductImages(next);
   };
-  memory.importProductImages = async (products) => {
-    const next = { ...memory.productImages };
-    let changed = false;
+  memory.storeTrackingBook = async (products, writes, replacing) => {
+    // Only discard pictures owned by the previous workbook. User uploads take priority.
+    const next = Object.fromEntries(Object.entries(memory.productImages)
+      .filter(([, entry]) => !replacing || entry.source !== '原表格'));
+    let changed = Object.keys(next).length !== Object.keys(memory.productImages).length;
     for (const product of products || []) {
       if (!product?.picture) continue;
       for (const key of productImageKeys(product)) {
-        if (!next[key]) {
+        if (!Object.hasOwn(next, key) && key !== '__proto__') {
           next[key] = { dataUrl: product.picture, source: '原表格', updatedAt: new Date().toISOString() };
           changed = true;
         }
       }
     }
-    if (changed) await saveProductImages(next);
+    if (changed) writes.push([productImagesKey, next]);
+    if (writes.length) await storage([], writes);
+    if (changed) memory.productImages = next;
+    return changed;
   };
 }
 let rendering = Promise.resolve();
@@ -792,7 +797,7 @@ export async function boot(launch) {
           (await storage(['shopAuth']))[0] === undefined,
         blocked: () => working || memory.shop.busy,
         google: verifiedGoogle,
-        importProductImages: memory.importProductImages,
+        storeTrackingBook: memory.storeTrackingBook,
       });
     }
     $('#startupKeys').disabled = false;

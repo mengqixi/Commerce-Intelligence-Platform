@@ -2,12 +2,15 @@
 
 美国独立站运营工作台。在 Windows 和 Mac 上同步 Shopify、Google Ads、GA4、Search Console 和 Merchant Center 数据，按美西日期分析商品、订单、流量和广告表现。
 
-**[下载 Windows x64 联网公开版 0.6.13](dist/独立站运营（公开版）/梦柒兮.exe)**
+**[下载 Windows x64 联网公开版 0.6.14](dist/独立站运营（公开版）/梦柒兮.exe)**
 
 [三端公开版下载](https://github.com/mengqixi/Commerce-Intelligence-Platform/releases/latest)提供 Windows x64、Mac Apple 芯片和 Mac Intel 版本。公开版首次使用需自行授权，不含团队密钥、店铺数据和原表。Windows 依赖 Edge WebView2，程序未签名。Mac 需要 macOS 13 及以上，使用本地签名，未经 Apple 公证。
 
-## 0.6.13 更新内容
+## 0.6.14 更新内容
 
+- 更换原表采用候选副本流程，兼容人工版、WPS 版和旧版表头的小差异。
+- 常见逗号、货币符号、百分号和短横线数字会转换后导入，重复商品链接不会直接拒绝。
+- 导入失败保留旧表、旧数据和用户图片，商品流量排序和筛选记录继续保留。
 - 广告投放时段支持同时对比最多 7 个指标，悬停查看同一小时的原值，自动记住选择。
 - 商品销售、商品广告、订单、原始数据等支持弹窗搜索、多选和组合筛选。
 - 产品流量数据移到侧栏，保留商品图片、搜索、多选和与原表格共用的日期范围。
